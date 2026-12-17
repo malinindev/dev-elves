@@ -30,7 +30,10 @@ requirements and its Key Decisions: treat every Key Decision as
      with the test that reproduces it. Give each unit a U-ID and its depends-on.
    - Acceptance examples describe behaviour you checked in the code and the markup. A task that
      must not change behaviour keeps today's behaviour in its examples, including what the
-     browser itself does (such as native form validation), not what you assume it does.
+     browser itself does (such as native form validation), not what you assume it does. An example
+     for a UI change is one a user can carry out in the running app; behaviour only code can reach
+     (such as an error the form's own validation never lets through) is proven by tests instead,
+     and the example says so.
    - When a requirement can be met in a better way than written, change it in the document and
      mark it `(changed at planning: <why>)`. The person approving the plan sees the marks.
    - When a requirement or a settled decision cannot be built, asks for the wrong thing or would
