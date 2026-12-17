@@ -5,7 +5,9 @@ The plan: `$ARTIFACTS_DIR/doc.md`. What to fix:
 
 $LOOP_PREV.round.output.findings
 
-When that names files, read them. Run the `compound-engineering:ce-work` skill as
+When that names files, read them. Earlier rounds' findings are in
+`$ARTIFACTS_DIR/check/findings-*.md`, oldest first: keep what earlier fixes settled, and do not
+reintroduce a problem an earlier round reported. Run the `compound-engineering:ce-work` skill as
 `mode:return-to-caller Fix these validation findings on this branch: <the findings, or the path to them>`.
 
 - Fix defects in code or tests at their cause, in the unit they belong to; commit each fix naming
