@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Pinned versions
-        run: cat toolchain/versions.env >> "$GITHUB_ENV"
+        run: grep -E "^[A-Z_]+=" toolchain/versions.env >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
