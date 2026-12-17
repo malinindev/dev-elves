@@ -51,7 +51,17 @@ git clone https://github.com/malinindev/engineering-workflows ~/.engineering-wor
 
 В Codex те же скиллы вызываются как `$feature`, `$engineer` и так далее. Скилл запускает workflow и следит за ним. На согласовании он показывает документ и передаёт ваш ответ Archon: утвердить, попросить правки или остановить. В конце даёт ссылки на PR и отчёт.
 
-Пример живого прогона — PR в [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo/pulls), маленьком приложении, на котором пакет проверяется.
+### Проверено живыми прогонами
+
+Все прогоны — на [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo), маленьком веб-приложении с CI. Каждый PR открыл пакет сам, человек отвечал только на согласования.
+
+| PR | Что проверено |
+| --- | --- |
+| [#1](https://github.com/malinindev/engineering-workflows-demo/pull/1) | Баг сразу в Engineering, без согласований. Независимая проверка за три раунда: дважды нашла дефекты, их исправили. Видео и скриншот QA в PR, отчёт комментарием |
+| [#2](https://github.com/malinindev/engineering-workflows-demo/pull/2) | Скилл `/engineer` из Claude Code. Сам выбрал ключ задачи, запустил Engineering, довёл до PR и отчитался |
+| [#3](https://github.com/malinindev/engineering-workflows-demo/pull/3) | `/feature` от сырой идеи. Бриф отправлен на доработку и утверждён со второго раза. Спецификация с архитектурными решениями утверждена. План прошёл ревью revmux за два круга и утверждён. QA прошло 15 из 15 сценариев |
+
+Ещё проверено: `setup.sh` с нуля в пустом домашнем каталоге и подключение проекта, хуки на каждом событии, итог `blocked` при исчерпании кругов.
 
 ## Как это работает
 
