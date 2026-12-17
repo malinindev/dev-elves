@@ -70,7 +70,13 @@ async function start() {
 
   const config = join(dir, 'playwright.json');
   writeFileSync(config, JSON.stringify({
-    browser: { browserName: 'chromium', isolated: true, launchOptions: { headless: true } },
+    // A tester can use the clipboard; headless Chromium refuses it unless granted.
+    browser: {
+      browserName: 'chromium',
+      isolated: true,
+      launchOptions: { headless: true },
+      contextOptions: { permissions: ['clipboard-read', 'clipboard-write'] },
+    },
     capabilities: ['core', 'devtools'],
     outputDir: dir,
     imageResponses: 'omit',
