@@ -35,6 +35,7 @@ function approved(plan: Extracted) {
   writeFileSync(join(artifacts, 'plan', 'units.json'), JSON.stringify(plan.units, null, 2));
   writeFileSync(join(artifacts, 'plan', 'slices.json'), JSON.stringify(slices, null, 2));
   writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
+  writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(plan.scenarios.map(s => s.id)));
   writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
   emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
 }

@@ -20,7 +20,10 @@ if (problem) {
 } else if (!answer) {
   emit({ ran: false, passed: false, report: '', problem: 'incomplete' });
 } else {
-  const expected = [...readFileSync(join(dir, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim());
+  // Scenarios frozen at plan approval stay expected even if the scenario file loses one.
+  const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
+  const current = [...readFileSync(join(dir, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim());
+  const expected = [...new Set([...(existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : []), ...current])];
   const byId = new Map<string, Result[]>();
   for (const result of answer.results) byId.set(result.id, [...(byId.get(result.id) ?? []), result]);
   const gaps = expected.filter(id => byId.get(id)?.length !== 1 || byId.get(id)?.[0].status !== 'pass');

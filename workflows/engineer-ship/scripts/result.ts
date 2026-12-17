@@ -37,9 +37,10 @@ function syncTop(branch: string): string {
   return '';
 }
 
+const hasCi = existsSync('.github/workflows');
 const green = (c: Check) => (c.__typename === 'StatusContext' ? c.state === 'SUCCESS' : c.status === 'COMPLETED' && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion ?? ''));
 
-function deliveryProblem(): string {
+function deliveryProblem(moved: () => boolean): string {
   const planned = Math.max(slices.length, 1);
   const fellBack = planned > 1 && prs.length === 1 && published.single_fallback && input('stack') !== 'always';
   if (prs.length !== planned && !fellBack) return `the plan has ${planned} pull requests, ${prs.length} were published`;
@@ -55,23 +56,30 @@ function deliveryProblem(): string {
     if (git('rev-list', '--count', `${below}..${layers[i].headRefOid}`).stdout.trim() === '0') return `${layers[i].headRefName} adds no commits over the layer below`;
     const above = i + 1 < layers.length ? layers[i + 1].headRefOid : 'HEAD';
     if (git('merge-base', '--is-ancestor', layers[i].headRefOid, above).status !== 0) return `${layers[i].headRefName} is not contained in the layer above it`;
-    const red = layers[i].statusCheckRollup.filter(c => !green(c)).map(c => c.name ?? c.context ?? 'a check');
-    if (red.length) return `CI is not green on ${layers[i].headRefName}: ${red.join(', ')}`;
+  }
+  // Code that moved is validated again, and its CI is checked on that round's delivery.
+  if (moved()) return '';
+  for (const layer of layers) {
+    const red = layer.statusCheckRollup.filter(c => !green(c)).map(c => c.name ?? c.context ?? 'a check');
+    if (red.length) return `CI is not green on ${layer.headRefName}: ${red.join(', ')}`;
+    if (hasCi && layer.statusCheckRollup.length === 0) return `no CI result on ${layer.headRefName}, though the repository has workflows`;
   }
   return '';
 }
 
+const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const dirty = () => execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() !== '';
+const movedNow = () => dirty() || head() !== checked || layers.at(-1)?.headRefOid !== head();
+
 let status = 'ready';
-const problem = published.status === 'published' ? deliveryProblem() : '';
+const problem = published.status === 'published' ? deliveryProblem(movedNow) : '';
 if (published.status !== 'published') status = 'failed';
 else if (problem) [status, notes[0]] = ['failed', `Delivery check: ${problem}.`];
 else if (babysat?.status === 'needs-human') status = 'needs-human';
 else if (babysat?.status !== 'ready') status = 'failed';
 
-const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() !== '';
 const top = layers.at(-1);
-const moved = dirty || head !== checked || top?.headRefOid !== head;
-if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head.slice(0, 12)}${dirty ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
+const moved = movedNow();
+if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head().slice(0, 12)}${dirty() ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 
 emit({ status, pr_urls: prs.map(p => p.url), moved, note: notes.filter(Boolean).join('\n') });

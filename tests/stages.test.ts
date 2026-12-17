@@ -191,6 +191,16 @@ describe('blind QA result', () => {
   test('a pass without a video is not a pass', () => {
     expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }], undefined, ['AE1', 'AE2'], ['AE1'])).toMatchObject({ passed: false });
   });
+  test('a scenario frozen at plan approval stays required after the scenario file loses it', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(['AE1', 'AE2']));
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    for (const file of ['AE1.png', 'AE1.webm']) writeFileSync(join(artifacts, 'qa', file), 'x');
+    const answer = JSON.stringify({ results: [{ id: 'AE1', status: 'pass', observed: '' }], summary: 's' });
+    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', answer }, { artifacts }).output).toMatchObject({ passed: false });
+  });
   test('an extra failed result is not a pass', () => {
     expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }, { id: 'X', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
   });
@@ -249,12 +259,12 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(artifacts, 'ship', 'prs.json'), JSON.stringify(prs));
     return { work, gh, artifacts, prs, head: sh(work, 'rev-parse', 'HEAD') };
   }
-  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false) {
+  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head) {
     writeFileSync(join(s.artifacts, 'plan', 'slices.json'), JSON.stringify(Array.from({ length: slices }, (_, i) => ({ name: `s${i}`, units: [`U${i}`] }))));
     return runScript(
       'engineer-ship/scripts/result.ts',
       {
-        checked: s.head,
+        checked,
         stack: 'auto',
         published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: fallback, note: '' }),
         babysat: JSON.stringify({ status: 'ready', residuals: '' }),
@@ -275,6 +285,21 @@ describe('delivery verified against GitHub', () => {
   });
   test('a layer that adds no commits fails', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'failed' });
+  });
+  test('code that moved after validation is validated again, whatever its CI shows yet', () => {
+    const s = stack([{ branch: 'a', commits: 2 }]);
+    const file = join(s.gh, '1.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"COMPLETED","conclusion":"SUCCESS"', '"IN_PROGRESS","conclusion":""'));
+    const before = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: s.work, encoding: 'utf8' }).trim();
+    expect(deliver(s, 0, false, before)).toMatchObject({ status: 'ready', moved: true });
+  });
+  test('no CI result in a repository with workflows fails', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    mkdirSync(join(s.work, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(s.work, '.git', 'info', 'exclude'), '.github/\n');
+    const file = join(s.gh, '1.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/"statusCheckRollup":\[.*\]/, '"statusCheckRollup":[]'));
+    expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
   });
   test('a layer with red CI fails', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);

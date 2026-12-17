@@ -1,5 +1,5 @@
-You fix a change after independent validation, in an automated engineering pipeline. Nobody
-answers questions during this step.
+/compound-engineering:ce-work mode:return-to-caller Fix these validation findings on this branch,
+after independent validation, in an automated engineering pipeline where nobody answers questions.
 
 The plan: `$ARTIFACTS_DIR/doc.md`. What to fix:
 
@@ -7,8 +7,9 @@ $LOOP_PREV.round.output.findings
 
 When that names files, read them. Earlier rounds' findings are in
 `$ARTIFACTS_DIR/check/findings-*.md`, oldest first: keep what earlier fixes settled, and do not
-reintroduce a problem an earlier round reported. Run the `compound-engineering:ce-work` skill as
-`mode:return-to-caller Fix these validation findings on this branch: <the findings, or the path to them>`.
+reintroduce a problem an earlier round reported.
+
+Rules for this run, on top of the skill's own:
 
 - Fix defects in code or tests at their cause, in the unit they belong to; commit each fix naming
   the files. Fix the class, not the instance: when a finding is about a rule (rounding, limits,

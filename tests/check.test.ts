@@ -148,6 +148,27 @@ describe('round three gates', () => {
   test('a fix that failed is fixed again, never accepted', () => {
     expect(verdictWith({ fixed: { status: 'failed', summary: 'tests still red', blocker: '' } })).toMatchObject({ decision: 'fix' });
   });
+  test('a fix that failed is fixed again even when the review must be rerun', () => {
+    expect(verdictWith({ fixed: { status: 'failed', summary: 's', blocker: '' }, code_review: { complete: false, clean: false, blocking: 0, report: '' } })).toMatchObject({ decision: 'fix' });
+  });
+  test('a requirements check that could not judge most requirements is run again', () => {
+    const items = [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'R2', status: 'unclear', evidence: '' }, { id: 'R3', status: 'unclear', evidence: '' }];
+    expect(verdictWith({ requirements: { items } })).toMatchObject({ decision: 'revalidate' });
+  });
+  test('a requirement dropped from the working document is still required', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'check'), { recursive: true });
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), '- R1. a\n- R2. b\n');
+    writeFileSync(join(artifacts, 'doc.md'), '- R1. a\n');
+    const inputs = {
+      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
+      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
+      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }] }),
+      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
+    };
+    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate' });
+  });
   test('a requirements check that judged nothing is run again', () => {
     expect(verdictWith({ requirements: { items: [{ id: 'R1', status: 'unclear', evidence: '' }] } })).toMatchObject({ decision: 'revalidate' });
   });

@@ -28,12 +28,12 @@ const judged = parse<Decided>(input('judge'));
 const decided = judged ?? parse<Decided>(input('consolidate'));
 const fixed = parse<Fixed>(input('fixed'));
 
-/** Every requirement (R-ID) and acceptance example (AE-ID) the document defines. */
+/** Every requirement (R-ID) and acceptance example (AE-ID) of the approved and the current document. */
 function documentIds(): string[] {
-  const doc = join(process.env.ARTIFACTS_DIR ?? '', 'doc.md');
-  if (!existsSync(doc)) return [];
+  const artifacts = process.env.ARTIFACTS_DIR ?? '';
+  const docs = [join(artifacts, 'plan', 'approved-doc.md'), join(artifacts, 'doc.md')].filter(existsSync);
   // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
-  const ids = [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)?(?:\*\*|__)?((?:R|AE)\d+)\b/gm)].map(m => m[1]);
+  const ids = docs.flatMap(doc => [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)?(?:\*\*|__)?((?:R|AE)\d+)\b/gm)].map(m => m[1]));
   return [...new Set(ids)];
 }
 
@@ -51,16 +51,18 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
   if (ui && qa?.problem === 'no-scenarios') {
     return { decision: 'blocked', findings: 'The change touches UI, but the approved plan has no acceptance scenario a tester can check in the app, so blind QA has nothing to verify.' };
   }
+  // Before any revalidation: a round that only revalidates would skip the unfinished fix.
+  if (fixed && fixed.status !== 'complete') return { decision: 'fix', findings: `The previous fix did not complete (${fixed.status}): ${fixed.blocker || fixed.summary}. Its findings are the latest earlier findings file.` };
   if (review && !review.complete) return { decision: 'revalidate', findings: 'The code review did not complete; validation runs again.' };
   if (requirements) {
     const checked = new Set(requirements.items.map(item => item.id));
     if (checked.size === 0) return { decision: 'revalidate', findings: 'The requirements check returned no requirements; validation runs again.' };
-    if (requirements.items.every(item => item.status === 'unclear')) return { decision: 'revalidate', findings: 'The requirements check could not judge any requirement; validation runs again.' };
+    const unclear = requirements.items.filter(item => item.status === 'unclear').length;
+    if (unclear * 2 > requirements.items.length) return { decision: 'revalidate', findings: `The requirements check could not judge ${unclear} of ${requirements.items.length} requirements; validation runs again.` };
     const skipped = documentIds().filter(id => !checked.has(id));
     if (skipped.length > 0) return { decision: 'revalidate', findings: `The requirements check skipped ${skipped.join(', ')}; validation runs again.` };
   }
   const problems: string[] = [];
-  if (fixed && fixed.status !== 'complete') problems.push(`The previous fix did not complete (${fixed.status}): ${fixed.blocker || fixed.summary}`);
   if (ui && qa && !qa.passed) problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
   if (review && !review.clean) problems.push(`The code review reported ${review.blocking} critical or major findings: ${review.report}`);
   // `unclear` is not a veto: the consolidation, or the judge, weighs it with the other checks.
