@@ -60,6 +60,8 @@ git clone https://github.com/malinindev/engineering-workflows ~/.engineering-wor
 | [#1](https://github.com/malinindev/engineering-workflows-demo/pull/1) | Баг сразу в Engineering, без согласований. Независимая проверка за три раунда: дважды нашла дефекты, их исправили. Видео и скриншот QA в PR, отчёт комментарием |
 | [#2](https://github.com/malinindev/engineering-workflows-demo/pull/2) | Скилл `/engineer` из Claude Code. Сам выбрал ключ задачи, запустил Engineering, довёл до PR и отчитался |
 | [#3](https://github.com/malinindev/engineering-workflows-demo/pull/3) | `/feature` от сырой идеи. Бриф отправлен на доработку и утверждён со второго раза. Спецификация с архитектурными решениями утверждена. План прошёл ревью revmux за два круга и утверждён. QA прошло 16 из 16 сценариев |
+| [#7](https://github.com/malinindev/engineering-workflows-demo/pull/7) | Фича без согласований. Первый запуск остановился как `blocked`: проверки требований и тестов были слишком строгими. После их калибровки повторный запуск дошёл до PR |
+| [#8](https://github.com/malinindev/engineering-workflows-demo/pull/8) → [#9](https://github.com/malinindev/engineering-workflows-demo/pull/9) | Стек PR при `stack: always`: две фичи, по одной на PR, #9 стоит на ветке #8. Доставка сверила цепочку веток. QA прошло 9 из 9, видео и скриншоты приложены к PR |
 
 Ещё проверено: `setup.sh` с нуля в пустом домашнем каталоге и подключение проекта, хуки на каждом событии, итог `blocked` при исчерпании кругов.
 
@@ -343,7 +345,7 @@ archon workflow run engineer --workflow-source ~/.engineering-workflows/workflow
 
 - **Запуск продолжается только на той машине, где начат.** Рабочая копия и артефакты лежат на её диске, так устроен Archon. Пауза на согласование держит запуск на этой машине.
 - **Хуки при падении процесса.** `on_workflow_completed` вызывается и при сбое шага. Если же убит сам процесс Archon, события нет, пока запуск не продолжат через `archon workflow resume`.
-- **Стеки PR требуют, чтобы в репозитории были включены stacked pull requests GitHub.** Если они недоступны, доставка откатывается на один PR и пишет об этом в отчёте.
+- **Стеки PR требуют, чтобы в репозитории были включены stacked pull requests GitHub.** Если они недоступны, при `stack: auto` доставка открывает один PR и пишет об этом в отчёте, при `stack: always` запуск завершается `failed` с причиной.
 - **Слепое QA проверяет то, что видно в браузере.** Мобильные приложения, CLI и API оно не проверяет: их поведение проверяют тесты и проверка требований.
 
 ## Лицензия
