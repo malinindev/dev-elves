@@ -62,6 +62,9 @@ git clone https://github.com/malinindev/engineering-workflows ~/.engineering-wor
 | [#3](https://github.com/malinindev/engineering-workflows-demo/pull/3) | `/feature` от сырой идеи. Бриф отправлен на доработку и утверждён со второго раза. Спецификация с архитектурными решениями утверждена. План прошёл ревью revmux за два круга и утверждён. QA прошло 16 из 16 сценариев |
 | [#7](https://github.com/malinindev/engineering-workflows-demo/pull/7) | Фича без согласований. Первый запуск остановился как `blocked`: проверки требований и тестов были слишком строгими. После их калибровки повторный запуск дошёл до PR |
 | [#8](https://github.com/malinindev/engineering-workflows-demo/pull/8) → [#9](https://github.com/malinindev/engineering-workflows-demo/pull/9) | Стек PR при `stack: always`: две фичи, по одной на PR, #9 стоит на ветке #8. Доставка сверила цепочку веток. QA прошло 9 из 9, видео и скриншоты приложены к PR |
+| [#11](https://github.com/malinindev/engineering-workflows-demo/pull/11) → [#12](https://github.com/malinindev/engineering-workflows-demo/pull/12) | Стек после финальных доработок: план и выводы через навыки CE, сверка числа PR с планом и CI на каждом слое. Принято с первого круга, QA 6 из 6, к PR приложены видео и скриншот каждого сценария |
+
+Сложная задача DEMO-6 (округление на человека) честно остановилась с `blocked` после трёх кругов. Проверка не пропустила код, который расходился с утверждённым документом. По её итогам откалиброваны проверка требований и инструкции исправлений.
 
 Ещё проверено: `setup.sh` с нуля в пустом домашнем каталоге и подключение проекта, хуки на каждом событии, итог `blocked` при исчерпании кругов.
 
