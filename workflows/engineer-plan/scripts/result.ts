@@ -26,7 +26,7 @@ function approved(plan: Extracted) {
   // The plan's slices are used only when they cover every unit exactly once; otherwise every
   // unit becomes its own layer, which is always a valid stack.
   const covered = plan.slices.flatMap(slice => slice.units);
-  const exact = covered.length === plan.units.length && plan.units.every(u => covered.includes(u.id));
+  const exact = covered.length === plan.units.length && plan.units.every(u => covered.includes(u.id)) && plan.slices.every(slice => slice.units.length > 0);
   const slices = !stack ? [] : plan.slices.length > 1 && exact ? plan.slices : plan.units.map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
 
   const doc = readFileSync(join(artifacts, 'doc.md'), 'utf8');
@@ -35,7 +35,8 @@ function approved(plan: Extracted) {
   writeFileSync(join(artifacts, 'plan', 'units.json'), JSON.stringify(plan.units, null, 2));
   writeFileSync(join(artifacts, 'plan', 'slices.json'), JSON.stringify(slices, null, 2));
   writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
-  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
+  const scenarios = plan.scenarios.filter((s, i) => plan.scenarios.findIndex(o => o.id === s.id) === i);
+  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
   emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
 }
 
@@ -48,6 +49,8 @@ if (planned.status !== 'planned') {
   emit({ status: 'stopped', reason: `Stopped by a person. ${input('text')}`.trim(), units: 0, stack: false, digest: '' });
 } else if (!extracted || extracted.units.length === 0) {
   refuse('the approved plan has no implementation units');
+} else if (new Set(extracted.units.map(u => u.id)).size !== extracted.units.length) {
+  emit({ status: 'blocked', reason: `The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`, units: 0, stack: false, digest: '' });
 } else {
   approved(extracted);
 }

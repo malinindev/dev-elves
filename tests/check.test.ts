@@ -143,3 +143,18 @@ describe('more gates', () => {
     expect(verdictWith({ requirements: { items: [] } })).toMatchObject({ decision: 'revalidate' });
   });
 });
+
+describe('requirements coverage', () => {
+  test('a requirements check that skips a requirement of the document is run again', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'check'), { recursive: true });
+    writeFileSync(join(artifacts, 'doc.md'), '## Requirements\n\n- R1. Shows two decimals.\n- R2. Rejects zero people.\n\n## Examples\n\n- AE1. Given 100, 10, 3 ...\n');
+    const inputs = {
+      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
+      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
+      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'AE1', status: 'met', evidence: 'x' }] }),
+      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
+    };
+    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate' });
+  });
+});

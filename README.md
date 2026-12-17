@@ -59,7 +59,7 @@ git clone https://github.com/malinindev/engineering-workflows ~/.engineering-wor
 | --- | --- |
 | [#1](https://github.com/malinindev/engineering-workflows-demo/pull/1) | Баг сразу в Engineering, без согласований. Независимая проверка за три раунда: дважды нашла дефекты, их исправили. Видео и скриншот QA в PR, отчёт комментарием |
 | [#2](https://github.com/malinindev/engineering-workflows-demo/pull/2) | Скилл `/engineer` из Claude Code. Сам выбрал ключ задачи, запустил Engineering, довёл до PR и отчитался |
-| [#3](https://github.com/malinindev/engineering-workflows-demo/pull/3) | `/feature` от сырой идеи. Бриф отправлен на доработку и утверждён со второго раза. Спецификация с архитектурными решениями утверждена. План прошёл ревью revmux за два круга и утверждён. QA прошло 15 из 15 сценариев |
+| [#3](https://github.com/malinindev/engineering-workflows-demo/pull/3) | `/feature` от сырой идеи. Бриф отправлен на доработку и утверждён со второго раза. Спецификация с архитектурными решениями утверждена. План прошёл ревью revmux за два круга и утверждён. QA прошло 16 из 16 сценариев |
 
 Ещё проверено: `setup.sh` с нуля в пустом домашнем каталоге и подключение проекта, хуки на каждом событии, итог `blocked` при исчерпании кругов.
 

@@ -61,12 +61,15 @@ Keep the current run's ID; it changes when one stage starts the next.
    - `continue`, `needs-spec`, `spec-change`, `needs-brief`: the next stage starts by itself on the
      same item. Find it: `archon workflow runs --item <key> --json` lists the item's runs; the next
      one has `cause.runId` equal to the run that just ended. When it appears, say which stage
-     started and continue from step 1 with its ID; a run with `awaitingExecution` or `heldBehind`
-     set is queued behind other work and starts by itself. Look again every 20 seconds for up to
-     5 minutes. When none appears, `archon workflow attention` says why a start was refused (a
+     started and continue from step 1 with its ID. Until it appears, the same JSON says where the
+     start is: under `queued` or `held` it waits for a free slot and starts by itself (keep
+     waiting, however long); under `skipped` it was refused, with the reason. A run whose
+     `awaitingExecution.state` is `unowned` was admitted but nothing runs it: show the user the
+     `archon trigger execute` command `archon trigger inspect <request-id>` gives. When nothing at
+     all appears within 5 minutes, `archon workflow attention` says why a start was refused (a
      start limit, a missing setting file); show that. Only when it names nothing are the chain
-     bindings missing for this repository: tell the user to run `setup.sh project <repo>` and start
-     the next stage by hand.
+     bindings missing for this repository: tell the user to run `setup.sh project <repo>` and
+     start the next stage by hand.
    - `ready`: this stage is done and nothing follows it; show where the document is
      (`archon workflow artifacts <runId> brief.md` or `spec.md`). Stop following.
    - `pr-ready`: show the pull request links from `pr_urls` and the report

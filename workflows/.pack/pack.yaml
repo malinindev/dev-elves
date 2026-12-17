@@ -108,6 +108,10 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
+      qa_start_command: { input: qa_start_command }
+      qa_ready_path: { input: qa_ready_path }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -125,6 +129,10 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
+      qa_start_command: { input: qa_start_command }
+      qa_ready_path: { input: qa_ready_path }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -144,6 +152,10 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
+      qa_start_command: { input: qa_start_command }
+      qa_ready_path: { input: qa_ready_path }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -163,3 +175,7 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
+      qa_start_command: { input: qa_start_command }
+      qa_ready_path: { input: qa_ready_path }

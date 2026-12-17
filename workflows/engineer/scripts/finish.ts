@@ -26,7 +26,8 @@ function returns() {
   return runs.filter(r => r.pack?.key === own && r.pack?.workflow === 'engineer' && ['needs-spec', 'spec-change'].includes(r.outcome ?? '')).length;
 }
 function sendBack(outcome: 'needs-spec' | 'spec-change', why: string) {
-  const limit = Number(input('max_returns')) || 2;
+  const parsed = Number.parseInt(input('max_returns'), 10);
+  const limit = Number.isNaN(parsed) ? 2 : parsed;
   if (returns() >= limit) return { outcome: 'blocked', summary: `Would go back to Specification a ${limit + 1}th time: ${why}` };
   return { outcome, summary: why };
 }

@@ -38,6 +38,7 @@ check_prerequisites() {
   version_ge "$claude_version" "$CLAUDE_CODE_MIN_VERSION" ||
     die "Claude Code $CLAUDE_CODE_MIN_VERSION or newer is required (found $claude_version): run 'claude update'"
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) warn "$BIN_DIR is not on PATH; add it, or tools installed there will not be found" ;; esac
+  have timeout || have gtimeout || warn "no 'timeout' command (macOS: brew install coreutils): a QA app left by a cancelled run is not stopped on its own"
 }
 
 install_archon() {

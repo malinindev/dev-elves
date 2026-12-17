@@ -7,6 +7,9 @@ The change: `git diff $INPUTS.base HEAD` in this checkout.
 
 For every requirement (R-ID) and acceptance example (AE-ID), decide from the code and its tests
 whether the change meets it: `met`, `not-met`, or `unclear`, with the file and line that shows it.
+An example that allows several outcomes ("the browser blocks it, or the message appears") is met
+by any of them. `not-met` means you found evidence the change does not do what it says; when you
+could not tell, say `unclear` and why.
 A requirement amended during implementation is judged as amended, and the amendment itself is
 listed as a deviation. Then list anything the change does that no requirement asked for.
 

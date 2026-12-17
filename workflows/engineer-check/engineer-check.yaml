@@ -145,6 +145,7 @@ nodes:
 
         - id: tests
           display: { label: "Test quality" }
+          context: fresh
           depends_on: [snapshot]
           when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
           command: tests
@@ -172,6 +173,7 @@ nodes:
 
         - id: consolidate
           display: { label: "Consolidate the checks" }
+          context: fresh
           depends_on: [integrate, snapshot, code-review, requirements, tests, qa]
           trigger_rule: all_done
           command: consolidate
@@ -194,6 +196,7 @@ nodes:
 
         - id: judge
           display: { label: "Independent judge" }
+          context: fresh
           depends_on: [consolidate]
           when: "$consolidate.output.contradictions == 'true'"
           command: judge
@@ -266,6 +269,7 @@ nodes:
 
   - id: report
     display: { label: "Report" }
+    context: fresh
     depends_on: [rounds]
     command: report
     model: ['@ew-assistant', sonnet]

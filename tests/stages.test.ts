@@ -67,6 +67,14 @@ describe('plan result', () => {
     expect(run('medium', 'auto').result).toMatchObject({ stack: false });
     expect(run('medium', 'auto', [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]).result).toMatchObject({ stack: true });
   });
+  test('a plan that names a unit twice is blocked', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# plan');
+    const twice = { ...extracted([]), output: { units: [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U1', title: 'b', depends_on: [] }], scenarios: [], slices: [], summary: '' } };
+    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'small', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [twice]) } });
+    expect(result.output).toMatchObject({ status: 'blocked' });
+  });
   test('a spec change passes through without execution data', () => {
     const dir = scratch();
     const result = runScript(
@@ -154,10 +162,11 @@ describe('completion events read the stage result, not a step of the same name',
 });
 
 describe('blind QA result', () => {
-  function finish(results: unknown[], scenarios = '## AE1: a\n\nsteps\n\n## AE2: b\n\nsteps\n') {
+  function finish(results: unknown[], scenarios = '## AE1: a\n\nsteps\n\n## AE2: b\n\nsteps\n', screenshots = ['AE1', 'AE2']) {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    for (const id of screenshots) writeFileSync(join(artifacts, 'qa', `${id}.png`), 'png');
     return runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
   }
   test('passes when every scenario passed', () => {
@@ -165,6 +174,9 @@ describe('blind QA result', () => {
   });
   test('a missing scenario is not a pass', () => {
     expect(finish([{ id: 'AE1', status: 'pass', observed: '' }])).toMatchObject({ passed: false });
+  });
+  test('a pass without a screenshot is not a pass', () => {
+    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }], undefined, ['AE1'])).toMatchObject({ passed: false });
   });
   test('an extra failed result is not a pass', () => {
     expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }, { id: 'X', status: 'fail', observed: '' }])).toMatchObject({ passed: false });

@@ -3,7 +3,7 @@
 // requirement, a major test-quality problem, and for a UI change, blind QA that did not pass
 // every scenario. Only when every gate holds does the consolidation (or the judge, when the
 // checks disagreed) decide.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
@@ -27,6 +27,14 @@ const ui = input('ui') === 'true';
 const decided = parse<Decided>(input('judge')) ?? parse<Decided>(input('consolidate'));
 const fixed = parse<Fixed>(input('fixed'));
 
+/** Every requirement (R-ID) and acceptance example (AE-ID) the document defines. */
+function documentIds(): string[] {
+  const doc = join(process.env.ARTIFACTS_DIR ?? '', 'doc.md');
+  if (!existsSync(doc)) return [];
+  const ids = [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:[-*]\s+)?\**((?:R|AE)\d+)\b[.:]/gm)].map(m => m[1]);
+  return [...new Set(ids)];
+}
+
 function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string } | null {
   if (fixed?.status === 'blocked') return { decision: 'blocked', findings: `The fix could not go on: ${fixed.blocker}` };
   if (!integrate.passed) {
@@ -42,12 +50,18 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
     return { decision: 'blocked', findings: 'The change touches UI, but the approved plan has no acceptance scenario a tester can check in the app, so blind QA has nothing to verify.' };
   }
   if (review && !review.complete) return { decision: 'revalidate', findings: 'The code review did not complete; validation runs again.' };
-  if (requirements && requirements.items.length === 0) return { decision: 'revalidate', findings: 'The requirements check returned no requirements; validation runs again.' };
+  if (requirements) {
+    const checked = new Set(requirements.items.map(item => item.id));
+    if (checked.size === 0) return { decision: 'revalidate', findings: 'The requirements check returned no requirements; validation runs again.' };
+    const skipped = documentIds().filter(id => !checked.has(id));
+    if (skipped.length > 0) return { decision: 'revalidate', findings: `The requirements check skipped ${skipped.join(', ')}; validation runs again.` };
+  }
   const problems: string[] = [];
   if (ui && qa && !qa.passed) problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
   if (review && !review.clean) problems.push(`The code review reported ${review.blocking} critical or major findings: ${review.report}`);
+  // `unclear` is not a veto: the consolidation, or the judge, weighs it with the other checks.
   for (const item of requirements?.items ?? []) {
-    if (item.status !== 'met') problems.push(`Requirement ${item.id} is ${item.status}: ${item.evidence}`);
+    if (item.status === 'not-met') problems.push(`Requirement ${item.id} is not met: ${item.evidence}`);
   }
   for (const problem of tests?.problems ?? []) {
     if (problem.severity === 'major') problems.push(`Test quality: ${problem.where}: ${problem.problem}`);

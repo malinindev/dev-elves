@@ -19,12 +19,17 @@ const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | 
 const notes = [published.note, babysat?.residuals ?? '', evidence?.error ?? ''];
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+/** Checks out the branch and fast-forwards it to GitHub's copy, which babysitting may have updated. */
+function syncBranch(branch: string) {
+  spawnSync('git', ['checkout', '--quiet', branch]);
+  if (spawnSync('git', ['fetch', '--quiet', 'origin', branch]).status === 0) spawnSync('git', ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']);
+}
 const remote = prs.map(pr => {
   const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,headRefOid,headRefName,baseRefName'], { encoding: 'utf8' });
   return view.status === 0 ? (JSON.parse(view.stdout) as Remote) : null;
 });
 const top = remote.at(-1);
-if (top?.headRefName) spawnSync('git', ['checkout', '--quiet', top.headRefName]);
+if (top?.headRefName) syncBranch(top.headRefName);
 const head = git('rev-parse', 'HEAD');
 const dirty = git('status', '--porcelain') !== '';
 
@@ -35,8 +40,11 @@ function chainProblem(): string {
   for (let i = 1; i < layers.length; i += 1) {
     if (layers[i].baseRefName !== layers[i - 1].headRefName) return `layer ${i + 1} targets ${layers[i].baseRefName}, not the layer below (${layers[i - 1].headRefName})`;
   }
-  for (const layer of layers) {
-    if (spawnSync('git', ['merge-base', '--is-ancestor', layer.headRefOid, head]).status !== 0) return `layer ${layer.headRefName} is not part of the validated branch`;
+  for (let i = 0; i < layers.length; i += 1) {
+    const above = i + 1 < layers.length ? layers[i + 1].headRefOid : head;
+    if (spawnSync('git', ['merge-base', '--is-ancestor', layers[i].headRefOid, above]).status !== 0) {
+      return `layer ${layers[i].headRefName} is not contained in the layer above it`;
+    }
   }
   return '';
 }

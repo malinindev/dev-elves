@@ -23,7 +23,15 @@ const files = (existsSync(qa) ? readdirSync(qa) : [])
 if (files.length === 0 || prs.length === 0) {
   emit({ attached: 0, error: '' });
 } else {
-  const result = spawnSync('gh', ['pr', 'edit', prs[0].url, ...files.flatMap(f => ['--attach', f.file])], { encoding: 'utf8' });
-  if (result.status === 0) writeFileSync(registry, JSON.stringify([...attached, ...files.map(f => f.digest)]));
-  emit({ attached: result.status === 0 ? files.length : 0, error: result.status === 0 ? '' : `QA evidence was not attached: ${result.stderr.trim()}` });
+  // gh attaches at most 50 files per command.
+  const done: string[] = [];
+  const errors: string[] = [];
+  for (let i = 0; i < files.length; i += 40) {
+    const batch = files.slice(i, i + 40);
+    const result = spawnSync('gh', ['pr', 'edit', prs[0].url, ...batch.flatMap(f => ['--attach', f.file])], { encoding: 'utf8' });
+    if (result.status === 0) done.push(...batch.map(f => f.digest));
+    else errors.push(result.stderr.trim());
+  }
+  writeFileSync(registry, JSON.stringify([...attached, ...done]));
+  emit({ attached: done.length, error: errors.length ? `QA evidence was not fully attached: ${errors.join('; ')}` : '' });
 }
