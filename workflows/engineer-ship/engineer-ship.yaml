@@ -68,13 +68,8 @@ nodes:
     display: { label: "First delivery?" }
     depends_on: [babysit]
     when: "$babysit.output.status == 'ready'"
+    script: once
     runtime: bun
-    script: |
-      import { existsSync, writeFileSync } from 'node:fs';
-      const marker = `${process.env.ARTIFACTS_DIR}/ship/compounded`;
-      const first = !existsSync(marker);
-      if (first) writeFileSync(marker, new Date().toISOString());
-      console.log(JSON.stringify({ first }));
     output_format:
       type: object
       additionalProperties: false

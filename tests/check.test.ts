@@ -13,6 +13,7 @@ function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?
   writeFileSync(log, 'type error in src/a.ts');
   const values: Record<string, unknown> = {
     ui: 'false',
+    fixed: null,
     requirements: null,
     tests: null,
     qa: null,
@@ -123,9 +124,22 @@ function verdictWith(overrides: Record<string, unknown>) {
     qa: null,
     consolidate: { decision: 'accept', findings: '', summary: '' },
     judge: null,
+    fixed: null,
     ui: false,
     ...overrides,
   };
   const inputs = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, k === 'ui' ? String(v) : JSON.stringify(v)]));
   return runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output;
 }
+
+describe('more gates', () => {
+  test('a fixer that could not go on blocks before delivery', () => {
+    expect(verdictWith({ fixed: { status: 'blocked', blocker: 'R2 contradicts R4' } })).toMatchObject({ decision: 'blocked' });
+  });
+  test('a UI change with no checkable scenario is blocked', () => {
+    expect(verdictWith({ ui: true, qa: { ran: false, passed: false, report: '', problem: 'no-scenarios' } })).toMatchObject({ decision: 'blocked' });
+  });
+  test('an empty requirements check is run again', () => {
+    expect(verdictWith({ requirements: { items: [] } })).toMatchObject({ decision: 'revalidate' });
+  });
+});

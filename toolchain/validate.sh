@@ -20,7 +20,10 @@ bun test --preload ./tests/archon-script.preload.ts tests/ || bad "unit tests"
 step "Archon loads every workflow of the pack"
 # Plugin skills (plugin:skill) resolve in Claude Code, not on disk: validate cannot see them and
 # warns; the skill-name check below covers them.
-report="$(archon validate workflows --workflow-source workflows --json 2>/dev/null || true)"
+report="$(archon validate workflows --workflow-source workflows --json 2>/dev/null)" || true
+expected="$(find workflows -mindepth 2 -maxdepth 2 -name '*.yaml' -not -path 'workflows/.*' | wc -l | tr -d ' ')"
+loaded="$(echo "$report" | jq '[.results[]? | select(.workflowName != null)] | length' 2>/dev/null || echo 0)"
+[ "$loaded" = "$expected" ] || bad "archon validate checked $loaded of $expected workflows"
 echo "$report" | jq -r '.results[] | select(.workflowName != null) | "  \(.workflowName): \(if (.issues | map(select(.level == "error")) | length) > 0 then "ERRORS" else "ok" end)"' 2>/dev/null || true
 errors="$(echo "$report" | jq '[.results[]? | .issues[]? | select(.level == "error")] | length' 2>/dev/null || echo parse-failed)"
 if [ "$errors" != 0 ]; then

@@ -39,7 +39,16 @@ async function start() {
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const log = openSync(join(dir, 'app.log'), 'a');
-  const child = spawn('bash', ['-lc', command], { detached: true, stdio: ['ignore', log, log], env: { ...process.env, PORT: String(port) } });
+  // Archon does not end processes a finished node left behind, so the app ends itself after two
+  // hours even if the run is cancelled before the stop step.
+  stopApp();
+  const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
+  const argv = guard ? [guard, '--kill-after=30s', '2h', 'bash', '-lc', command] : ['bash', '-lc', command];
+  const child = spawn(argv[0], argv.slice(1), {
+    detached: true,
+    stdio: ['ignore', log, log],
+    env: { ...process.env, PORT: String(port) },
+  });
   child.unref();
   writeFileSync(pidFile, String(child.pid));
 

@@ -133,3 +133,40 @@ describe('hooks', () => {
     expect(existsSync(join(dir, 'artifacts', 'hooks.log'))).toBe(false);
   });
 });
+
+describe('completion events read the stage result, not a step of the same name', () => {
+  test('a QA finish step inside the checks does not shadow the run result', () => {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    mkdirSync(join(dir, '.archon', 'hooks'), { recursive: true });
+    writeFileSync(join(dir, '.archon', 'hooks', 'hook.sh'), '#!/usr/bin/env bash\ncp "$EW_EVENT_FILE" "$OUT"\n');
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: dir });
+    const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    const listing = outcomes(dir, [
+      { node_id: 'finish', state: 'completed', output: { outcome: 'pr-ready', summary: 's', pr_urls: ['u'] } },
+      { node_id: 'check__rounds.qa__finish', state: 'completed', output: { ran: true, passed: true }, loop_group_path: [{ groupId: 'check__rounds', iteration: 3 }] },
+    ]);
+    const out = join(dir, 'event.json');
+    runScript('.shared/scripts/hook.ts', { script: '.archon/hooks/hook.sh', event: 'on_workflow_completed', base, result_node: 'finish', files: '{}' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out, NODE_OUTCOMES_FILE: listing } });
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ outcome: 'pr-ready', pr_urls: ['u'] });
+  });
+});
+
+describe('blind QA result', () => {
+  function finish(results: unknown[], scenarios = '## AE1: a\n\nsteps\n\n## AE2: b\n\nsteps\n') {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    return runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
+  }
+  test('passes when every scenario passed', () => {
+    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }])).toMatchObject({ passed: true });
+  });
+  test('a missing scenario is not a pass', () => {
+    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }])).toMatchObject({ passed: false });
+  });
+  test('an extra failed result is not a pass', () => {
+    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }, { id: 'X', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
+  });
+});

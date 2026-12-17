@@ -21,7 +21,7 @@ if (!unit) {
     unit: unit.id,
     title: unit.title,
     mode: unit.mode,
-    round: unit.rounds + 1,
+    round: unit.rounds + unit.checks + 1,
     start: unit.start_sha,
     findings: unit.findings,
     guidance: unit.guidance,

@@ -210,11 +210,12 @@ nodes:
 
         - id: verdict
           display: { label: "Verdict" }
-          depends_on: [consolidate, judge]
+          depends_on: [fix, consolidate, judge]
           trigger_rule: none_failed_min_one_success
           script: verdict
           runtime: bun
           with:
+            fixed: { from: $fix.output, if_skipped: null }
             integrate: $integrate.output
             snapshot: $snapshot.output
             ui: $context.output.ui

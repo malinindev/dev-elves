@@ -28,5 +28,7 @@ if (problem) {
   const lines = answer.results.map(r => `- **${r.id}: ${r.status.toUpperCase()}**. ${r.observed}`);
   const missing = expected.filter(id => !byId.has(id)).map(id => `- **${id}: NOT CHECKED**`);
   writeFileSync(report, `# Blind QA\n\n${answer.summary}\n\n${[...lines, ...missing].join('\n')}\n\nEvidence: ${evidence.join(', ') || 'none'}\n`);
-  emit({ ran: true, passed: expected.length > 0 && gaps.length === 0, report, problem: gaps.length ? 'failed' : '' });
+  const failed = answer.results.filter(r => r.status !== 'pass');
+  const passed = expected.length > 0 && gaps.length === 0 && failed.length === 0;
+  emit({ ran: true, passed, report, problem: passed ? '' : 'failed' });
 }

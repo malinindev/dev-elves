@@ -23,7 +23,11 @@ function approved(plan: Extracted) {
   const multi = plan.units.length > 1;
   let stack = multi && setting !== 'never';
   if (setting === 'auto') stack = input('size') === 'large' ? multi : plan.slices.length > 1;
-  const slices = !stack ? [] : plan.slices.length > 1 ? plan.slices : plan.units.map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
+  // The plan's slices are used only when they cover every unit exactly once; otherwise every
+  // unit becomes its own layer, which is always a valid stack.
+  const covered = plan.slices.flatMap(slice => slice.units);
+  const exact = covered.length === plan.units.length && plan.units.every(u => covered.includes(u.id));
+  const slices = !stack ? [] : plan.slices.length > 1 && exact ? plan.slices : plan.units.map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
 
   const doc = readFileSync(join(artifacts, 'doc.md'), 'utf8');
   mkdirSync(join(artifacts, 'plan'), { recursive: true });

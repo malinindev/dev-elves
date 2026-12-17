@@ -54,7 +54,7 @@ if (!input('script').trim()) {
 
     // The node whose output carries the run's outcome, read from the engine's listing so a
     // failed result node still produces an event.
-    const result = input('result_node') ? lastOutput(input('result_node')) : null;
+    const result = input('result_node') ? lastOutput(input('result_node'), true) : null;
     const read = readItem();
     const payload = {
       schema_version: 1,
@@ -72,6 +72,8 @@ if (!input('script').trim()) {
     const eventFile = join(snapshot, 'event.json');
     writeFileSync(eventFile, JSON.stringify(payload, null, 2));
 
+    // From the snapshot's root, so a path from the project root (`.archon/hooks/lib.sh`) reaches
+    // the trusted copy; a hook finds its own folder as `$(dirname "$0")`.
     const run = spawnSync(file, [], {
       cwd: snapshot,
       env: { ...process.env, EW_EVENT_FILE: eventFile, EW_CHECKOUT: process.cwd() },

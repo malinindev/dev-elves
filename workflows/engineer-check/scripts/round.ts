@@ -28,7 +28,7 @@ if (fixed?.status === 'blocked') {
   if (!shipped || shipped.status === 'failed') [next, reason] = ['blocked', `Delivery failed. ${shipped?.note ?? ''}`.trim()];
   else if (shipped.status === 'needs-human') [next, reason] = ['blocked', `The pull requests need a person: ${shipped.note}`];
   else if (shipped.moved) [next, reason] = ['revalidate', `The code changed after validation; validating again. ${shipped.note}`.trim()];
-  else next = 'done';
+  else [next, reason] = ['done', [verdict.summary, shipped.note].filter(Boolean).join('\n')];
 }
 if ((next === 'fix' || next === 'revalidate') && round >= limit) {
   [next, reason] = ['blocked', `Validation did not converge in ${limit} rounds. Last: ${reason}`];

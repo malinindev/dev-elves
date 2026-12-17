@@ -105,6 +105,9 @@ bindings:
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_rounds: { input: review_rounds }
+      check_rounds: { input: check_rounds }
+      max_returns: { input: max_returns }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -119,6 +122,9 @@ bindings:
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_rounds: { input: review_rounds }
+      check_rounds: { input: check_rounds }
+      max_returns: { input: max_returns }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -135,6 +141,9 @@ bindings:
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_rounds: { input: review_rounds }
+      check_rounds: { input: check_rounds }
+      max_returns: { input: max_returns }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -151,3 +160,6 @@ bindings:
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_rounds: { input: review_rounds }
+      check_rounds: { input: check_rounds }
+      max_returns: { input: max_returns }

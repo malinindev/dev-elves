@@ -51,7 +51,7 @@ describe('build loop state', () => {
     const artifacts = setup();
     pick(artifacts);
     record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: '/c/verify.log' } });
-    expect(state(artifacts).units[0]).toMatchObject({ mode: 'fix', rounds: 1 });
+    expect(state(artifacts).units[0]).toMatchObject({ mode: 'fix', checks: 1, rounds: 0 });
     expect(state(artifacts).units[0].findings).toContain('/c/verify.log');
   });
 

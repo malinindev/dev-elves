@@ -14,6 +14,7 @@ type Requirements = { items: { id: string; status: string; evidence: string }[] 
 type Tests = { problems: { severity: string; where: string; problem: string }[] } | null;
 type QA = { ran: boolean; passed: boolean; report: string; problem: string } | null;
 type Decided = { decision: 'accept' | 'fix' | 'blocked'; findings: string; summary: string } | null;
+type Fixed = { status: string; blocker: string } | null;
 
 const parse = <T>(text: string): T => (text && text !== 'null' ? JSON.parse(text) : null) as T;
 const integrate = parse<Checked>(input('integrate'));
@@ -24,8 +25,10 @@ const tests = parse<Tests>(input('tests'));
 const qa = parse<QA>(input('qa'));
 const ui = input('ui') === 'true';
 const decided = parse<Decided>(input('judge')) ?? parse<Decided>(input('consolidate'));
+const fixed = parse<Fixed>(input('fixed'));
 
 function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string } | null {
+  if (fixed?.status === 'blocked') return { decision: 'blocked', findings: `The fix could not go on: ${fixed.blocker}` };
   if (!integrate.passed) {
     const log = readFileSync(integrate.log, 'utf8').slice(-4000);
     return { decision: 'fix', findings: `The project's integration checks failed (${integrate.log}):\n\n${log}` };
@@ -35,9 +38,13 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
     return { decision: 'blocked', findings: 'The change touches UI, but the project has no qa_start_command, so blind QA cannot run. Set it in .archon/packs/malinindev.engineering-workflows.yaml.' };
   }
   if (ui && qa?.problem === 'tool-missing') return { decision: 'blocked', findings: `Blind QA cannot run on this machine: ${qa.report}` };
+  if (ui && qa?.problem === 'no-scenarios') {
+    return { decision: 'blocked', findings: 'The change touches UI, but the approved plan has no acceptance scenario a tester can check in the app, so blind QA has nothing to verify.' };
+  }
   if (review && !review.complete) return { decision: 'revalidate', findings: 'The code review did not complete; validation runs again.' };
+  if (requirements && requirements.items.length === 0) return { decision: 'revalidate', findings: 'The requirements check returned no requirements; validation runs again.' };
   const problems: string[] = [];
-  if (ui && qa && !qa.passed && qa.problem !== 'no-scenarios') problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
+  if (ui && qa && !qa.passed) problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
   if (review && !review.clean) problems.push(`The code review reported ${review.blocking} critical or major findings: ${review.report}`);
   for (const item of requirements?.items ?? []) {
     if (item.status !== 'met') problems.push(`Requirement ${item.id} is ${item.status}: ${item.evidence}`);

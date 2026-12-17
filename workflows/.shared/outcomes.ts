@@ -14,10 +14,13 @@ function nodes(): NodeEntry[] {
 
 const iteration = (n: NodeEntry) => n.loop_group_path?.at(-1)?.iteration ?? 0;
 
-/** The output of the latest completed run of the node whose id ends with `suffix`. */
-export function lastOutput(suffix: string): Record<string, unknown> | null {
+/**
+ * The output of the latest completed run of a node: one whose id ends with `suffix` (inside a
+ * loop or an included block), or with `exact`, the top-level node of exactly that id.
+ */
+export function lastOutput(suffix: string, exact = false): Record<string, unknown> | null {
   const matches = nodes()
-    .filter(n => n.state === 'completed' && n.output && (n.node_id === suffix || n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`)))
+    .filter(n => n.state === 'completed' && n.output && (n.node_id === suffix || (!exact && (n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`)))))
     .sort((a, b) => iteration(a) - iteration(b));
   return matches.at(-1)?.output ?? null;
 }

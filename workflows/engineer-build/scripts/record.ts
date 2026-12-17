@@ -39,7 +39,7 @@ if (!input('unit')) {
       unit.guidance = consulted.guidance;
     }
   } else if (checked && !checked.passed) {
-    unit.rounds += 1;
+    unit.checks += 1;
     unit.mode = 'fix';
     unit.findings = `The project's checks failed after this unit. Read the log: ${checked.log}`;
   } else if (reviewed?.clean) {
@@ -53,9 +53,12 @@ if (!input('unit')) {
       ? `The review could not complete; a reviewer failed. Change nothing for that; findings so far: ${reviewed.report}`
       : `Review findings to fix: ${reviewed?.report ?? 'none recorded'}`;
   }
-  if (unit.status === 'pending' && unit.rounds >= limit) {
+  // Two budgets of the same size: rounds that fix review findings, and rounds that fix failing
+  // project checks.
+  if (unit.status === 'pending' && (unit.rounds >= limit || unit.checks >= limit)) {
     unit.status = 'blocked';
-    state.blocked = `${unit.id}: still failing checks or review after ${limit} rounds. Last: ${unit.findings}`;
+    const what = unit.rounds >= limit ? 'review findings' : 'failing project checks';
+    state.blocked = `${unit.id}: still ${what} after ${limit} rounds. Last: ${unit.findings}`;
   }
   write(state);
   emit(summary(state));

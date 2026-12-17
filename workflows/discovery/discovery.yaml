@@ -105,7 +105,7 @@ nodes:
             form: select
             options:
               - { id: approve, label: Approve, does: The brief is final and the run finishes. }
-              - { id: reject, label: Request changes, does: The writer revises the brief using your text. }
+              - { id: reject, label: Request changes, does: "The writer revises the brief using your text, including your answer to the open question." }
               - { id: stop, label: Stop, does: The run ends without a brief. }
 
   - id: decision

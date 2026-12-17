@@ -12,6 +12,7 @@ export type Unit = {
   status: 'pending' | 'done' | 'blocked';
   start_sha: string | null;
   rounds: number;
+  checks: number;
   consults: number;
   mode: 'implement' | 'fix' | 'retry';
   findings: string;
