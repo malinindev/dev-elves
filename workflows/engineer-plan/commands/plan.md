@@ -29,6 +29,9 @@ requirements and its Key Decisions: treat every Key Decision as
      reviewed on its own: its tests and the code that makes them pass are in the same unit, never
      a unit of failing tests followed by a unit of code. For a bug, the unit that fixes it starts
      with the test that reproduces it. Give each unit a U-ID and its depends-on.
+   - Acceptance examples describe behaviour you checked in the code and the markup. A task that
+     must not change behaviour keeps today's behaviour in its examples, including what the
+     browser itself does (such as native form validation), not what you assume it does.
    - When a requirement can be met in a better way than written, change it in the document and
      mark it `(changed at planning: <why>)`. The person approving the plan sees the marks.
    - When a requirement or a settled decision cannot be built, asks for the wrong thing or would

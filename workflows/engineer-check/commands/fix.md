@@ -15,8 +15,14 @@ When that names files, read them. Run the `compound-engineering:ce-work` skill a
 - When a finding needs an architecture decision, get an independent opinion first:
   `codex exec --sandbox read-only "<the question, with the files involved>"`, follow it, and note
   the decision in `summary`.
-- When a requirement cannot be met as written, do not deviate silently: return `blocked` with the
-  conflict in `blocker`.
+- When a requirement or an acceptance example is itself wrong (it contradicts the task, the
+  approved scope or how the product behaves today) or cannot be met as written, do not stop and do
+  not deviate silently. Ask Codex the same way, with the requirement, the evidence and your
+  proposed wording. When Codex agrees, change the requirement in `$ARTIFACTS_DIR/doc.md` and, for
+  an acceptance example, the same scenario in `$ARTIFACTS_DIR/qa/scenarios.md`, marking each
+  `(changed at implementation: <why>, agreed with Codex)`, and add a line to
+  `$ARTIFACTS_DIR/deviations.md`. A change may make an example truthful; it may never just make a
+  failing check pass. Return `blocked` only when Codex says a person must decide.
 - Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`.
   Leave the checkout clean.
 
