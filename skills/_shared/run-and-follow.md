@@ -37,38 +37,46 @@ item key.
 
 ## 4. Follow until the item stops moving
 
-Repeat:
+Keep the current run's ID; it changes when one stage starts the next.
 
-1. `archon workflow wait --item <key> --json --timeout 3600`. It returns when any run on the item
-   finishes, pauses for an answer, or needs attention. Exit 3 means nothing happened within the
-   hour: wait again.
-2. For each result:
-   - **Paused for approval** (`attention.form` is `select` with `approve`, `reject`, `stop`):
-     read the document named in the message with
-     `archon workflow artifacts <runId> <file>` (`brief.md`, `spec.md` or `doc.md`). Show the
-     user the summary from the message and the parts that matter for the decision: for a brief,
-     the problem and the proposed solution; for a specification, the requirements, acceptance
-     examples and key decisions; for a plan, the units, every `(changed at planning: …)` mark and
-     the risks. Offer the whole file on request. Then ask: approve, request changes (with what to
-     change), or stop. Answer with the occurrence from the wait:
-     - approve: `archon workflow approve <runId> --occurrence <occ> --detach`
-     - changes: `archon workflow reject <runId> "<the user's words>" --occurrence <occ> --detach`
-     - stop: `archon workflow respond <runId> stop "<reason>" --occurrence <occ> --detach`
-   - **Paused with a question** (`form` is `message`): put the question to the user and answer
-     with `archon workflow approve <runId> "<their answer>" --occurrence <occ> --detach`.
-   - **Finished**: read the result with `archon workflow get <runId> --json`
-     (`terminal_record.returns.value`) and tell the user what happened, in one or two lines:
-     - `continue`, `needs-spec`, `spec-change`, `needs-brief`: the next stage starts by itself on
-       the same item; say which and keep following.
-     - `ready`: this stage is done and nothing follows it; show where the document is
-       (`archon workflow artifacts <runId> brief.md` or `spec.md`). Stop following.
-     - `pr-ready`: show the pull request links from `pr_urls` and the report
-       (`archon workflow artifacts <runId> report.md`). Stop following.
-     - `stopped`: say so. Stop following.
-     - `blocked`, or a failed run: show the reason from the result's `summary` (or
-       `archon workflow get <runId>` for a failure) and what the user can do:
-       `archon workflow resume <runId>` after fixing the cause, or a new run. Stop following.
-   - **Needs attention for another reason** (an overdue tool, a lost owner): show it and stop.
+1. `archon workflow wait <runId> --json --timeout 3600`. It returns when the run finishes, pauses
+   for an answer, or needs attention. Exit 3 means nothing happened within the hour: wait again.
+2. **Paused for approval** (`attention.form` is `select` with `approve`, `reject`, `stop`): read
+   the document named in the message with `archon workflow artifacts <runId> <file>` (`brief.md`,
+   `spec.md` or `doc.md`). Show the user the summary from the message and the parts that matter
+   for the decision: for a brief, the problem and the proposed solution; for a specification, the
+   requirements, acceptance examples and key decisions; for a plan, the units, every
+   `(changed at planning: …)` mark, the risks and the review line. Offer the whole file on
+   request. When the message carries an open question, put it to the user too: their answer goes
+   back as a requested change. Then ask: approve, request changes (with what to change), or stop.
+   Answer with the occurrence from the wait, then wait again on the same run:
+   - approve: `archon workflow approve <runId> --occurrence <occ> --detach`
+   - changes: `archon workflow reject <runId> "<the user's words>" --occurrence <occ> --detach`
+   - stop: `archon workflow respond <runId> stop "<reason>" --occurrence <occ> --detach`
+3. **Paused with a question** (`form` is `message`): put the question to the user and answer with
+   `archon workflow approve <runId> "<their answer>" --occurrence <occ> --detach`.
+4. **Finished**: read the result with `archon workflow get <runId> --json`
+   (`terminal_record.returns.value`; the outcome is also `completed_outcome`) and say what
+   happened in one or two lines:
+   - `continue`, `needs-spec`, `spec-change`, `needs-brief`: the next stage starts by itself on the
+     same item. Find it: `archon workflow runs --item <key> --json` lists the item's runs; the next
+     one has `cause.runId` equal to the run that just ended. A start can wait in a queue for a
+     minute; look again every 20 seconds for up to 5 minutes. When it appears, say which stage
+     started and continue from step 1 with its ID. When none appears, the chain bindings are not
+     registered for this repository: tell the user to run `setup.sh project <repo>` and start the
+     next stage by hand.
+   - `ready`: this stage is done and nothing follows it; show where the document is
+     (`archon workflow artifacts <runId> brief.md` or `spec.md`). Stop following.
+   - `pr-ready`: show the pull request links from `pr_urls` and the report
+     (`archon workflow artifacts <runId> report.md`). Stop following.
+   - `stopped`: say so. Stop following.
+   - `blocked`: show the reason from the result's `summary` and what the user can do about it.
+     A blocked run has ended: after the cause is fixed, start the stage again on the same item.
+     Stop following.
+   - The run itself `failed` (no outcome): show the error from `archon workflow get <runId>`.
+     After fixing the cause, `archon workflow resume <runId>` continues it from where it stopped.
+     Stop following.
+5. **Needs attention for another reason** (an overdue tool, a lost owner): show it and stop.
 
 Never approve on the user's behalf, and never answer a question yourself, unless the user told you
 to run without approvals (then the run was started with the approval settings off).

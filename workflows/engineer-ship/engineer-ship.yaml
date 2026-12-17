@@ -7,6 +7,10 @@ description: |
 
 provider: claude
 
+inputs:
+  checked: { required: true, description: The commit validation accepted. }
+  base: { required: true, description: The commit the run started on. }
+
 returns: result
 
 nodes:
@@ -31,6 +35,13 @@ nodes:
     when: "$publish.output.status == 'published'"
     script: evidence
     runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        attached: { type: number }
+        error: { type: string }
+      required: [attached, error]
 
   - id: babysit
     display: { label: "CI and bot reviews" }
@@ -93,7 +104,9 @@ nodes:
     script: result
     runtime: bun
     with:
+      checked: $INPUTS.checked
       published: $publish.output
+      evidence: { from: $evidence.output, if_skipped: null }
       babysat: { from: $babysit.output, if_skipped: null }
     output_format:
       type: object

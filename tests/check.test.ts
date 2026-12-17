@@ -11,7 +11,11 @@ function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?
   mkdirSync(join(artifacts, 'check'), { recursive: true });
   const log = join(artifacts, 'integration.log');
   writeFileSync(log, 'type error in src/a.ts');
-  const values = {
+  const values: Record<string, unknown> = {
+    ui: 'false',
+    requirements: null,
+    tests: null,
+    qa: null,
     integrate: inputs.integrate ?? passed,
     snapshot: inputs.snapshot ?? clean,
     code_review: inputs.code_review ?? { complete: true, clean: true, report: '' },
@@ -20,7 +24,7 @@ function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?
   };
   const integrate = values.integrate as { passed: boolean; log: string };
   if (!integrate.passed) integrate.log = log;
-  const strings = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, JSON.stringify(v)]));
+  const strings = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
   return runScript('engineer-check/scripts/verdict.ts', strings, { artifacts }).output;
 }
 
@@ -42,10 +46,10 @@ describe('validation verdict', () => {
   });
 });
 
-function round(artifacts: string, verdictValue: unknown, shipped: unknown, limit = '3') {
+function round(artifacts: string, verdictValue: unknown, shipped: unknown, limit = '3', previous: unknown = null, fixed: unknown = null) {
   return runScript(
     'engineer-check/scripts/round.ts',
-    { verdict: JSON.stringify(verdictValue), shipped: JSON.stringify(shipped), check_rounds: limit },
+    { verdict: JSON.stringify(verdictValue), shipped: JSON.stringify(shipped), check_rounds: limit, previous: previous ? JSON.stringify(previous) : '', fixed: JSON.stringify(fixed) },
     { artifacts },
   ).output;
 }
@@ -71,7 +75,57 @@ describe('validation and delivery rounds', () => {
   test('a fix in the last allowed round blocks instead', () => {
     const artifacts = fresh();
     const fix = { decision: 'fix', findings: 'f', summary: 'still failing' };
-    expect(round(artifacts, fix, null, '2')).toMatchObject({ next: 'fix', round: 1 });
-    expect(round(artifacts, fix, null, '2')).toMatchObject({ next: 'blocked', round: 2 });
+    const first = round(artifacts, fix, null, '2');
+    expect(first).toMatchObject({ next: 'fix', round: 1 });
+    expect(round(artifacts, fix, null, '2', first)).toMatchObject({ next: 'blocked', round: 2 });
+  });
+  test('published pull requests are kept when a later round blocks', () => {
+    const artifacts = fresh();
+    const first = round(artifacts, accept, { ...ready, moved: true });
+    expect(round(artifacts, { decision: 'blocked', findings: '', summary: 'x' }, null, '3', first)).toMatchObject({ next: 'blocked', pr_urls: ready.pr_urls });
+  });
+  test('a fixer that cannot go on blocks the run', () => {
+    expect(round(fresh(), { decision: 'fix', findings: '', summary: '' }, null, '3', null, { status: 'blocked', blocker: 'R2 contradicts R4' })).toMatchObject({ next: 'blocked' });
   });
 });
+
+describe('validation gates for checks the judge cannot waive', () => {
+  const qaPassed = { ran: true, passed: true, report: 'r', problem: '' };
+  test('a UI change without QA configured is blocked', () => {
+    expect(verdictWith({ ui: true, qa: null })).toMatchObject({ decision: 'blocked' });
+  });
+  test('a UI change whose QA failed a scenario is a fix, even when the consolidation accepts', () => {
+    expect(verdictWith({ ui: true, qa: { ran: true, passed: false, report: 'r', problem: 'failed' } })).toMatchObject({ decision: 'fix' });
+  });
+  test('an unmet requirement is a fix', () => {
+    expect(verdictWith({ ui: true, qa: qaPassed, requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] } })).toMatchObject({ decision: 'fix' });
+  });
+  test('a major test-quality problem is a fix', () => {
+    expect(verdictWith({ tests: { problems: [{ severity: 'major', where: 'a.test.ts:3', problem: 'asserts nothing' }] } })).toMatchObject({ decision: 'fix' });
+  });
+  test('a review with blocking findings is a fix', () => {
+    expect(verdictWith({ code_review: { complete: true, clean: false, blocking: 2, report: 'r' } })).toMatchObject({ decision: 'fix' });
+  });
+  test('everything green and passed QA is accepted', () => {
+    expect(verdictWith({ ui: true, qa: qaPassed })).toMatchObject({ decision: 'accept' });
+  });
+});
+
+function verdictWith(overrides: Record<string, unknown>) {
+  const artifacts = join(scratch(), 'artifacts');
+  mkdirSync(join(artifacts, 'check'), { recursive: true });
+  const values: Record<string, unknown> = {
+    integrate: { passed: true, log: '' },
+    snapshot: { clean: true, problems: '' },
+    code_review: { complete: true, clean: true, blocking: 0, report: '' },
+    requirements: { items: [{ id: 'R1', status: 'met', evidence: 'src/a.ts:1' }] },
+    tests: { problems: [] },
+    qa: null,
+    consolidate: { decision: 'accept', findings: '', summary: '' },
+    judge: null,
+    ui: false,
+    ...overrides,
+  };
+  const inputs = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, k === 'ui' ? String(v) : JSON.stringify(v)]));
+  return runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output;
+}

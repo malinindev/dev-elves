@@ -1,5 +1,5 @@
 # With an approved brief: no sufficiency check, one draft, the person approves.
-start: { has_brief: true, has_spec: false }
+start: { base: abc123, has_brief: true, has_spec: false }
 route: { enough: true }
 draft__requirements: "stub: spec.md written"
 draft__architecture: "stub: KTD1 added"

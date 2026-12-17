@@ -1,0 +1,25 @@
+# Approvals off, but the writer needs an answer: the run pauses with the question, and the
+# answer reaches the second draft.
+start: { base: abc123, has_brief: true, has_spec: false }
+route: { enough: true }
+draft__requirements: "stub: spec.md written"
+draft__architecture: "stub: KTD1 added"
+draft__doc-review: "stub: 0 findings"
+draft__conformance: { findings: [] }
+ask: { text: "Round each share up, never down" }
+decision: { decision: auto, text: "" }
+on-spec-approved: { status: skipped }
+finish: { outcome: ready, document: "# Spec", approved: false, summary: "stub" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: ready
+  reached: [spec-auto, decision, finish]
+  iteration-stubs:
+    draft__finalize:
+      - { summary: "stub", question: "Round up or to the nearest step?" }
+      - { summary: "stub", question: "" }
+  inputs:
+    task: Cash-friendly split
+    approve_spec: "false"
+exec-code: true

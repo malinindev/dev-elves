@@ -46,9 +46,10 @@ nodes:
       type: object
       additionalProperties: false
       properties:
+        base: { type: string }
         has_brief: { type: boolean }
         has_spec: { type: boolean }
-      required: [has_brief, has_spec]
+      required: [base, has_brief, has_spec]
 
   # Without a brief or an earlier version, check that the task is enough to specify.
   - id: sufficiency
@@ -81,14 +82,27 @@ nodes:
         enough: { type: boolean }
       required: [enough]
 
+  # Approvals off: draft, and pause only when the writer needs an answer it cannot decide.
   - id: spec-auto
+    display: { label: "Specification (no approval)" }
     depends_on: [route]
     when: "$route.output.enough == 'true' && $INPUTS.approve_spec == 'false'"
-    include: specify-draft
-    with:
-      task: $INPUTS.task
-      reason: $INPUTS.reason
-      feedback: ""
+    loop_group:
+      max_iterations: 3
+      until_bash: 'q=$draft.output.question; [ -z "$q" ]'
+      nodes:
+        - id: draft
+          include: specify-draft
+          with:
+            task: $INPUTS.task
+            reason: $INPUTS.reason
+            feedback: $LOOP_PREV.ask.output.text
+        - id: ask
+          display: { label: "Question for a person" }
+          depends_on: [draft]
+          when: "$draft.output.question != ''"
+          wait:
+            attention: "Specification needs an answer: $draft.output.question"
 
   - id: spec-approval
     display: { label: "Specification and approval" }
@@ -116,7 +130,7 @@ nodes:
             form: select
             options:
               - { id: approve, label: Approve, does: The specification is final and goes on to Engineering when this is a chain. }
-              - { id: reject, label: Request changes, does: The writer revises it using your text and it is reviewed again. }
+              - { id: reject, label: Request changes, does: "The writer revises it using your text, including your answer to the open question, and it is reviewed again." }
               - { id: stop, label: Stop, does: The run ends without a specification. }
 
   - id: decision
@@ -144,10 +158,9 @@ nodes:
     with:
       script: $INPUTS.on_spec_approved
       event: on_spec_approved
-      outcome: ""
-      summary: ""
+      base: $start.output.base
+      result_node: ""
       files: '{"spec": "spec.md"}'
-      pr_urls: "[]"
 
   - id: finish
     display: { label: "Result" }
@@ -180,7 +193,6 @@ nodes:
     with:
       script: $INPUTS.on_workflow_completed
       event: on_workflow_completed
-      outcome: { from: $finish.output.outcome, if_skipped: failed }
-      summary: { from: $finish.output.summary, if_skipped: "" }
+      base: $start.output.base
+      result_node: finish
       files: '{"spec": "spec.md"}'
-      pr_urls: "[]"

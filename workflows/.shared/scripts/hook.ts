@@ -1,15 +1,17 @@
 // Runs one project hook. A hook never fails the workflow: every problem becomes a warning.
-// The script is read from the commit the run started on, not from the run's checkout, which
-// agents edit (the same reason GitHub runs pull_request_target from the base branch).
+// The hook runs from a snapshot of its directory at the commit the run started on, never from
+// the run's checkout, which agents edit (the reason GitHub runs pull_request_target from the
+// base branch). The commit comes from the start node's output, which no agent can rewrite.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { emit, input, item, runId } from 'archon:script';
+import { lastOutput } from '../outcomes.ts';
 
 const TIMEOUT_MS = 120_000;
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-const script = input('script').trim();
+const script = normalize(input('script').trim());
 const event = input('event');
 
 function warn(message: string) {
@@ -25,54 +27,65 @@ function readJson(text: string, fallback: unknown) {
   }
 }
 
-if (!script) {
-  emit({ status: 'skipped' });
-} else {
-  const dir = mkdtempSync(join(tmpdir(), 'ew-hook-'));
+/** The run's item, or null: the item is context for the event, not a reason to skip it. */
+function readItem() {
   try {
-    const base = readFileSync(join(artifacts, 'base-commit'), 'utf8').trim();
-    const body = execFileSync('git', ['show', `${base}:${script}`]);
-    const file = join(dir, 'hook');
-    writeFileSync(file, body);
+    return item();
+  } catch {
+    warn('could not read the run\'s item; the event has no item');
+    return null;
+  }
+}
+
+if (!input('script').trim()) {
+  emit({ status: 'skipped' });
+} else if (script.startsWith('..') || script.startsWith('/')) {
+  warn(`the hook path must be inside the project: ${input('script')}`);
+  emit({ status: 'failed' });
+} else {
+  const snapshot = mkdtempSync(join(tmpdir(), 'ew-hook-'));
+  try {
+    const folder = dirname(script);
+    const archive = execFileSync('git', ['archive', '--format=tar', input('base'), folder === '.' ? script : folder]);
+    execFileSync('tar', ['-x', '-C', snapshot], { input: archive });
+    const file = join(snapshot, script);
+    if (!existsSync(file)) throw new Error(`${script} is not in the commit the run started on`);
     chmodSync(file, 0o755);
 
-    // The item is context for the event, not a reason to skip the hook.
-    let read: ReturnType<typeof item> = null;
-    try {
-      read = item();
-    } catch {
-      warn('could not read the run\'s item; the event has no item');
-    }
-    const run = read?.runs.find(r => r.id === runId());
+    // The node whose output carries the run's outcome, read from the engine's listing so a
+    // failed result node still produces an event.
+    const result = input('result_node') ? lastOutput(input('result_node')) : null;
+    const read = readItem();
     const payload = {
       schema_version: 1,
       event,
-      workflow: run?.pack?.workflow ?? null,
-      outcome: input('outcome') || null,
+      workflow: read?.runs.find(r => r.id === runId())?.pack?.workflow ?? null,
+      outcome: typeof result?.outcome === 'string' ? result.outcome : event === 'on_workflow_completed' ? 'failed' : null,
       item: read?.item.key ?? null,
       run_id: runId(),
       artifacts_dir: artifacts,
       files: readJson(input('files'), {}),
-      pr_urls: readJson(input('pr_urls'), []),
-      summary: input('summary') || null,
+      pr_urls: Array.isArray(result?.pr_urls) ? result.pr_urls : [],
+      summary: typeof result?.summary === 'string' ? result.summary : null,
       sent_at: new Date().toISOString(),
     };
-    const eventFile = join(dir, 'event.json');
+    const eventFile = join(snapshot, 'event.json');
     writeFileSync(eventFile, JSON.stringify(payload, null, 2));
 
-    const result = spawnSync(file, [], {
-      env: { ...process.env, EW_EVENT_FILE: eventFile },
+    const run = spawnSync(file, [], {
+      cwd: snapshot,
+      env: { ...process.env, EW_EVENT_FILE: eventFile, EW_CHECKOUT: process.cwd() },
       encoding: 'utf8',
       timeout: TIMEOUT_MS,
     });
-    appendFileSync(join(artifacts, 'hooks.log'), `${new Date().toISOString()} ${event} exit=${result.status}\n`);
-    if (result.error) warn(`did not run: ${result.error.message}`);
-    else if (result.status !== 0) warn(`exited ${result.status}: ${(result.stderr ?? '').slice(-500)}`);
-    emit({ status: result.status === 0 && !result.error ? 'ok' : 'failed' });
+    appendFileSync(join(artifacts, 'hooks.log'), `${new Date().toISOString()} ${event} exit=${run.status}\n`);
+    if (run.error) warn(`did not run: ${run.error.message}`);
+    else if (run.status !== 0) warn(`exited ${run.status}: ${(run.stderr ?? '').slice(-500)}`);
+    emit({ status: run.status === 0 && !run.error ? 'ok' : 'failed' });
   } catch (error) {
     warn(error instanceof Error ? error.message : String(error));
     emit({ status: 'failed' });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(snapshot, { recursive: true, force: true });
   }
 }

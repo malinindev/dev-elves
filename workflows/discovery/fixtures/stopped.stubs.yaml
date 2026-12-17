@@ -1,5 +1,5 @@
 # The person stops at the brief: no approval hook, the run ends `stopped`.
-start: started
+start: { base: abc123 }
 draft: { summary: "stub", question: "" }
 review: { decision: stop, text: "Not now" }
 decision: { decision: stop, text: "Not now" }

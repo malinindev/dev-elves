@@ -32,7 +32,13 @@ returns: { node: finish, outcome: outcome, ends: [ready, stopped], summary: summ
 nodes:
   - id: start
     display: { label: "Start" }
-    bash: 'git rev-parse HEAD > "$ARTIFACTS_DIR/base-commit" && echo started'
+    bash: 'printf "{\"base\": \"%s\"}" "$(git rev-parse HEAD)"'
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        base: { type: string }
+      required: [base]
 
   # Approvals off: write the brief, and pause only when the writer needs an answer.
   - id: brief-auto
@@ -127,10 +133,9 @@ nodes:
     with:
       script: $INPUTS.on_brief_approved
       event: on_brief_approved
-      outcome: ""
-      summary: ""
+      base: $start.output.base
+      result_node: ""
       files: '{"brief": "brief.md"}'
-      pr_urls: "[]"
 
   - id: finish
     display: { label: "Result" }
@@ -160,7 +165,6 @@ nodes:
     with:
       script: $INPUTS.on_workflow_completed
       event: on_workflow_completed
-      outcome: { from: $finish.output.outcome, if_skipped: failed }
-      summary: { from: $finish.output.summary, if_skipped: "" }
+      base: $start.output.base
+      result_node: finish
       files: '{"brief": "brief.md"}'
-      pr_urls: "[]"

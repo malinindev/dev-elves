@@ -1,26 +1,41 @@
-// The delivery round's result: where the pull requests stand, and whether the code moved after
-// it was validated (CI fixes, review fixes, captured learnings), which sends it back to validation.
-import { execFileSync } from 'node:child_process';
+// The delivery round's result, checked against GitHub rather than against what the agents
+// said: every pull request is open, the top one's head is the commit that was validated, and
+// the checkout is clean. Anything else means the code moved and must be validated again.
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
+type Pr = { url: string; base: string; head: string };
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const prsFile = join(artifacts, 'ship', 'prs.json');
-const prs = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { url: string }[]) : [];
-const checked = readFileSync(join(artifacts, 'check', 'checked-sha'), 'utf8').trim();
-const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const published = JSON.parse(input('published')) as { status: string; note: string };
+const prs = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as Pr[]) : [];
+const checked = input('checked');
+const published = JSON.parse(input('published')) as { status: string; pr_urls: string[]; note: string };
 const babysat = JSON.parse(input('babysat') || 'null') as { status: string; residuals: string } | null;
+const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | null;
+const notes = [published.note, babysat?.residuals ?? '', evidence?.error ?? ''];
+
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+type Remote = { state: string; headRefOid: string; headRefName: string };
+const remote = prs.map(pr => {
+  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,headRefOid,headRefName'], { encoding: 'utf8' });
+  return view.status === 0 ? (JSON.parse(view.stdout) as Remote) : null;
+});
+const top = remote.at(-1);
+
+// Babysitting a stack walks its layers; come back to the top layer before judging the checkout.
+if (top?.headRefName) spawnSync('git', ['checkout', '--quiet', top.headRefName]);
+const dirty = git('status', '--porcelain') !== '';
 
 let status = 'ready';
 if (published.status !== 'published' || prs.length === 0) status = 'failed';
+else if (remote.some(r => r === null || r.state !== 'OPEN')) [status, notes[0]] = ['failed', `A pull request is not open or cannot be read: ${prs.map(p => p.url).join(', ')}`];
 else if (babysat?.status === 'needs-human') status = 'needs-human';
 else if (babysat?.status !== 'ready') status = 'failed';
 
-emit({
-  status,
-  pr_urls: prs.map(p => p.url),
-  moved: head !== checked,
-  note: [published.note, babysat?.residuals ?? ''].filter(Boolean).join('\n'),
-});
+const head = git('rev-parse', 'HEAD');
+const moved = dirty || head !== checked || top?.headRefOid !== head;
+if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head.slice(0, 12)}${dirty ? ' with uncommitted changes' : ''}; the pull request head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
+
+emit({ status, pr_urls: prs.map(p => p.url), moved, note: notes.filter(Boolean).join('\n') });

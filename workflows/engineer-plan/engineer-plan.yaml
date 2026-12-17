@@ -13,6 +13,7 @@ inputs:
   kind: { required: true, description: "bug, feature or tech." }
   size: { required: true, description: "small, medium or large." }
   spec_approved: { required: true, description: "true when a person approved the specification." }
+  base: { required: true, description: The commit the run started on. }
 
 returns: result
 
@@ -89,7 +90,7 @@ nodes:
     when: "$planned.output.status == 'planned' && $context.output.size != 'small'"
     loop_group:
       max_iterations: 10
-      until_bash: 'c=$review.output.clean; r=$review.output.round; [ "$c" = true ] || [ "$r" -ge "$INPUTS_REVIEW_ROUNDS" ]'
+      until_bash: 'c=$review.output.clean; l=$review.output.last; [ "$c" = true ] || [ "$l" = true ]'
       nodes:
         - id: review
           display: { label: "Review" }
@@ -99,6 +100,7 @@ nodes:
           with:
             task: plan
             profile: ew-plan
+            base: $INPUTS.base
             scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
             goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document."
             context_files: doc.md
@@ -112,11 +114,14 @@ nodes:
               minor: { type: number }
               report: { type: string }
               round: { type: number }
-            required: [complete, clean, blocking, minor, report, round]
+              last: { type: boolean }
+            required: [complete, clean, blocking, minor, report, round, last]
         - id: revise
           display: { label: "Revise the plan" }
           depends_on: [review]
-          when: "$review.output.clean == 'false'"
+          # The last allowed round's findings are not revised blind: they stand for the person
+          # approving the plan, or stop the run when approvals are off.
+          when: "$review.output.clean == 'false' && $review.output.last == 'false'"
           command: revise
           model: ['@ew-architect', opus]
           effort: high
@@ -124,12 +129,27 @@ nodes:
             source: "the independent review report"
             findings: $review.output.report
 
+  - id: review-state
+    display: { label: "Plan review state" }
+    depends_on: [planned, plan-review]
+    trigger_rule: none_failed_min_one_success
+    when: "$planned.output.status == 'planned'"
+    script: review-state
+    runtime: bun
+    output_format: &review-state
+      type: object
+      additionalProperties: false
+      properties:
+        reviewed: { type: boolean }
+        clean: { type: boolean }
+        line: { type: string }
+      required: [reviewed, clean, line]
+
   # Approvals off: extract the execution data once.
   - id: extract-auto
     display: { label: "Execution data" }
-    depends_on: [planned, plan-review]
-    trigger_rule: none_failed_min_one_success
-    when: "$planned.output.status == 'planned' && $INPUTS.approve_plan == 'false'"
+    depends_on: [review-state]
+    when: "$review-state.output.clean == 'true' && $INPUTS.approve_plan == 'false'"
     command: extract
     model: ['@ew-assistant', sonnet]
     output_format: &extracted
@@ -172,7 +192,7 @@ nodes:
   # before they are asked again.
   - id: plan-approval
     display: { label: "Plan approval" }
-    depends_on: [planned, plan-review, extract-auto]
+    depends_on: [review-state, extract-auto]
     trigger_rule: none_failed_min_one_success
     when: "$planned.output.status == 'planned' && $INPUTS.approve_plan == 'true'"
     loop_group:
@@ -197,6 +217,7 @@ nodes:
           with:
             task: plan
             profile: ew-plan
+            base: $INPUTS.base
             scope: "Review the technical plan in context/doc.md after a person's requested changes. The code it plans to change is in this checkout."
             goal: "Check that the requested changes were made without breaking the rest of the plan."
             context_files: doc.md
@@ -208,14 +229,21 @@ nodes:
           command: extract
           model: ['@ew-assistant', sonnet]
           output_format: *extracted
+        - id: state
+          display: { label: "Plan review state" }
+          depends_on: [extract]
+          script: review-state
+          runtime: bun
+          output_format: *review-state
         - id: approve
           display: { label: "Plan approval" }
-          depends_on: [extract]
+          depends_on: [state]
           wait:
             attention: |
               The technical plan is ready for your approval (file doc.md of this run: the
               specification with the plan added).
               $extract.output.summary
+              $state.output.line
             form: select
             options:
               - { id: approve, label: Approve, does: Implementation starts. }
@@ -224,7 +252,7 @@ nodes:
 
   - id: decision
     display: { label: "Approval answer" }
-    depends_on: [planned, plan-review, extract-auto, plan-approval]
+    depends_on: [planned, review-state, extract-auto, plan-approval]
     trigger_rule: none_failed_min_one_success
     script: approval
     runtime: bun
@@ -245,6 +273,7 @@ nodes:
     runtime: bun
     with:
       planned: $planned.output
+      review: { from: $review-state.output, if_skipped: null }
       decision: $decision.output.decision
       text: $decision.output.text
       size: $context.output.size
@@ -268,7 +297,6 @@ nodes:
     with:
       script: $INPUTS.on_plan_approved
       event: on_plan_approved
-      outcome: ""
-      summary: ""
+      base: $INPUTS.base
+      result_node: ""
       files: '{"plan": "doc.md"}'
-      pr_urls: "[]"

@@ -8,7 +8,7 @@ The checks of this round:
 - Code review (revmux), report file: $INPUTS.code_review
 - Requirements check: $INPUTS.requirements
 - Test quality check: $INPUTS.tests
-- Blind QA: $INPUTS.qa (its report file is in `report`)
+- Blind QA: $INPUTS.qa (its report file is in `report`; `error` says why it did not run)
 - The change touches UI: $INPUTS.ui
 
 Read the report files. Then decide:
@@ -16,9 +16,11 @@ Read the report files. Then decide:
 - `accept`: integration checks passed, the checkout is clean, the code review completed with no
   critical or major finding left, every requirement is met, no major test-quality problem, and, when
   the change touches UI, blind QA ran and every scenario passed.
-- `fix`: anything above failed in a way a code change can fix.
+- `fix`: anything above failed in a way a code change can fix, including an app that no longer
+  starts because of the change (QA `error`).
 - `blocked`: a person must act: the change touches UI but QA is not configured (`configured:
-  false`), the expected behaviour cannot be established, or access is missing.
+  false`), the machine lacks a tool QA needs, the expected behaviour cannot be established, or
+  access is missing.
 
 These are never waived: failed integration checks, an incomplete code review, a failed QA
 scenario, a weakened test. Set `contradictions: true` when the checks disagree with each other in a

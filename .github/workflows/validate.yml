@@ -20,7 +20,7 @@ jobs:
           node-version: 22
       - name: Install Archon
         run: |
-          curl -fsSL https://archon.diy/install | VERSION="v$ARCHON_VERSION" INSTALL_DIR="$HOME/.local/bin" bash -s -- --providers=
+          curl -fsSL https://archon.diy/install | VERSION="v$ARCHON_VERSION" INSTALL_DIR="$HOME/.local/bin" bash -s -- --providers claude,codex
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install Claude Code
         run: npm install --global @anthropic-ai/claude-code

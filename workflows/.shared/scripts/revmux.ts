@@ -1,8 +1,9 @@
 // Runs one revmux review round and reduces its report to what a loop decides on.
-// The review rules (.revmux/) are read from the commit the run started on, so a change under
-// review cannot rewrite the rules it is reviewed by. The pack's own profiles are laid on top.
+// The review rules (.revmux/) are read from the commit the run started on (the `base` input, an
+// engine-recorded output), so a change under review cannot rewrite the rules it is reviewed by.
+// The pack's own profiles are laid on top.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
 
@@ -24,24 +25,25 @@ type Report = {
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const root = join(artifacts, 'revmux');
-const configDir = join(root, 'config');
 const tasksDir = join(root, 'tasks');
 const task = input('task');
 const profile = input('profile');
 
-function prepareConfig() {
-  if (existsSync(configDir)) return;
-  mkdirSync(configDir, { recursive: true });
-  const base = readFileSync(join(artifacts, 'base-commit'), 'utf8').trim();
+/** The review rules as of the start commit, with the pack's profiles on top, fresh for each round. */
+function prepareConfig(): string {
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, 'config-'));
+  const base = input('base');
   const listed = spawnSync('git', ['ls-tree', '-d', base, '.revmux'], { encoding: 'utf8' });
   if (listed.stdout.trim()) {
     const archive = execFileSync('git', ['archive', '--format=tar', base, '.revmux']);
-    execFileSync('tar', ['-x', '-C', configDir, '--strip-components=1'], { input: archive });
+    execFileSync('tar', ['-x', '-C', dir, '--strip-components=1'], { input: archive });
   }
-  cpSync(join(packDir(), '.shared', 'revmux'), configDir, { recursive: true, force: false, errorOnExist: false });
+  cpSync(join(packDir(), '.shared', 'revmux'), dir, { recursive: true });
+  return dir;
 }
 
-function runRound(run: string) {
+function runRound(run: string, configDir: string) {
   const created = JSON.parse(
     execFileSync('revmux', ['new', '--task', task, '--run', run, '--tasks-dir', tasksDir, '--config-dir', configDir], {
       encoding: 'utf8',
@@ -83,20 +85,19 @@ function toMarkdown(findings: Finding[]) {
     .join('\n');
 }
 
-prepareConfig();
 // Rounds are numbered per task. A resumed run reviews in a new round: revmux refuses to rerun one.
 const taskDir = join(tasksDir, task);
 const done = existsSync(taskDir) ? new Set(readdirSync(taskDir).map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)) : new Set();
 const round = done.size + 1;
 const name = String(round).padStart(2, '0');
 // A round counts only when every reviewer reported and every finding was verified. One retry.
-let attempt = runRound(name);
+let attempt = runRound(name, prepareConfig());
 const complete = (r: Report | null) =>
   r !== null &&
   (r.sources?.reported ?? 0) === (r.sources?.expected ?? -1) &&
   (r.sources?.degraded ?? []).length === 0 &&
   !(r.findings ?? []).some(f => f.verdict === 'unverified');
-if (!complete(attempt.report)) attempt = runRound(`${name}-retry`);
+if (!complete(attempt.report)) attempt = runRound(`${name}-retry`, prepareConfig());
 
 const findings = attempt.report?.findings ?? [];
 const blocking = findings.filter(f => f.severity === 'critical' || f.severity === 'major');
@@ -109,4 +110,6 @@ emit({
   minor: findings.length - blocking.length,
   report: reportPath,
   round,
+  // The last round the review_rounds setting allows: a loop stops revising after it.
+  last: round >= (Number(input('review_rounds')) || 3),
 });

@@ -30,6 +30,8 @@ nodes:
     depends_on: [init]
     loop_group:
       max_iterations: 60
+      # Each unit starts fresh: the findings and decisions it needs are passed in explicitly.
+      fresh_context: true
       until_bash: 'f=$record.output.finished; [ "$f" = true ]'
       nodes:
         - id: pick
@@ -113,6 +115,7 @@ nodes:
           with:
             task: build
             profile: focused
+            base: $INPUTS.base
             scope: "Review only the changes of unit $pick.output.unit ($pick.output.title) of the plan in context/doc.md. Diff command: git diff $pick.output.start HEAD"
             goal: "Unit $pick.output.unit of the plan in context/doc.md, built to its requirements and verification contract."
             context_files: doc.md
@@ -126,13 +129,13 @@ nodes:
               minor: { type: number }
               report: { type: string }
               round: { type: number }
-            required: [complete, clean, blocking, minor, report, round]
+              last: { type: boolean }
+            required: [complete, clean, blocking, minor, report, round, last]
 
         - id: record
           display: { label: "Record the round" }
           depends_on: [pick, implement, consult, verify, review]
           trigger_rule: none_failed_min_one_success
-          when: "$pick.output.finished == 'false'"
           script: record
           runtime: bun
           with:

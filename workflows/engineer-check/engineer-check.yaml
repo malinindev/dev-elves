@@ -3,9 +3,9 @@ description: |
   Building block of Engineering; not for a standalone run. Independent validation and delivery
   of the whole change, in rounds on one commit each: the project's integration checks, then in
   parallel a revmux code review, a Codex requirements check, a test-quality check and blind QA;
-  a consolidated verdict, with an independent judge when the checks disagree; fixes and another
-  round; and once accepted, the pull requests and CI. Any code change after validation is
-  validated again. Ends with the report.
+  a verdict with mandatory checks as gates in code, and an independent judge when the checks
+  disagree; fixes and another round; and once accepted, the pull requests and CI. Any code
+  change after validation is validated again. Ends with the report.
 
 provider: claude
 
@@ -36,6 +36,8 @@ nodes:
     depends_on: [context]
     loop_group:
       max_iterations: 10
+      # Every round's checkers start fresh: they must not remember defending an earlier verdict.
+      fresh_context: true
       until_bash: 'n=$round.output.next; [ "$n" = done ] || [ "$n" = blocked ]'
       nodes:
         - id: fix
@@ -99,6 +101,7 @@ nodes:
           with:
             task: change
             profile: comprehensive
+            base: $INPUTS.base
             scope: "Review the whole change of this branch. Diff command: git diff $INPUTS.base HEAD"
             goal: "The requirements and the plan in context/doc.md."
             context_files: doc.md
@@ -112,10 +115,11 @@ nodes:
               minor: { type: number }
               report: { type: string }
               round: { type: number }
-            required: [complete, clean, blocking, minor, report, round]
+              last: { type: boolean }
+            required: [complete, clean, blocking, minor, report, round, last]
 
         - id: requirements
-          display: { label: "Requirements" }
+          display: { label: "Requirements (Codex)" }
           depends_on: [snapshot]
           when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
           command: requirements
@@ -213,7 +217,11 @@ nodes:
           with:
             integrate: $integrate.output
             snapshot: $snapshot.output
+            ui: $context.output.ui
             code_review: { from: $code-review.output, if_skipped: null }
+            requirements: { from: $requirements.output, if_skipped: null }
+            tests: { from: $tests.output, if_skipped: null }
+            qa: { from: $qa.output, if_skipped: null }
             consolidate: $consolidate.output
             judge: { from: $judge.output, if_skipped: null }
           output_format:
@@ -229,16 +237,21 @@ nodes:
           depends_on: [verdict]
           when: "$verdict.output.decision == 'accept'"
           include: engineer-ship
+          with:
+            checked: $snapshot.output.sha
+            base: $INPUTS.base
 
         - id: round
           display: { label: "Next round" }
-          depends_on: [verdict, ship]
+          depends_on: [fix, verdict, ship]
           trigger_rule: none_failed_min_one_success
           script: round
           runtime: bun
           with:
             verdict: $verdict.output
+            fixed: { from: $fix.output, if_skipped: null }
             shipped: { from: $ship.output, if_skipped: null }
+            previous: $LOOP_PREV.round.output
           output_format:
             type: object
             additionalProperties: false
@@ -262,13 +275,15 @@ nodes:
         summary: { type: string }
       required: [summary]
 
-  - id: on-qa-completed
+  - id: qa-ran
     display: { label: "Did QA run" }
     depends_on: [report]
     runtime: bun
     script: |
-      import { existsSync } from 'node:fs';
-      console.log(JSON.stringify({ ran: existsSync(`${process.env.ARTIFACTS_DIR}/qa/report.md`) }));
+      import { readFileSync } from 'node:fs';
+      const nodes = JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')).nodes;
+      const ran = nodes.some(n => n.state === 'completed' && n.node_id.endsWith('qa__finish') && n.output?.ran === true);
+      console.log(JSON.stringify({ ran }));
     output_format:
       type: object
       additionalProperties: false
@@ -276,36 +291,34 @@ nodes:
         ran: { type: boolean }
       required: [ran]
 
-  - id: qa-hook
+  - id: on-qa-completed
     display: { label: "Hook: QA completed" }
-    depends_on: [on-qa-completed]
-    when: "$on-qa-completed.output.ran == 'true'"
+    depends_on: [qa-ran]
+    when: "$qa-ran.output.ran == 'true'"
     script: hook
     runtime: bun
     with:
       script: $INPUTS.on_qa_completed
       event: on_qa_completed
-      outcome: ""
-      summary: ""
+      base: $INPUTS.base
+      result_node: ""
       files: '{"qa_report": "qa/report.md"}'
-      pr_urls: "[]"
 
   - id: result
     display: { label: "Result" }
-    depends_on: [report, qa-hook]
+    depends_on: [rounds, report, qa-ran, on-qa-completed]
     trigger_rule: none_failed_min_one_success
     runtime: bun
     script: |
-      import { readFileSync } from 'node:fs';
-      const lines = readFileSync(`${process.env.ARTIFACTS_DIR}/check/rounds.jsonl`, 'utf8').trim().split('\n');
-      const last = JSON.parse(lines[lines.length - 1]);
+      const last = JSON.parse(process.env.INPUTS_ROUNDS || '{}');
       console.log(JSON.stringify({
         status: last.next === 'done' ? 'pr-ready' : 'blocked',
-        pr_urls: last.pr_urls,
-        reason: last.reason,
+        pr_urls: last.pr_urls ?? [],
+        reason: last.reason ?? '',
         summary: process.env.INPUTS_SUMMARY ?? '',
       }));
     with:
+      rounds: $rounds.output
       summary: $report.output.summary
     output_format:
       type: object

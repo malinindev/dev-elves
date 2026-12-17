@@ -14,6 +14,8 @@ type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const planned = JSON.parse(input('planned')) as { status: string; reason: string };
+const reviewText = input('review');
+const review = (reviewText && reviewText !== 'null' ? JSON.parse(reviewText) : null) as { clean: boolean; line: string } | null;
 const extracted = (lastOutput('extract') ?? lastOutput('extract-auto')) as Extracted | null;
 
 function approved(plan: Extracted) {
@@ -35,6 +37,9 @@ function approved(plan: Extracted) {
 
 if (planned.status !== 'planned') {
   emit({ status: planned.status, reason: planned.reason, units: 0, stack: false, digest: '' });
+} else if (input('decision') === 'auto' && review && !review.clean) {
+  // Approvals are off, so nobody weighed the open findings: stop rather than build on them.
+  emit({ status: 'blocked', reason: review.line, units: 0, stack: false, digest: '' });
 } else if (input('decision') === 'stop') {
   emit({ status: 'stopped', reason: `Stopped by a person. ${input('text')}`.trim(), units: 0, stack: false, digest: '' });
 } else if (!extracted || extracted.units.length === 0) {

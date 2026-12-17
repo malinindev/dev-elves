@@ -7,7 +7,6 @@ import { emit, input } from 'archon:script';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-writeFileSync(join(artifacts, 'base-commit'), base);
 
 type Spec = { outcome?: string; document?: string; approved?: boolean } | null;
 const text = input('spec');

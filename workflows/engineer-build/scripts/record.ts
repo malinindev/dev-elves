@@ -13,7 +13,10 @@ const parse = <T>(text: string): T | null => (text && text !== 'null' ? (JSON.pa
 
 const state = read();
 const unit = state.units.find(u => u.id === input('unit'));
-if (!unit) {
+if (!input('unit')) {
+  // The iteration picked nothing: every unit is done, or the build is blocked.
+  emit(summary(state));
+} else if (!unit) {
   refuse(`unknown unit ${input('unit')}`);
 } else if (state.applied.includes(state.token)) {
   emit(summary(state));

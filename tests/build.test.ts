@@ -95,3 +95,12 @@ describe('build loop state', () => {
     expect(state(artifacts).units[0].rounds).toBe(1);
   });
 });
+
+describe('build loop edge cases', () => {
+  test('a dependency cycle blocks the build instead of looping', () => {
+    const artifacts = setup([{ id: 'U1', title: 'a', depends_on: ['U2'] }, { id: 'U2', title: 'b', depends_on: ['U1'] }]);
+    expect(pick(artifacts)).toMatchObject({ finished: true });
+    expect(state(artifacts).blocked).toContain('No unit can start');
+    expect(record(artifacts, '', {})).toMatchObject({ finished: true });
+  });
+});

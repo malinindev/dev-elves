@@ -88,6 +88,8 @@ inputs:
 # The chain: each stage is its own run on the same item. `target` is the last stage the chain
 # should reach, so a standalone /specify that had to write a brief first does not go on to code.
 bindings:
+  # Every edge carries the chain's own choices (approvals, stack) from the run that ended, and
+  # Engineering and Specification receive exactly the result that started them.
   specify-after-discovery:
     workflow: specify
     resource: specify
@@ -98,8 +100,11 @@ bindings:
     inputs:
       task: { input: task }
       target: { input: target }
+      brief: { result: "" }
+      approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
+      stack: { input: stack }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -109,7 +114,11 @@ bindings:
       outcome: continue
     inputs:
       task: { input: task }
+      spec: { result: "" }
+      approve_brief: { input: approve_brief }
+      approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
+      stack: { input: stack }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -122,8 +131,10 @@ bindings:
       task: { input: task }
       target: engineer
       reason: { result: /summary }
+      approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
+      stack: { input: stack }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -139,3 +150,4 @@ bindings:
       approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
       approve_plan: { input: approve_plan }
+      stack: { input: stack }

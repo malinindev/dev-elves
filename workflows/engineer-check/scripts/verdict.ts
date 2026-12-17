@@ -1,39 +1,59 @@
-// The round's verdict. The judge decides when the checks disagree; otherwise the consolidation
-// does. Deterministic gates come first: they cannot be argued away.
+// The round's verdict. Mandatory checks are gates in code and cannot be argued away: failed
+// project checks, an unclean checkout, an incomplete or unclean code review, an unmet
+// requirement, a major test-quality problem, and for a UI change, blind QA that did not pass
+// every scenario. Only when every gate holds does the consolidation (or the judge, when the
+// checks disagreed) decide.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
 type Checked = { passed: boolean; log: string };
 type Snapshot = { clean: boolean; problems: string };
-type Reviewed = { complete: boolean; clean: boolean; report: string } | null;
+type Reviewed = { complete: boolean; clean: boolean; blocking: number; report: string } | null;
+type Requirements = { items: { id: string; status: string; evidence: string }[] } | null;
+type Tests = { problems: { severity: string; where: string; problem: string }[] } | null;
+type QA = { ran: boolean; passed: boolean; report: string; problem: string } | null;
 type Decided = { decision: 'accept' | 'fix' | 'blocked'; findings: string; summary: string } | null;
 
-const parse = <T>(name: string): T => {
-  const text = input(name);
-  return (text && text !== 'null' ? JSON.parse(text) : null) as T;
-};
-const integrate = parse<Checked>('integrate');
-const snapshot = parse<Snapshot>('snapshot');
-const review = parse<Reviewed>('code_review');
-const decided = parse<Decided>('judge') ?? parse<Decided>('consolidate');
+const parse = <T>(text: string): T => (text && text !== 'null' ? JSON.parse(text) : null) as T;
+const integrate = parse<Checked>(input('integrate'));
+const snapshot = parse<Snapshot>(input('snapshot'));
+const review = parse<Reviewed>(input('code_review'));
+const requirements = parse<Requirements>(input('requirements'));
+const tests = parse<Tests>(input('tests'));
+const qa = parse<QA>(input('qa'));
+const ui = input('ui') === 'true';
+const decided = parse<Decided>(input('judge')) ?? parse<Decided>(input('consolidate'));
 
-let decision: 'accept' | 'fix' | 'blocked' | 'revalidate';
-let findings: string;
-if (!integrate.passed) {
-  decision = 'fix';
-  findings = `The project's integration checks failed. Read the log: ${integrate.log}\n\n${readFileSync(integrate.log, 'utf8').slice(-4000)}`;
-} else if (!snapshot.clean) {
-  decision = 'fix';
-  findings = snapshot.problems;
-} else if (review && !review.complete) {
-  decision = 'revalidate';
-  findings = 'The code review did not complete; validation runs again.';
-} else {
-  decision = decided?.decision ?? 'fix';
-  findings = decided?.findings ?? 'No verdict was recorded.';
+function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string } | null {
+  if (!integrate.passed) {
+    const log = readFileSync(integrate.log, 'utf8').slice(-4000);
+    return { decision: 'fix', findings: `The project's integration checks failed (${integrate.log}):\n\n${log}` };
+  }
+  if (!snapshot.clean) return { decision: 'fix', findings: snapshot.problems };
+  if (ui && (!qa || qa.problem === 'not-configured')) {
+    return { decision: 'blocked', findings: 'The change touches UI, but the project has no qa_start_command, so blind QA cannot run. Set it in .archon/packs/malinindev.engineering-workflows.yaml.' };
+  }
+  if (ui && qa?.problem === 'tool-missing') return { decision: 'blocked', findings: `Blind QA cannot run on this machine: ${qa.report}` };
+  if (review && !review.complete) return { decision: 'revalidate', findings: 'The code review did not complete; validation runs again.' };
+  const problems: string[] = [];
+  if (ui && qa && !qa.passed && qa.problem !== 'no-scenarios') problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
+  if (review && !review.clean) problems.push(`The code review reported ${review.blocking} critical or major findings: ${review.report}`);
+  for (const item of requirements?.items ?? []) {
+    if (item.status !== 'met') problems.push(`Requirement ${item.id} is ${item.status}: ${item.evidence}`);
+  }
+  for (const problem of tests?.problems ?? []) {
+    if (problem.severity === 'major') problems.push(`Test quality: ${problem.where}: ${problem.problem}`);
+  }
+  return problems.length ? { decision: 'fix', findings: problems.map(p => `- ${p}`).join('\n') } : null;
 }
+
+const gated = gate();
+const decision = gated?.decision ?? decided?.decision ?? 'fix';
+const findings = gated
+  ? `${gated.findings}${decided?.findings ? `\n\nAlso from the consolidated review:\n${decided.findings}` : ''}`
+  : (decided?.findings ?? 'No verdict was recorded.');
 
 const file = join(process.env.ARTIFACTS_DIR ?? '', 'check', `findings-${Date.now()}.md`);
 writeFileSync(file, findings || 'None.');
-emit({ decision, findings: file, summary: decided?.summary ?? findings.slice(0, 300) });
+emit({ decision, findings: file, summary: gated ? gated.findings.split('\n')[0].slice(0, 300) : (decided?.summary ?? '') });

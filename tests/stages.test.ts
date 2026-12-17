@@ -87,32 +87,48 @@ describe('hooks', () => {
     writeFileSync(join(dir, '.archon', 'hooks', 'hook.sh'), '#!/usr/bin/env bash\ncp "$EW_EVENT_FILE" "$OUT"\n');
     git('add', '.');
     git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'init');
-    writeFileSync(join(dir, 'artifacts', 'base-commit'), execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir }));
-    return dir;
+    return { dir, base: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim() };
   }
-  const inputs = (script: string) => ({ script, event: 'on_plan_approved', outcome: '', summary: '', files: '{"plan":"doc.md"}', pr_urls: '[]' });
+  const inputs = (script: string, base: string, resultNode = '') => ({ script, event: 'on_plan_approved', base, result_node: resultNode, files: '{"plan":"doc.md"}' });
 
   test('runs the hook from the start commit with the event file', () => {
-    const dir = repo();
+    const { dir, base } = repo();
     // An agent edits the hook in the checkout; the committed version is the one that runs.
     writeFileSync(join(dir, '.archon', 'hooks', 'hook.sh'), '#!/usr/bin/env bash\necho tampered > "$OUT"\n');
     const out = join(dir, 'event.json');
-    const result = runScript('.shared/scripts/hook.ts', inputs('.archon/hooks/hook.sh'), { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out } });
+    const result = runScript('.shared/scripts/hook.ts', inputs('.archon/hooks/hook.sh', base), { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out } });
     expect(result.output).toEqual({ status: 'ok' });
     expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ schema_version: 1, event: 'on_plan_approved', run_id: 'run-1', files: { plan: 'doc.md' } });
   });
 
+  test('the completion event carries the outcome, even when the result node failed', () => {
+    const { dir, base } = repo();
+    const out = join(dir, 'event.json');
+    const listing = outcomes(dir, [{ node_id: 'finish', state: 'completed', output: { outcome: 'pr-ready', summary: 's', pr_urls: ['u'] } }]);
+    runScript('.shared/scripts/hook.ts', { ...inputs('.archon/hooks/hook.sh', base, 'finish'), event: 'on_workflow_completed' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out, NODE_OUTCOMES_FILE: listing } });
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ outcome: 'pr-ready', pr_urls: ['u'], summary: 's' });
+    const failed = outcomes(dir, [{ node_id: 'finish', state: 'failed' }]);
+    runScript('.shared/scripts/hook.ts', { ...inputs('.archon/hooks/hook.sh', base, 'finish'), event: 'on_workflow_completed' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out, NODE_OUTCOMES_FILE: failed } });
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ outcome: 'failed' });
+  });
+
   test('a failing or missing hook is a warning, not a failure', () => {
-    const dir = repo();
-    const result = runScript('.shared/scripts/hook.ts', inputs('.archon/hooks/missing.sh'), { artifacts: join(dir, 'artifacts'), cwd: dir });
+    const { dir, base } = repo();
+    const result = runScript('.shared/scripts/hook.ts', inputs('.archon/hooks/missing.sh', base), { artifacts: join(dir, 'artifacts'), cwd: dir });
     expect(result.status).toBe(0);
     expect(result.output).toEqual({ status: 'failed' });
     expect(readFileSync(join(dir, 'artifacts', 'hooks.log'), 'utf8')).toContain('WARNING');
   });
 
+  test('a hook path outside the project is refused', () => {
+    const { dir, base } = repo();
+    const result = runScript('.shared/scripts/hook.ts', inputs('../outside.sh', base), { artifacts: join(dir, 'artifacts'), cwd: dir });
+    expect(result.output).toEqual({ status: 'failed' });
+  });
+
   test('no configured hook is skipped', () => {
-    const dir = repo();
-    const result = runScript('.shared/scripts/hook.ts', inputs(''), { artifacts: join(dir, 'artifacts'), cwd: dir });
+    const { dir, base } = repo();
+    const result = runScript('.shared/scripts/hook.ts', inputs('', base), { artifacts: join(dir, 'artifacts'), cwd: dir });
     expect(result.output).toEqual({ status: 'skipped' });
     expect(existsSync(join(dir, 'artifacts', 'hooks.log'))).toBe(false);
   });

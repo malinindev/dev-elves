@@ -15,7 +15,8 @@ Run the `compound-engineering:ce-commit-push-pr` skill with `mode:pipeline babys
 - A stack: ask for stack mode explicitly, "ship this branch as a stack of pull requests, one per
   slice in slices.json, bottom slice based on $BASE_BRANCH". The commits are already one per unit,
   so each slice is the commits of its units. If GitHub reports stacked pull requests unavailable
-  for this repository, open one pull request instead and say so in `note`.
+  for this repository: when the project's `stack` setting is `always` ($INPUTS.stack), stop and
+  return `failed` with the reason; otherwise open one pull request instead and say so in `note`.
 - The description says what changed and why, from the plan, and how it was verified, including the
   blind QA result. Never paste local file paths.
 
@@ -28,7 +29,8 @@ pull requests.
 
 Check each pull request with `gh pr view <url> --json baseRefName,headRefName,headRefOid`: the base
 is right and the head is the commit you pushed. Then write `$ARTIFACTS_DIR/ship/prs.json` as a JSON
-array of `{ "url", "base", "head" }`, bottom first.
+array of `{ "url", "base", "head" }` (`base` and `head` are branch names), bottom first, and leave
+the checkout on the top pull request's branch.
 
 Return `status` (`published` or `failed`), `pr_urls` (bottom first) and `note` (empty when nothing
 to say).

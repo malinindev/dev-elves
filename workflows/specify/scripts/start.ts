@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-writeFileSync(join(artifacts, 'base-commit'), execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }));
+const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 type StageResult = { outcome?: string; brief?: string; document?: string } | null;
 const parse = (text: string): StageResult => (text ? (JSON.parse(text) as StageResult) : null);
@@ -20,4 +20,4 @@ const previous = parse(input('previous'));
 const hasSpec = usable(previous) && Boolean(previous?.document?.trim());
 if (hasSpec) writeFileSync(join(artifacts, 'spec.md'), previous?.document ?? '');
 
-emit({ has_brief: hasBrief, has_spec: hasSpec });
+emit({ base, has_brief: hasBrief, has_spec: hasSpec });

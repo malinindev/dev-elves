@@ -1,6 +1,6 @@
 # A person asks for changes once, then approves: the brief is redrafted and the chain continues
 # to Specification because the target is Engineering.
-start: started
+start: { base: abc123 }
 draft: { summary: "stub: drop-off in long forms; save drafts", question: "" }
 on-brief-approved: { status: skipped }
 decision: { decision: approve, text: "" }
@@ -17,3 +17,5 @@ fixture:
   inputs:
     task: Users abandon long forms
     target: engineer
+# Runs the loop's until_bash probe, so the reject really starts a second draft.
+exec-code: true

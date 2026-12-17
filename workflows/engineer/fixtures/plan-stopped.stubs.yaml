@@ -4,8 +4,8 @@ research__research: { kind: bug, size: small, ui: false, enough: true, missing: 
 plan__context: { size: small }
 plan__plan-small: { status: planned, reason: "" }
 plan__planned: { status: planned, reason: "" }
-rework: "stub"
-recheck: { complete: true, clean: true, blocking: 0, minor: 0, report: "r.md", round: 1 }
+plan__review-state: { reviewed: false, clean: true, line: "Small plan" }
+state: { reviewed: false, clean: true, line: "Small plan" }
 extract: { units: [{ id: U1, title: fix, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
 approve: { decision: stop, text: "Wrong approach" }
 plan__decision: { decision: stop, text: "Wrong approach" }

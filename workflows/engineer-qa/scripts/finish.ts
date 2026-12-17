@@ -1,27 +1,32 @@
-// Stops the app and turns the QA agent's answer into the report a person and the judge read.
-// The QA agent has no file tools, so its findings arrive as structured output.
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+// Turns the QA agent's answer into the report a person and the verdict read. A UI change passes
+// only when every acceptance scenario frozen at plan approval has a `pass`, matched by ID: a
+// missing, duplicated, failed or blocked scenario is not a pass.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { stopApp } from '../../.shared/qa-app.ts';
 
 type Result = { id: string; status: 'pass' | 'fail' | 'blocked'; observed: string };
 type Answer = { results: Result[]; summary: string } | null;
 
-stopApp();
 const dir = join(process.env.ARTIFACTS_DIR ?? '', 'qa');
 const text = input('answer');
 const answer: Answer = text && text !== 'null' ? (JSON.parse(text) as Answer) : null;
-const configured = input('configured') === 'true';
+const problem = input('problem');
+const report = join(dir, 'report.md');
 
-if (!configured) {
-  emit({ ran: false, configured: false, passed: false, report: '' });
+if (problem) {
+  writeFileSync(report, `# Blind QA\n\nQA did not run: ${problem}. ${input('error')}\n`);
+  emit({ ran: false, passed: false, report, problem });
 } else if (!answer) {
-  emit({ ran: false, configured: true, passed: false, report: '' });
+  emit({ ran: false, passed: false, report: '', problem: 'incomplete' });
 } else {
+  const expected = [...readFileSync(join(dir, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim());
+  const byId = new Map<string, Result[]>();
+  for (const result of answer.results) byId.set(result.id, [...(byId.get(result.id) ?? []), result]);
+  const gaps = expected.filter(id => byId.get(id)?.length !== 1 || byId.get(id)?.[0].status !== 'pass');
   const evidence = existsSync(dir) ? readdirSync(dir).filter(f => /\.(webm|mp4|png)$/.test(f)) : [];
   const lines = answer.results.map(r => `- **${r.id}: ${r.status.toUpperCase()}**. ${r.observed}`);
-  const report = join(dir, 'report.md');
-  writeFileSync(report, `# Blind QA\n\n${answer.summary}\n\n${lines.join('\n')}\n\nEvidence: ${evidence.join(', ') || 'none'}\n`);
-  emit({ ran: true, configured: true, passed: answer.results.length > 0 && answer.results.every(r => r.status === 'pass'), report });
+  const missing = expected.filter(id => !byId.has(id)).map(id => `- **${id}: NOT CHECKED**`);
+  writeFileSync(report, `# Blind QA\n\n${answer.summary}\n\n${[...lines, ...missing].join('\n')}\n\nEvidence: ${evidence.join(', ') || 'none'}\n`);
+  emit({ ran: true, passed: expected.length > 0 && gaps.length === 0, report, problem: gaps.length ? 'failed' : '' });
 }

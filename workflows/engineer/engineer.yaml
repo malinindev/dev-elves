@@ -65,6 +65,7 @@ nodes:
       kind: $research.output.kind
       size: $research.output.size
       spec_approved: $start.output.spec_approved
+      base: $start.output.base
 
   - id: build
     depends_on: [plan]
@@ -112,7 +113,6 @@ nodes:
     with:
       script: $INPUTS.on_workflow_completed
       event: on_workflow_completed
-      outcome: { from: $finish.output.outcome, if_skipped: failed }
-      summary: { from: $finish.output.summary, if_skipped: "" }
+      base: $start.output.base
+      result_node: finish
       files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md"}'
-      pr_urls: { from: $finish.output.pr_urls, if_skipped: [] }

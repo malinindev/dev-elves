@@ -1,12 +1,13 @@
 // Starts the project's app for blind QA and wires the QA agent's only tools: runs
 // qa_start_command on a free $PORT in its own process group, waits until qa_ready_path answers,
 // and writes the Playwright MCP config the QA node loads. The QA agent gets browser tools only,
-// so it cannot read the code it is testing. finish.ts stops the app.
+// so it cannot read the code it is testing. finish.ts stops the app. A start that fails is a QA
+// result, not a node failure: the verdict decides whether the code or the machine is at fault.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { emit, input, refuse } from 'archon:script';
+import { emit, input } from 'archon:script';
 import { MCP_FILE, stopApp } from '../../.shared/qa-app.ts';
 
 const READY_TIMEOUT_MS = 5 * 60_000;
@@ -28,10 +29,11 @@ function freePort(): Promise<number> {
 async function start() {
   const command = input('command').trim();
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
-  if (!command || !scenarios) return emit({ configured: Boolean(command), url: '', scenarios });
+  if (!command) return emit({ url: '', scenarios, problem: 'not-configured', error: '' });
+  if (!scenarios) return emit({ url: '', scenarios, problem: 'no-scenarios', error: '' });
 
   const mcp = Bun.which('playwright-mcp');
-  if (!mcp) return refuse('playwright-mcp is not on PATH; run toolchain/setup.sh');
+  if (!mcp) return emit({ url: '', scenarios, problem: 'tool-missing', error: 'playwright-mcp is not installed on this machine: run toolchain/setup.sh' });
 
   mkdirSync(dir, { recursive: true });
   const port = await freePort();
@@ -53,7 +55,8 @@ async function start() {
   }
   if (!up) {
     stopApp();
-    return refuse(`the app did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s; see ${join(dir, 'app.log')}`);
+    const log = readFileSync(join(dir, 'app.log'), 'utf8').slice(-3000);
+    return emit({ url: '', scenarios, problem: 'app-failed', error: `The app did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${log}` });
   }
 
   const config = join(dir, 'playwright.json');
@@ -64,7 +67,7 @@ async function start() {
     imageResponses: 'omit',
   }));
   writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: { playwright: { command: mcp, args: ['--config', config] } } }));
-  emit({ configured: true, url, scenarios });
+  emit({ url, scenarios, problem: '', error: '' });
 }
 
 await start();

@@ -22,10 +22,11 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        configured: { type: boolean }
         url: { type: string }
         scenarios: { type: string }
-      required: [configured, url, scenarios]
+        problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed] }
+        error: { type: string }
+      required: [url, scenarios, problem, error]
 
   - id: qa
     display: { label: "Blind QA" }
@@ -60,21 +61,28 @@ nodes:
         summary: { type: string }
       required: [results, summary]
 
-  - id: finish
-    display: { label: "Result" }
+  - id: stop
+    display: { label: "Stop the app" }
     depends_on: [start, qa]
     trigger_rule: all_done
+    script: stop
+    runtime: bun
+
+  - id: finish
+    display: { label: "QA report" }
+    depends_on: [stop]
     script: finish
     runtime: bun
     with:
-      configured: { from: $start.output.configured, if_skipped: false }
+      problem: { from: $start.output.problem, if_skipped: "" }
+      error: { from: $start.output.error, if_skipped: "" }
       answer: { from: $qa.output, if_skipped: null }
     output_format:
       type: object
       additionalProperties: false
       properties:
         ran: { type: boolean }
-        configured: { type: boolean }
         passed: { type: boolean }
         report: { type: string }
-      required: [ran, configured, passed, report]
+        problem: { type: string }
+      required: [ran, passed, report, problem]
