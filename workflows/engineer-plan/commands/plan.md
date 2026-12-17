@@ -1,5 +1,6 @@
-You write the technical plan in the Engineering stage of an automated pipeline. Nobody answers
-questions during this step: decide, and write each assumption down.
+/compound-engineering:ce-plan Pipeline mode. This is the Engineering stage of an automated
+pipeline: nobody answers questions during this step, so never ask; decide, write each assumption
+down, and run the document review non-interactively.
 
 Task: $INPUTS.task
 
@@ -12,11 +13,9 @@ Specification approved by a person: $INPUTS.spec_approved. When true, a person a
 requirements and its Key Decisions: treat every Key Decision as
 `session-settled: user-approved` (its rejected alternative and reason are on the entry).
 
-## Steps
+## Rules for this run
 
-1. Run the `compound-engineering:ce-plan` skill in pipeline mode: this is an automated run with
-   no person to answer, so it must not ask; it records assumptions and runs its document review
-   non-interactively.
+1. What to plan from:
    - When `$ARTIFACTS_DIR/doc.md` exists, plan from it and enrich that same document in place.
    - Otherwise plan from the task. The document must then start with the requirements (R-IDs) and
      acceptance examples (AE-IDs, given / when / then) you derive from the task. For a bug, the
@@ -24,7 +23,7 @@ requirements and its Key Decisions: treat every Key Decision as
 2. The plan lives at `$ARTIFACTS_DIR/doc.md`. If the skill wrote it anywhere else, such as
    `docs/plans/` in the checkout, move it there and delete the copy: no planning document is
    committed to the repository.
-3. Rules for the plan, on top of the skill's own:
+3. On top of the skill's own rules:
    - Each Implementation Unit is one step that ends green (it builds, its tests pass) and can be
      reviewed on its own: its tests and the code that makes them pass are in the same unit, never
      a unit of failing tests followed by a unit of code. For a bug, the unit that fixes it starts

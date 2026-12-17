@@ -35,8 +35,7 @@ function approved(plan: Extracted) {
   writeFileSync(join(artifacts, 'plan', 'units.json'), JSON.stringify(plan.units, null, 2));
   writeFileSync(join(artifacts, 'plan', 'slices.json'), JSON.stringify(slices, null, 2));
   writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
-  const scenarios = plan.scenarios.filter((s, i) => plan.scenarios.findIndex(o => o.id === s.id) === i);
-  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
+  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
   emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
 }
 
@@ -51,6 +50,8 @@ if (planned.status !== 'planned') {
   refuse('the approved plan has no implementation units');
 } else if (new Set(extracted.units.map(u => u.id)).size !== extracted.units.length) {
   emit({ status: 'blocked', reason: `The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`, units: 0, stack: false, digest: '' });
+} else if (new Set(extracted.scenarios.map(s => s.id)).size !== extracted.scenarios.length) {
+  emit({ status: 'blocked', reason: `The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`, units: 0, stack: false, digest: '' });
 } else {
   approved(extracted);
 }

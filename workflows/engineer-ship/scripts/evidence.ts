@@ -1,6 +1,6 @@
-// Attaches blind QA videos and screenshots to the bottom pull request. Each file is attached
-// once per content: a later QA round's new recording is attached too. Only regular files are
-// read, and a failed upload is reported, not ignored.
+// Attaches the latest QA round's video and screenshot of each acceptance scenario to the bottom
+// pull request. Each file is attached once per content: a later QA round's new recording is
+// attached too. Only regular files are read, and a failed upload is reported, not ignored.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -13,8 +13,10 @@ const attached = existsSync(registry) ? (JSON.parse(readFileSync(registry, 'utf8
 const prs = JSON.parse(readFileSync(join(artifacts, 'ship', 'prs.json'), 'utf8')) as { url: string }[];
 const qa = join(artifacts, 'qa');
 
+const scenarios = existsSync(join(qa, 'scenarios.md')) ? [...readFileSync(join(qa, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim()) : [];
+const wanted = new Set(scenarios.flatMap(id => [`${id}.webm`, `${id}.png`]));
 const files = (existsSync(qa) ? readdirSync(qa) : [])
-  .filter(f => /\.(webm|mp4|png)$/.test(f))
+  .filter(f => wanted.has(f))
   .map(f => join(qa, f))
   .filter(f => lstatSync(f).isFile())
   .map(f => ({ file: f, digest: createHash('sha256').update(readFileSync(f)).digest('hex') }))

@@ -75,6 +75,15 @@ describe('plan result', () => {
     const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'small', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [twice]) } });
     expect(result.output).toMatchObject({ status: 'blocked' });
   });
+  test('a plan that names an acceptance scenario twice is blocked', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# plan');
+    const scenario = { id: 'AE1', title: 'a', steps: 's' };
+    const twice = { ...extracted([]), output: { units: [{ id: 'U1', title: 'a', depends_on: [] }], scenarios: [scenario, scenario], slices: [], summary: '' } };
+    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'small', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [twice]) } });
+    expect(result.output).toMatchObject({ status: 'blocked' });
+  });
   test('a spec change passes through without execution data', () => {
     const dir = scratch();
     const result = runScript(
@@ -162,11 +171,12 @@ describe('completion events read the stage result, not a step of the same name',
 });
 
 describe('blind QA result', () => {
-  function finish(results: unknown[], scenarios = '## AE1: a\n\nsteps\n\n## AE2: b\n\nsteps\n', screenshots = ['AE1', 'AE2']) {
+  function finish(results: unknown[], scenarios = '## AE1: a\n\nsteps\n\n## AE2: b\n\nsteps\n', screenshots = ['AE1', 'AE2'], videos = ['AE1', 'AE2']) {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
     for (const id of screenshots) writeFileSync(join(artifacts, 'qa', `${id}.png`), 'png');
+    for (const id of videos) writeFileSync(join(artifacts, 'qa', `${id}.webm`), 'webm');
     return runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
   }
   test('passes when every scenario passed', () => {
@@ -178,7 +188,98 @@ describe('blind QA result', () => {
   test('a pass without a screenshot is not a pass', () => {
     expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }], undefined, ['AE1'])).toMatchObject({ passed: false });
   });
+  test('a pass without a video is not a pass', () => {
+    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }], undefined, ['AE1', 'AE2'], ['AE1'])).toMatchObject({ passed: false });
+  });
   test('an extra failed result is not a pass', () => {
     expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }, { id: 'X', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
+  });
+});
+
+describe('project check commands', () => {
+  const check = (inputs: Record<string, string>) => {
+    const artifacts = join(scratch(), 'artifacts');
+    return runScript('.shared/scripts/check-command.ts', { label: 'integration', fallback: '', first: '', ...inputs }, { artifacts }).output;
+  };
+  test('the fast checks run before the integration checks and must pass too', () => {
+    expect(check({ command: 'true', first: 'false' })).toMatchObject({ ran: true, passed: false });
+    expect(check({ command: 'true', first: 'true' })).toMatchObject({ ran: true, passed: true });
+  });
+  test('the same command runs once when it is both', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const result = runScript('.shared/scripts/check-command.ts', { label: 'integration', command: '', fallback: 'echo once', first: 'echo once' }, { artifacts }).output;
+    expect(readFileSync(String(result?.log), 'utf8').match(/once/g)?.length).toBe(2);
+  });
+  test('nothing configured passes without running', () => {
+    expect(check({ command: '' })).toMatchObject({ ran: false, passed: true });
+  });
+});
+
+describe('delivery verified against GitHub', () => {
+  // A local origin and a fake gh that answers `gh pr view <url>` from files.
+  function stack(layers: { branch: string; commits: number }[]) {
+    const dir = scratch();
+    const origin = join(dir, 'origin.git');
+    const work = join(dir, 'work');
+    const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+    execFileSync('git', ['init', '-q', '-b', 'main', work]);
+    sh(work, 'remote', 'add', 'origin', origin);
+    sh(work, 'config', 'user.email', 't@t');
+    sh(work, 'config', 'user.name', 't');
+    sh(work, 'commit', '-q', '--allow-empty', '-m', 'base');
+    sh(work, 'push', '-q', 'origin', 'HEAD:main');
+    const gh = join(dir, 'bin');
+    mkdirSync(gh);
+    const prs: { url: string; base: string; head: string }[] = [];
+    let base = 'main';
+    layers.forEach((layer, i) => {
+      sh(work, 'checkout', '-q', '-b', layer.branch);
+      for (let c = 0; c < layer.commits; c += 1) sh(work, 'commit', '-q', '--allow-empty', '-m', `${layer.branch} ${c}`);
+      sh(work, 'push', '-q', 'origin', layer.branch);
+      const url = `https://github.com/o/r/pull/${i + 1}`;
+      writeFileSync(join(gh, `${i + 1}.json`), JSON.stringify({ state: 'OPEN', headRefOid: sh(work, 'rev-parse', 'HEAD'), headRefName: layer.branch, baseRefName: base, statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }] }));
+      prs.push({ url, base, head: layer.branch });
+      base = layer.branch;
+    });
+    writeFileSync(join(gh, 'gh'), `#!/usr/bin/env bash\ncat "${gh}/\${3##*/}.json"\n`, { mode: 0o755 });
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(artifacts, 'ship'), { recursive: true });
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'ship', 'prs.json'), JSON.stringify(prs));
+    return { work, gh, artifacts, prs, head: sh(work, 'rev-parse', 'HEAD') };
+  }
+  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false) {
+    writeFileSync(join(s.artifacts, 'plan', 'slices.json'), JSON.stringify(Array.from({ length: slices }, (_, i) => ({ name: `s${i}`, units: [`U${i}`] }))));
+    return runScript(
+      'engineer-ship/scripts/result.ts',
+      {
+        checked: s.head,
+        stack: 'auto',
+        published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: fallback, note: '' }),
+        babysat: JSON.stringify({ status: 'ready', residuals: '' }),
+        evidence: 'null',
+      },
+      { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
+    ).output;
+  }
+
+  test('a chained stack with green CI is ready', () => {
+    expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]), 2)).toMatchObject({ status: 'ready', moved: false });
+  });
+  test('a planned stack delivered as one pull request fails', () => {
+    expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2)).toMatchObject({ status: 'failed' });
+  });
+  test('one pull request is accepted for a stack only when GitHub refused stacks', () => {
+    expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2, true)).toMatchObject({ status: 'ready' });
+  });
+  test('a layer that adds no commits fails', () => {
+    expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'failed' });
+  });
+  test('a layer with red CI fails', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const file = join(s.gh, '1.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
+    expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
   });
 });

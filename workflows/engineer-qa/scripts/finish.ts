@@ -29,10 +29,10 @@ if (problem) {
   const missing = expected.filter(id => !byId.has(id)).map(id => `- **${id}: NOT CHECKED**`);
   writeFileSync(report, `# Blind QA\n\n${answer.summary}\n\n${[...lines, ...missing].join('\n')}\n\nEvidence: ${evidence.join(', ') || 'none'}\n`);
   const failed = answer.results.filter(r => r.status !== 'pass');
-  // A pass needs a picture: the QA agent saves a screenshot per scenario.
-  const unproven = expected.filter(id => !evidence.includes(`${id}.png`));
+  // A pass needs this round's screenshot and video of the scenario.
+  const unproven = expected.filter(id => !evidence.includes(`${id}.png`) || !evidence.includes(`${id}.webm`));
   const passed = expected.length > 0 && gaps.length === 0 && failed.length === 0 && unproven.length === 0;
-  const totals = `${expected.length - gaps.length} of ${expected.length} scenarios passed${unproven.length ? `; no screenshot for ${unproven.join(', ')}` : ''}.`;
+  const totals = `${expected.length - gaps.length} of ${expected.length} scenarios passed${unproven.length ? `; no screenshot or video for ${unproven.join(', ')}` : ''}.`;
   writeFileSync(report, readFileSync(report, 'utf8').replace('# Blind QA\n', `# Blind QA\n\n${totals}\n`));
   emit({ ran: true, passed, report, problem: passed ? '' : 'failed' });
 }

@@ -65,6 +65,8 @@ nodes:
           with:
             command: $INPUTS.integration_command
             fallback: $INPUTS.verify_command
+            # After a fix, the fast checks of the build loop must still pass.
+            first: $INPUTS.verify_command
             label: integration
           output_format:
             type: object

@@ -4,7 +4,7 @@
 // so it cannot read the code it is testing. finish.ts stops the app. A start that fails is a QA
 // result, not a node failure: the verdict decides whether the code or the machine is at fault.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
@@ -34,17 +34,23 @@ async function start() {
 
   const mcp = Bun.which('playwright-mcp');
   if (!mcp) return emit({ url: '', scenarios, problem: 'tool-missing', error: 'playwright-mcp is not installed on this machine: run toolchain/setup.sh' });
+  // Archon does not end processes a finished node left behind, so the app ends itself after two
+  // hours even if the run is cancelled before the stop step.
+  const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
+  if (!guard) return emit({ url: '', scenarios, problem: 'tool-missing', error: 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh' });
 
-  mkdirSync(dir, { recursive: true });
+  // Each round's evidence stands alone: an earlier round's recordings move aside.
+  const earlier = readdirSync(dir).filter(f => /\.(webm|mp4|png|yml)$/.test(f));
+  if (earlier.length) {
+    const aside = join(dir, 'earlier', String(Date.now()));
+    mkdirSync(aside, { recursive: true });
+    for (const file of earlier) renameSync(join(dir, file), join(aside, file));
+  }
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const log = openSync(join(dir, 'app.log'), 'a');
-  // Archon does not end processes a finished node left behind, so the app ends itself after two
-  // hours even if the run is cancelled before the stop step.
   stopApp();
-  const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
-  const argv = guard ? [guard, '--kill-after=30s', '2h', 'bash', '-lc', command] : ['bash', '-lc', command];
-  const child = spawn(argv[0], argv.slice(1), {
+  const child = spawn(guard, ['--kill-after=30s', '2h', 'bash', '-lc', command], {
     detached: true,
     stdio: ['ignore', log, log],
     env: { ...process.env, PORT: String(port) },

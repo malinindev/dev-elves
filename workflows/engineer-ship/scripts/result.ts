@@ -1,61 +1,76 @@
 // The delivery round's result, checked against GitHub rather than against what the agents said:
-// every pull request is open; a stack is chained (the bottom on the base branch, each next one on
-// the layer below, every layer's head inside the top one); the top head is the validated commit;
-// the checkout is clean. Anything else means the code moved and must be validated again.
+// as many pull requests as the plan has slices; every one open with green CI on its head; a stack
+// is chained (the bottom on the base branch, each next one on the layer below, every layer adding
+// commits and contained in the layer above); the top head is the validated commit; the checkout
+// is clean. Code that moved means it must be validated again.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
 type Pr = { url: string; base: string; head: string };
-type Remote = { state: string; headRefOid: string; headRefName: string; baseRefName: string };
+type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
+type Remote = { state: string; headRefOid: string; headRefName: string; baseRefName: string; statusCheckRollup: Check[] };
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-const prsFile = join(artifacts, 'ship', 'prs.json');
-const prs = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as Pr[]) : [];
+const baseBranch = process.env.BASE_BRANCH ?? '';
+const read = <T>(file: string, fallback: T): T => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as T) : fallback);
+const prs = read<Pr[]>(join(artifacts, 'ship', 'prs.json'), []);
+const slices = read<unknown[]>(join(artifacts, 'plan', 'slices.json'), []);
 const checked = input('checked');
-const published = JSON.parse(input('published')) as { status: string; pr_urls: string[]; note: string };
+const published = JSON.parse(input('published')) as { status: string; pr_urls: string[]; single_fallback: boolean; note: string };
 const babysat = JSON.parse(input('babysat') || 'null') as { status: string; residuals: string } | null;
 const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | null;
 const notes = [published.note, babysat?.residuals ?? '', evidence?.error ?? ''];
 
-const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-/** Checks out the branch and fast-forwards it to GitHub's copy, which babysitting may have updated. */
-function syncBranch(branch: string) {
-  spawnSync('git', ['checkout', '--quiet', branch]);
-  if (spawnSync('git', ['fetch', '--quiet', 'origin', branch]).status === 0) spawnSync('git', ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']);
-}
+const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
 const remote = prs.map(pr => {
-  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,headRefOid,headRefName,baseRefName'], { encoding: 'utf8' });
+  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
   return view.status === 0 ? (JSON.parse(view.stdout) as Remote) : null;
 });
-const top = remote.at(-1);
-if (top?.headRefName) syncBranch(top.headRefName);
-const head = git('rev-parse', 'HEAD');
-const dirty = git('status', '--porcelain') !== '';
+const layers = remote.every(r => r !== null) ? (remote as Remote[]) : [];
+if (layers.length) git('fetch', '--quiet', 'origin', baseBranch, ...layers.map(l => l.headRefName));
 
-function chainProblem(): string {
-  if (remote.some(r => r === null || r.state !== 'OPEN')) return `a pull request is not open or cannot be read: ${prs.map(p => p.url).join(', ')}`;
-  const layers = remote as Remote[];
-  if (layers[0].baseRefName !== (process.env.BASE_BRANCH ?? '')) return `the bottom pull request targets ${layers[0].baseRefName}, not ${(process.env.BASE_BRANCH ?? '')}`;
+/** Checks out the top branch and fast-forwards it to GitHub's copy, which babysitting may have updated. */
+function syncTop(branch: string): string {
+  if (git('checkout', '--quiet', branch).status !== 0) return `cannot check out ${branch}`;
+  if (git('merge', '--ff-only', '--quiet', `origin/${branch}`).status !== 0) return `the local ${branch} has diverged from GitHub's`;
+  return '';
+}
+
+const green = (c: Check) => (c.__typename === 'StatusContext' ? c.state === 'SUCCESS' : c.status === 'COMPLETED' && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion ?? ''));
+
+function deliveryProblem(): string {
+  const planned = Math.max(slices.length, 1);
+  const fellBack = planned > 1 && prs.length === 1 && published.single_fallback && input('stack') !== 'always';
+  if (prs.length !== planned && !fellBack) return `the plan has ${planned} pull requests, ${prs.length} were published`;
+  if (!layers.length || layers.some(l => l.state !== 'OPEN')) return `a pull request is not open or cannot be read: ${prs.map(p => p.url).join(', ')}`;
+  if (layers[0].baseRefName !== baseBranch) return `the bottom pull request targets ${layers[0].baseRefName}, not ${baseBranch}`;
   for (let i = 1; i < layers.length; i += 1) {
     if (layers[i].baseRefName !== layers[i - 1].headRefName) return `layer ${i + 1} targets ${layers[i].baseRefName}, not the layer below (${layers[i - 1].headRefName})`;
   }
+  const sync = syncTop(layers.at(-1)?.headRefName ?? '');
+  if (sync) return sync;
   for (let i = 0; i < layers.length; i += 1) {
-    const above = i + 1 < layers.length ? layers[i + 1].headRefOid : head;
-    if (spawnSync('git', ['merge-base', '--is-ancestor', layers[i].headRefOid, above]).status !== 0) {
-      return `layer ${layers[i].headRefName} is not contained in the layer above it`;
-    }
+    const below = i === 0 ? `origin/${baseBranch}` : layers[i - 1].headRefOid;
+    if (git('rev-list', '--count', `${below}..${layers[i].headRefOid}`).stdout.trim() === '0') return `${layers[i].headRefName} adds no commits over the layer below`;
+    const above = i + 1 < layers.length ? layers[i + 1].headRefOid : 'HEAD';
+    if (git('merge-base', '--is-ancestor', layers[i].headRefOid, above).status !== 0) return `${layers[i].headRefName} is not contained in the layer above it`;
+    const red = layers[i].statusCheckRollup.filter(c => !green(c)).map(c => c.name ?? c.context ?? 'a check');
+    if (red.length) return `CI is not green on ${layers[i].headRefName}: ${red.join(', ')}`;
   }
   return '';
 }
 
 let status = 'ready';
-const problem = prs.length ? chainProblem() : '';
-if (published.status !== 'published' || prs.length === 0) status = 'failed';
+const problem = published.status === 'published' ? deliveryProblem() : '';
+if (published.status !== 'published') status = 'failed';
 else if (problem) [status, notes[0]] = ['failed', `Delivery check: ${problem}.`];
 else if (babysat?.status === 'needs-human') status = 'needs-human';
 else if (babysat?.status !== 'ready') status = 'failed';
 
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() !== '';
+const top = layers.at(-1);
 const moved = dirty || head !== checked || top?.headRefOid !== head;
 if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head.slice(0, 12)}${dirty ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 

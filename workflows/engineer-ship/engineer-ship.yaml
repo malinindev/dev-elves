@@ -26,8 +26,9 @@ nodes:
       properties:
         status: { type: string, enum: [published, failed] }
         pr_urls: { type: array, items: { type: string } }
+        single_fallback: { type: boolean }
         note: { type: string }
-      required: [status, pr_urls, note]
+      required: [status, pr_urls, single_fallback, note]
 
   - id: evidence
     display: { label: "Attach QA video" }
@@ -100,6 +101,7 @@ nodes:
     runtime: bun
     with:
       checked: $INPUTS.checked
+      stack: $INPUTS.stack
       published: $publish.output
       evidence: { from: $evidence.output, if_skipped: null }
       babysat: { from: $babysit.output, if_skipped: null }

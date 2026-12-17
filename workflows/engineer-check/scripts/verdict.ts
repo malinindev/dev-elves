@@ -1,7 +1,7 @@
-// The round's verdict. Mandatory checks are gates in code and cannot be argued away: failed
-// project checks, an unclean checkout, an incomplete or unclean code review, an unmet
-// requirement, a major test-quality problem, and for a UI change, blind QA that did not pass
-// every scenario. Only when every gate holds does the consolidation (or the judge, when the
+// The round's verdict. Mandatory checks are gates in code and cannot be argued away: a fix that
+// did not complete, failed project checks, an unclean checkout, an incomplete or unclean code
+// review, an unmet or unchecked requirement, a major test-quality problem, and for a UI change,
+// blind QA that did not pass every scenario. Only when every gate holds does the consolidation (or the judge, when the
 // checks disagreed) decide.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +14,7 @@ type Requirements = { items: { id: string; status: string; evidence: string }[] 
 type Tests = { problems: { severity: string; where: string; problem: string }[] } | null;
 type QA = { ran: boolean; passed: boolean; report: string; problem: string } | null;
 type Decided = { decision: 'accept' | 'fix' | 'blocked'; findings: string; summary: string } | null;
-type Fixed = { status: string; blocker: string } | null;
+type Fixed = { status: string; summary: string; blocker: string } | null;
 
 const parse = <T>(text: string): T => (text && text !== 'null' ? JSON.parse(text) : null) as T;
 const integrate = parse<Checked>(input('integrate'));
@@ -24,14 +24,16 @@ const requirements = parse<Requirements>(input('requirements'));
 const tests = parse<Tests>(input('tests'));
 const qa = parse<QA>(input('qa'));
 const ui = input('ui') === 'true';
-const decided = parse<Decided>(input('judge')) ?? parse<Decided>(input('consolidate'));
+const judged = parse<Decided>(input('judge'));
+const decided = judged ?? parse<Decided>(input('consolidate'));
 const fixed = parse<Fixed>(input('fixed'));
 
 /** Every requirement (R-ID) and acceptance example (AE-ID) the document defines. */
 function documentIds(): string[] {
   const doc = join(process.env.ARTIFACTS_DIR ?? '', 'doc.md');
   if (!existsSync(doc)) return [];
-  const ids = [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:[-*]\s+)?\**((?:R|AE)\d+)\b[.:]/gm)].map(m => m[1]);
+  // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
+  const ids = [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)?(?:\*\*|__)?((?:R|AE)\d+)\b/gm)].map(m => m[1]);
   return [...new Set(ids)];
 }
 
@@ -53,10 +55,12 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
   if (requirements) {
     const checked = new Set(requirements.items.map(item => item.id));
     if (checked.size === 0) return { decision: 'revalidate', findings: 'The requirements check returned no requirements; validation runs again.' };
+    if (requirements.items.every(item => item.status === 'unclear')) return { decision: 'revalidate', findings: 'The requirements check could not judge any requirement; validation runs again.' };
     const skipped = documentIds().filter(id => !checked.has(id));
     if (skipped.length > 0) return { decision: 'revalidate', findings: `The requirements check skipped ${skipped.join(', ')}; validation runs again.` };
   }
   const problems: string[] = [];
+  if (fixed && fixed.status !== 'complete') problems.push(`The previous fix did not complete (${fixed.status}): ${fixed.blocker || fixed.summary}`);
   if (ui && qa && !qa.passed) problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
   if (review && !review.clean) problems.push(`The code review reported ${review.blocking} critical or major findings: ${review.report}`);
   // `unclear` is not a veto: the consolidation, or the judge, weighs it with the other checks.
@@ -71,8 +75,9 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
 
 const gated = gate();
 const decision = gated?.decision ?? decided?.decision ?? 'fix';
+const source = judged ? 'the independent judge' : 'the consolidated review';
 const findings = gated
-  ? `${gated.findings}${decided?.findings ? `\n\nAlso from the consolidated review:\n${decided.findings}` : ''}`
+  ? `${gated.findings}${decided ? `\n\nAlso from ${source} (${decided.decision}): ${decided.summary}\n${decided.findings}` : ''}`
   : (decided?.findings ?? 'No verdict was recorded.');
 
 const file = join(process.env.ARTIFACTS_DIR ?? '', 'check', `findings-${Date.now()}.md`);

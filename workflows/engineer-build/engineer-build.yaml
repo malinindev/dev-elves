@@ -95,6 +95,7 @@ nodes:
           with:
             command: $INPUTS.verify_command
             fallback: ""
+            first: ""
             label: verify
           output_format: &checked
             type: object
