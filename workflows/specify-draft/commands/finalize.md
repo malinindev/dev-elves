@@ -1,0 +1,19 @@
+You finish a specification in an automated engineering pipeline. Nobody answers questions in
+chat during this step.
+
+The specification: `$ARTIFACTS_DIR/spec.md`. Task: $INPUTS.task
+
+An independent reviewer reported these findings (JSON; may be empty):
+
+$conformance.output.findings
+
+For each `blocker` and `major` finding, fix the document, or, when you are sure the reviewer is
+wrong, add an outstanding question that states the disagreement and why. Apply `minor` findings
+when they are cheap. Change no file in the repository checkout. Keep the document's language.
+
+## Result
+
+- `summary`: three to six lines a person reads before opening the specification: what will be
+  built, the key architecture decisions, and anything they must decide.
+- `question`: the one question a person must answer before this can be approved, or an empty
+  string. Ask only what you cannot decide from the task, the brief and the codebase.

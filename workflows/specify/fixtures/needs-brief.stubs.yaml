@@ -1,0 +1,13 @@
+# A raw problem with no brief: Specification sends the item to Discovery and writes nothing.
+start: { has_brief: false, has_spec: false }
+sufficiency: { enough: false, missing: "Which problem to solve first is open" }
+route: { enough: false }
+decision: { decision: auto, text: "" }
+finish: { outcome: needs-brief, document: "", approved: false, summary: "Needs Discovery first" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: needs-brief
+  reached: [sufficiency, route, finish]
+  inputs:
+    task: Make onboarding better

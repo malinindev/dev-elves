@@ -1,0 +1,73 @@
+name: specify-draft
+description: |
+  Building block of Specification; not for a standalone run. Writes or revises
+  $ARTIFACTS_DIR/spec.md: requirements (ce-brainstorm), high-level architecture, CE document
+  review, an independent Codex check against the task and brief, and the fixes it calls for.
+
+provider: claude
+
+inputs:
+  task: { required: true, description: The task text. }
+  reason: { default: "", description: Why another stage started Specification. }
+  feedback: { default: "", description: The person's feedback on the previous version. }
+
+returns: finalize
+
+nodes:
+  - id: requirements
+    display: { label: "Requirements" }
+    command: requirements
+    model: ['@ew-author', opus]
+    effort: high
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-brainstorm]
+
+  - id: architecture
+    display: { label: "High-level architecture" }
+    depends_on: [requirements]
+    command: architecture
+    model: ['@ew-architect', opus]
+    effort: high
+
+  - id: doc-review
+    display: { label: "Document review" }
+    depends_on: [architecture]
+    command: doc-review
+    model: ['@ew-assistant', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-doc-review]
+
+  - id: conformance
+    display: { label: "Independent check (Codex)" }
+    depends_on: [doc-review]
+    command: conformance
+    provider: codex
+    effort: high
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              severity: { type: string, enum: [blocker, major, minor] }
+              issue: { type: string }
+              fix: { type: string }
+            required: [severity, issue, fix]
+      required: [findings]
+
+  - id: finalize
+    display: { label: "Apply findings" }
+    depends_on: [conformance]
+    command: finalize
+    model: ['@ew-assistant', sonnet]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        summary: { type: string }
+        question: { type: string }
+      required: [summary, question]

@@ -1,0 +1,49 @@
+// State of the build loop: one unit at a time, implemented, checked and reviewed before the next
+// one starts. A file in the run's artifacts, written atomically. Each iteration gets a token at
+// `pick`; `record` applies an iteration once, so a replayed iteration never counts twice.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export type Unit = {
+  id: string;
+  title: string;
+  depends_on: string[];
+  status: 'pending' | 'done' | 'blocked';
+  start_sha: string | null;
+  rounds: number;
+  consults: number;
+  mode: 'implement' | 'fix' | 'retry';
+  findings: string;
+  guidance: string;
+};
+export type State = { units: Unit[]; blocked: string; token: string; applied: string[] };
+
+const artifacts = process.env.ARTIFACTS_DIR ?? '';
+const file = join(artifacts, 'build', 'state.json');
+
+export const exists = () => existsSync(file);
+export const read = (): State => JSON.parse(readFileSync(file, 'utf8')) as State;
+export function write(state: State) {
+  mkdirSync(join(artifacts, 'build'), { recursive: true });
+  writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2));
+  renameSync(`${file}.tmp`, file);
+}
+export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+export function nextUnit(state: State): Unit | undefined {
+  const known = new Set(state.units.map(u => u.id));
+  const done = new Set(state.units.filter(u => u.status === 'done').map(u => u.id));
+  return state.units.find(u => u.status === 'pending' && u.depends_on.every(d => done.has(d) || !known.has(d)));
+}
+
+export function summary(state: State) {
+  const done = state.units.filter(u => u.status === 'done').length;
+  return { finished: Boolean(state.blocked) || done === state.units.length, blocked: state.blocked, done, total: state.units.length };
+}
+
+/** Records a requirement change decided during implementation, in the plan and in the report. */
+export function amendSpec(unitId: string, amendment: string) {
+  appendFileSync(join(artifacts, 'doc.md'), `\n\n## Changes during implementation\n\n- ${unitId}: ${amendment} (changed at implementation: decided with an independent reviewer)\n`);
+  appendFileSync(join(artifacts, 'deviations.md'), `- ${unitId}: ${amendment}\n`);
+}

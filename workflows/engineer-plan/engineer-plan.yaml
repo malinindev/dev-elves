@@ -1,0 +1,274 @@
+name: engineer-plan
+description: |
+  Building block of Engineering; not for a standalone run. Plans the change with ce-plan into
+  $ARTIFACTS_DIR/doc.md (the same document as the specification), sized by the research: Sonnet
+  for small, Opus for medium, Fable for large. Medium and large plans get an independent revmux
+  review. A person approves the plan when approve_plan is on. Writes the execution data the
+  build and QA read.
+
+provider: claude
+
+inputs:
+  task: { required: true, description: The task text. }
+  kind: { required: true, description: "bug, feature or tech." }
+  size: { required: true, description: "small, medium or large." }
+  spec_approved: { required: true, description: "true when a person approved the specification." }
+
+returns: result
+
+nodes:
+  - id: context
+    display: { label: "Context" }
+    runtime: bun
+    script: |
+      console.log(JSON.stringify({ size: process.env.INPUTS_SIZE }));
+    with:
+      size: $INPUTS.size
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        size: { type: string, enum: [small, medium, large] }
+      required: [size]
+
+  - id: plan-small
+    display: { label: "Plan (small, Sonnet)" }
+    depends_on: [context]
+    when: "$context.output.size == 'small'"
+    command: plan
+    model: ['@ew-planner', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-plan, compound-engineering:ce-doc-review]
+    output_format: &planned
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [planned, spec-change, blocked] }
+        reason: { type: string }
+      required: [status, reason]
+  - id: plan-medium
+    display: { label: "Plan (medium, Opus)" }
+    depends_on: [context]
+    when: "$context.output.size == 'medium'"
+    command: plan
+    model: ['@ew-architect', opus]
+    effort: high
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-plan, compound-engineering:ce-doc-review]
+    output_format: *planned
+  - id: plan-large
+    display: { label: "Plan (large, Fable)" }
+    depends_on: [context]
+    when: "$context.output.size == 'large'"
+    command: plan
+    model: ['@ew-architect-large', claude-fable-5-1]
+    effort: high
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-plan, compound-engineering:ce-doc-review]
+    output_format: *planned
+
+  - id: planned
+    display: { label: "Planner result" }
+    depends_on: [plan-small, plan-medium, plan-large]
+    trigger_rule: none_failed_min_one_success
+    runtime: bun
+    script: |
+      const pick = ['SMALL', 'MEDIUM', 'LARGE'].map(k => process.env[`INPUTS_${k}`]).find(v => v && v !== 'null');
+      console.log(pick ?? JSON.stringify({ status: 'blocked', reason: 'no planner ran' }));
+    with:
+      small: { from: $plan-small.output, if_skipped: null }
+      medium: { from: $plan-medium.output, if_skipped: null }
+      large: { from: $plan-large.output, if_skipped: null }
+    output_format: *planned
+
+  # Independent review of medium and large plans: revmux with the pack's plan profile
+  # (Claude lenses and a Codex peer), then a revision, until clean or out of rounds.
+  - id: plan-review
+    display: { label: "Plan review rounds" }
+    depends_on: [planned]
+    when: "$planned.output.status == 'planned' && $context.output.size != 'small'"
+    loop_group:
+      max_iterations: 10
+      until_bash: 'c=$review.output.clean; r=$review.output.round; [ "$c" = true ] || [ "$r" -ge "$INPUTS_REVIEW_ROUNDS" ]'
+      nodes:
+        - id: review
+          display: { label: "Review" }
+          script: revmux
+          runtime: bun
+          timeout: 3600000
+          with:
+            task: plan
+            profile: ew-plan
+            scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
+            goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document."
+            context_files: doc.md
+          output_format: &review-result
+            type: object
+            additionalProperties: false
+            properties:
+              complete: { type: boolean }
+              clean: { type: boolean }
+              blocking: { type: number }
+              minor: { type: number }
+              report: { type: string }
+              round: { type: number }
+            required: [complete, clean, blocking, minor, report, round]
+        - id: revise
+          display: { label: "Revise the plan" }
+          depends_on: [review]
+          when: "$review.output.clean == 'false'"
+          command: revise
+          model: ['@ew-architect', opus]
+          effort: high
+          with:
+            source: "the independent review report"
+            findings: $review.output.report
+
+  # Approvals off: extract the execution data once.
+  - id: extract-auto
+    display: { label: "Execution data" }
+    depends_on: [planned, plan-review]
+    trigger_rule: none_failed_min_one_success
+    when: "$planned.output.status == 'planned' && $INPUTS.approve_plan == 'false'"
+    command: extract
+    model: ['@ew-assistant', sonnet]
+    output_format: &extracted
+      type: object
+      additionalProperties: false
+      properties:
+        units:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              title: { type: string }
+              depends_on: { type: array, items: { type: string } }
+            required: [id, title, depends_on]
+        scenarios:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              title: { type: string }
+              steps: { type: string }
+            required: [id, title, steps]
+        slices:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              units: { type: array, items: { type: string } }
+            required: [name, units]
+        summary: { type: string }
+      required: [units, scenarios, slices, summary]
+
+  # Approvals on: a person approves the plan. Changes they ask for are made and reviewed again
+  # before they are asked again.
+  - id: plan-approval
+    display: { label: "Plan approval" }
+    depends_on: [planned, plan-review, extract-auto]
+    trigger_rule: none_failed_min_one_success
+    when: "$planned.output.status == 'planned' && $INPUTS.approve_plan == 'true'"
+    loop_group:
+      max_iterations: 10
+      until_bash: 'd=$approve.output.decision; [ "$d" = approve ] || [ "$d" = stop ]'
+      nodes:
+        - id: rework
+          display: { label: "Apply the requested changes" }
+          when: "$LOOP_PREV.approve.output.decision == 'reject'"
+          command: revise
+          model: ['@ew-architect', opus]
+          effort: high
+          with:
+            source: "the person's request for changes"
+            findings: $LOOP_PREV.approve.output.text
+        - id: recheck
+          display: { label: "Review the changes" }
+          depends_on: [rework]
+          script: revmux
+          runtime: bun
+          timeout: 3600000
+          with:
+            task: plan
+            profile: ew-plan
+            scope: "Review the technical plan in context/doc.md after a person's requested changes. The code it plans to change is in this checkout."
+            goal: "Check that the requested changes were made without breaking the rest of the plan."
+            context_files: doc.md
+          output_format: *review-result
+        - id: extract
+          display: { label: "Execution data" }
+          depends_on: [rework, recheck]
+          trigger_rule: all_done
+          command: extract
+          model: ['@ew-assistant', sonnet]
+          output_format: *extracted
+        - id: approve
+          display: { label: "Plan approval" }
+          depends_on: [extract]
+          wait:
+            attention: |
+              The technical plan is ready for your approval (file doc.md of this run: the
+              specification with the plan added).
+              $extract.output.summary
+            form: select
+            options:
+              - { id: approve, label: Approve, does: Implementation starts. }
+              - { id: reject, label: Request changes, does: The planner revises the plan using your text; it is reviewed again. }
+              - { id: stop, label: Stop, does: The run ends without code. }
+
+  - id: decision
+    display: { label: "Approval answer" }
+    depends_on: [planned, plan-review, extract-auto, plan-approval]
+    trigger_rule: none_failed_min_one_success
+    script: approval
+    runtime: bun
+    with:
+      gate: plan-approval.approve
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [approve, reject, stop, auto] }
+        text: { type: string }
+      required: [decision, text]
+
+  - id: result
+    display: { label: "Result" }
+    depends_on: [decision]
+    script: result
+    runtime: bun
+    with:
+      planned: $planned.output
+      decision: $decision.output.decision
+      text: $decision.output.text
+      size: $context.output.size
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [approved, spec-change, blocked, stopped] }
+        reason: { type: string }
+        units: { type: number }
+        stack: { type: boolean }
+        digest: { type: string }
+      required: [status, reason, units, stack, digest]
+
+  - id: on-plan-approved
+    display: { label: "Hook: plan approved" }
+    depends_on: [result]
+    when: "$result.output.status == 'approved'"
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_plan_approved
+      event: on_plan_approved
+      outcome: ""
+      summary: ""
+      files: '{"plan": "doc.md"}'
+      pr_urls: "[]"

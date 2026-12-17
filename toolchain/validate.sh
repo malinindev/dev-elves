@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Checks the repository without calling a model: types, the pack as Archon loads it, its
+# fixtures, the scripts' unit tests, the Compound Engineering skill names it uses, and the
+# Claude Code marketplace. Runs locally and in CI.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+fail=0
+step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+bad() { printf '\033[31mFAIL:\033[0m %s\n' "$*" >&2; fail=1; }
+
+step "Types and unit tests of the pack's scripts"
+bun install --frozen-lockfile >/dev/null
+bun run typecheck || bad "typecheck"
+archon script types --out types/archon-script.d.ts --check >/dev/null || bad "types/archon-script.d.ts is stale: run 'archon script types --out types/archon-script.d.ts'"
+archon script preload --out tests/archon-script.preload.ts >/dev/null
+bun test --preload ./tests/archon-script.preload.ts tests/ || bad "unit tests"
+
+step "Archon loads every workflow of the pack"
+# Plugin skills (plugin:skill) resolve in Claude Code, not on disk: validate cannot see them and
+# warns; the skill-name check below covers them.
+report="$(archon validate workflows --workflow-source workflows --json 2>/dev/null || true)"
+echo "$report" | jq -r '.results[] | select(.workflowName != null) | "  \(.workflowName): \(if (.issues | map(select(.level == "error")) | length) > 0 then "ERRORS" else "ok" end)"' 2>/dev/null || true
+errors="$(echo "$report" | jq '[.results[]? | .issues[]? | select(.level == "error")] | length' 2>/dev/null || echo parse-failed)"
+if [ "$errors" != 0 ]; then
+  archon validate workflows --workflow-source workflows || true
+  bad "archon validate reported errors ($errors)"
+fi
+# Expected warnings: plugin skills (checked below) and `blocked`, which stops the item on purpose
+# so it shows in `archon workflow attention`.
+unexpected="$(echo "$report" | jq -r '.results[]? | .workflowName as $w | .issues[]? | select(.level == "warning") | select(.field != "skills") | select((.field == "stops" and (.message | test("outcome .blocked."))) | not) | "\($w): \(.message)"' 2>/dev/null)"
+[ -z "$unexpected" ] || { echo "$unexpected"; bad "archon validate reported unexpected warnings"; }
+
+step "Workflow fixtures (dry runs, no model calls)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git -C "$tmp" init -q
+mkdir -p "$tmp/.archon/workflows"
+cp -R workflows "$tmp/.archon/workflows/engineering-workflows"
+git -C "$tmp" -c user.email=ci@example.com -c user.name=ci commit -q --allow-empty -m init
+(cd "$tmp" && archon workflow test .archon/workflows/engineering-workflows) || bad "workflow fixtures"
+
+step "Compound Engineering skills the pack names exist at the pinned commit"
+repo="$(jq -r '.plugins[] | select(.name == "compound-engineering") | .source.repo' .claude-plugin/marketplace.json)"
+sha="$(jq -r '.plugins[] | select(.name == "compound-engineering") | .source.sha' .claude-plugin/marketplace.json)"
+available="$(curl -fsSL "https://api.github.com/repos/$repo/git/trees/$sha?recursive=1" | jq -r '.tree[].path | select(test("^skills/[^/]+/SKILL.md$")) | split("/")[1]')"
+while read -r skill; do
+  echo "$available" | grep -qx "$skill" || bad "workflows name compound-engineering:$skill, which $repo@$sha does not have"
+done < <(grep -rhoE 'compound-engineering:ce-[a-z-]+' workflows | sed 's/compound-engineering://' | sort -u)
+echo "  checked against $repo@${sha:0:12}"
+
+step "Claude Code marketplace"
+if command -v claude >/dev/null 2>&1; then
+  claude plugin validate . || bad "claude plugin validate"
+else
+  echo "  claude not installed; skipped"
+fi
+
+step "Shell scripts"
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -x toolchain/*.sh || bad "shellcheck"
+else
+  bash -n toolchain/setup.sh toolchain/validate.sh || bad "bash syntax"
+fi
+
+if [ "$fail" != 0 ]; then
+  printf '\n\033[31mSome checks failed.\033[0m\n'
+  exit 1
+fi
+printf '\n\033[32mAll checks passed.\033[0m\n'

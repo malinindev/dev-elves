@@ -1,0 +1,20 @@
+# With an approved brief: no sufficiency check, one draft, the person approves.
+start: { has_brief: true, has_spec: false }
+route: { enough: true }
+draft__requirements: "stub: spec.md written"
+draft__architecture: "stub: KTD1 added"
+draft__doc-review: "stub: 0 findings"
+draft__conformance: { findings: [] }
+draft__finalize: { summary: "stub: drafts saved locally", question: "" }
+review: { decision: approve, text: "" }
+decision: { decision: approve, text: "" }
+on-spec-approved: { status: skipped }
+finish: { outcome: continue, document: "# Spec", approved: true, summary: "stub" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: continue
+  reached: [draft__finalize, review, on-spec-approved, finish]
+  inputs:
+    task: Save form drafts
+    target: engineer

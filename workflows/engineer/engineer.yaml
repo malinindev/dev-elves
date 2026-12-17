@@ -1,0 +1,118 @@
+name: engineer
+description: |
+  Engineering: takes a specification, a bug or a technical task to a reviewed pull request or
+  stack of pull requests. Researches the code, plans with ce-plan (a person approves the plan),
+  implements unit by unit with a revmux review of each, validates the whole change independently
+  (code review, requirements, test quality, blind QA with video), delivers and watches CI.
+  Inputs: task (text); the item's specification is read automatically.
+  Result: { outcome, pr_urls, document, summary }.
+
+provider: claude
+
+display:
+  label: Engineering
+  short: Plan, code, PR
+  blurb: Plans, implements unit by unit with reviews, validates independently and delivers a pull request or a stack.
+  outcomes:
+    pr-ready: { label: "PR ready", story: "The change is validated and its pull requests are ready for review" }
+    needs-spec: { label: "needs a spec", story: "The feature needs a specification first, so Specification runs" }
+    spec-change: { label: "spec cannot be built", story: "A requirement cannot be built as written, so Specification revises it" }
+    blocked: { label: "blocked", story: "The run needs a person; the result says why" }
+    stopped: { label: "stopped by you", story: "A person stopped Engineering" }
+
+inputs:
+  task:
+    required: true
+    description: The task, bug or specification request, as text.
+  target:
+    default: engineer
+    description: "The last stage this chain should reach; Engineering is always the last."
+  reason:
+    default: ""
+    description: "Why another stage started this one; empty when a person did."
+  spec:
+    result_of: specify
+    description: The item's latest specification, or null for a bug or technical task.
+
+returns: { node: finish, outcome: outcome, ends: [pr-ready, stopped], summary: summary }
+
+nodes:
+  - id: start
+    display: { label: "Start" }
+    script: start
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        base: { type: string }
+        has_spec: { type: boolean }
+        spec_approved: { type: boolean }
+      required: [base, has_spec, spec_approved]
+
+  - id: research
+    depends_on: [start]
+    include: engineer-research
+    with:
+      task: $INPUTS.task
+
+  - id: plan
+    depends_on: [research]
+    when: "$research.output.enough == 'true'"
+    include: engineer-plan
+    with:
+      task: $INPUTS.task
+      kind: $research.output.kind
+      size: $research.output.size
+      spec_approved: $start.output.spec_approved
+
+  - id: build
+    depends_on: [plan]
+    when: "$plan.output.status == 'approved'"
+    include: engineer-build
+    with:
+      base: $start.output.base
+
+  - id: check
+    depends_on: [build]
+    when: "$build.output.status == 'done'"
+    include: engineer-check
+    with:
+      task: $INPUTS.task
+      base: $start.output.base
+      ui: $research.output.ui
+
+  - id: finish
+    display: { label: "Result" }
+    depends_on: [research, plan, build, check]
+    trigger_rule: none_failed_min_one_success
+    script: finish
+    runtime: bun
+    with:
+      research: $research.output
+      plan: { from: $plan.output, if_skipped: null }
+      build: { from: $build.output, if_skipped: null }
+      check: { from: $check.output, if_skipped: null }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [pr-ready, needs-spec, spec-change, blocked, stopped] }
+        pr_urls: { type: array, items: { type: string } }
+        document: { type: string }
+        summary: { type: string }
+      required: [outcome, pr_urls, document, summary]
+
+  - id: on-workflow-completed
+    display: { label: "Hook: workflow completed" }
+    depends_on: [finish]
+    trigger_rule: all_done
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_workflow_completed
+      event: on_workflow_completed
+      outcome: { from: $finish.output.outcome, if_skipped: failed }
+      summary: { from: $finish.output.summary, if_skipped: "" }
+      files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md"}'
+      pr_urls: { from: $finish.output.pr_urls, if_skipped: [] }

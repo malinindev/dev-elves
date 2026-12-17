@@ -1,0 +1,186 @@
+name: specify
+description: |
+  Specification: turns a task or an approved brief into a specification a person approves:
+  numbered requirements, given/when/then acceptance examples, scope, and the high-level
+  architecture decisions. Use it for a feature whose product direction is known. Not for a bug or
+  a technical task (start Engineering) or a raw idea (start Discovery).
+  Inputs: task (text). Result: { outcome, document, approved, summary }.
+
+provider: claude
+
+display:
+  label: Specification
+  short: Spec
+  blurb: Writes the requirements, acceptance examples and high-level architecture a person approves.
+  outcomes:
+    continue: { label: "spec approved", story: "The specification is approved and Engineering starts next" }
+    ready: { label: "spec ready", story: "The specification is approved; nothing else was asked for" }
+    needs-brief: { label: "needs a brief", story: "The task was too raw to specify, so Discovery runs first" }
+    stopped: { label: "stopped by you", story: "A person stopped Specification" }
+
+inputs:
+  task:
+    required: true
+    description: The task, as text.
+  target:
+    default: specify
+    description: "The last stage this chain should reach: specify or engineer."
+  reason:
+    default: ""
+    description: "Why another stage started this one; empty when a person did."
+  brief:
+    result_of: discovery
+    description: The latest Discovery result on the item, or null.
+  previous:
+    result_of: specify
+    description: The item's current specification, or null. A new run revises it.
+
+returns: { node: finish, outcome: outcome, ends: [ready, stopped], summary: summary }
+
+nodes:
+  - id: start
+    display: { label: "Start" }
+    script: start
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        has_brief: { type: boolean }
+        has_spec: { type: boolean }
+      required: [has_brief, has_spec]
+
+  # Without a brief or an earlier version, check that the task is enough to specify.
+  - id: sufficiency
+    display: { label: "Is the task enough to specify" }
+    depends_on: [start]
+    when: "$start.output.has_brief == 'false' && $start.output.has_spec == 'false'"
+    command: sufficiency
+    model: ['@ew-assistant', sonnet]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        enough: { type: boolean }
+        missing: { type: string }
+      required: [enough, missing]
+
+  - id: route
+    display: { label: "Route" }
+    depends_on: [start, sufficiency]
+    trigger_rule: none_failed_min_one_success
+    runtime: bun
+    script: |
+      console.log(JSON.stringify({ enough: process.env.INPUTS_ENOUGH !== 'false' }));
+    with:
+      enough: { from: $sufficiency.output.enough, if_skipped: true }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        enough: { type: boolean }
+      required: [enough]
+
+  - id: spec-auto
+    depends_on: [route]
+    when: "$route.output.enough == 'true' && $INPUTS.approve_spec == 'false'"
+    include: specify-draft
+    with:
+      task: $INPUTS.task
+      reason: $INPUTS.reason
+      feedback: ""
+
+  - id: spec-approval
+    display: { label: "Specification and approval" }
+    depends_on: [route, spec-auto]
+    trigger_rule: none_failed_min_one_success
+    when: "$route.output.enough == 'true' && $INPUTS.approve_spec == 'true'"
+    loop_group:
+      max_iterations: 10
+      until_bash: 'd=$review.output.decision; [ "$d" = approve ] || [ "$d" = stop ]'
+      nodes:
+        - id: draft
+          include: specify-draft
+          with:
+            task: $INPUTS.task
+            reason: $INPUTS.reason
+            feedback: $LOOP_PREV.review.output.text
+        - id: review
+          display: { label: "Review" }
+          depends_on: [draft]
+          wait:
+            attention: |
+              The specification is ready for your approval (file spec.md of this run).
+              $draft.output.summary
+              Question for you, if any: $draft.output.question
+            form: select
+            options:
+              - { id: approve, label: Approve, does: The specification is final and goes on to Engineering when this is a chain. }
+              - { id: reject, label: Request changes, does: The writer revises it using your text and it is reviewed again. }
+              - { id: stop, label: Stop, does: The run ends without a specification. }
+
+  - id: decision
+    display: { label: "Approval answer" }
+    depends_on: [route, spec-auto, spec-approval]
+    trigger_rule: none_failed_min_one_success
+    script: approval
+    runtime: bun
+    with:
+      gate: spec-approval.review
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [approve, reject, stop, auto] }
+        text: { type: string }
+      required: [decision, text]
+
+  - id: on-spec-approved
+    display: { label: "Hook: spec approved" }
+    depends_on: [decision]
+    when: "$route.output.enough == 'true' && $decision.output.decision != 'stop'"
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_spec_approved
+      event: on_spec_approved
+      outcome: ""
+      summary: ""
+      files: '{"spec": "spec.md"}'
+      pr_urls: "[]"
+
+  - id: finish
+    display: { label: "Result" }
+    depends_on: [decision, on-spec-approved]
+    trigger_rule: none_failed_min_one_success
+    script: finish
+    runtime: bun
+    with:
+      enough: $route.output.enough
+      missing: { from: $sufficiency.output.missing, if_skipped: "" }
+      decision: $decision.output.decision
+      text: $decision.output.text
+      target: $INPUTS.target
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [continue, ready, needs-brief, stopped] }
+        document: { type: string }
+        approved: { type: boolean }
+        summary: { type: string }
+      required: [outcome, document, approved, summary]
+
+  - id: on-workflow-completed
+    display: { label: "Hook: workflow completed" }
+    depends_on: [finish]
+    trigger_rule: all_done
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_workflow_completed
+      event: on_workflow_completed
+      outcome: { from: $finish.output.outcome, if_skipped: failed }
+      summary: { from: $finish.output.summary, if_skipped: "" }
+      files: '{"spec": "spec.md"}'
+      pr_urls: "[]"

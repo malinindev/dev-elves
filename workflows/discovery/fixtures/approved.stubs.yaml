@@ -1,0 +1,19 @@
+# A person asks for changes once, then approves: the brief is redrafted and the chain continues
+# to Specification because the target is Engineering.
+start: started
+draft: { summary: "stub: drop-off in long forms; save drafts", question: "" }
+on-brief-approved: { status: skipped }
+decision: { decision: approve, text: "" }
+finish: { outcome: continue, brief: "# Brief", summary: "stub" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: continue
+  reached: [brief-approval, decision, on-brief-approved, finish, on-workflow-completed]
+  iteration-stubs:
+    review:
+      - { decision: reject, text: "Cover mobile too" }
+      - { decision: approve, text: "" }
+  inputs:
+    task: Users abandon long forms
+    target: engineer

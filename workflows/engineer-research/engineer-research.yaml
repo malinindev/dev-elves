@@ -1,0 +1,30 @@
+name: engineer-research
+description: |
+  Building block of Engineering; not for a standalone run. Researches the codebase for the
+  task, writes research.md and classifies the task: kind, size (small / medium / large), UI or
+  not, and whether the input is enough to plan without a specification.
+
+provider: claude
+
+inputs:
+  task: { required: true, description: The task text. }
+
+returns: research
+
+nodes:
+  - id: research
+    display: { label: "Codebase research" }
+    command: research
+    model: ['@ew-assistant', sonnet]
+    mutates_checkout: false
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [bug, feature, tech] }
+        size: { type: string, enum: [small, medium, large] }
+        ui: { type: boolean }
+        enough: { type: boolean }
+        missing: { type: string }
+        summary: { type: string }
+      required: [kind, size, ui, enough, missing, summary]

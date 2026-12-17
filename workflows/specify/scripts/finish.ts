@@ -1,0 +1,26 @@
+// Specification's result: the approved document, frozen in the run's result so Engineering and
+// later runs on the item read exactly this version (`result_of: specify`).
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { emit, input, refuse } from 'archon:script';
+import { lastOutput } from '../../.shared/outcomes.ts';
+
+const specPath = join(process.env.ARTIFACTS_DIR ?? '', 'spec.md');
+const document = existsSync(specPath) ? readFileSync(specPath, 'utf8') : '';
+const finalized = lastOutput('finalize');
+const decision = input('decision');
+
+if (input('enough') !== 'true') {
+  emit({ outcome: 'needs-brief', document: '', approved: false, summary: `Needs Discovery first: ${input('missing')}` });
+} else if (decision === 'stop') {
+  emit({ outcome: 'stopped', document, approved: false, summary: `Stopped by a person. ${input('text')}`.trim() });
+} else if (!document.trim()) {
+  refuse('the specification was not written to $ARTIFACTS_DIR/spec.md');
+} else {
+  emit({
+    outcome: input('target') === 'engineer' ? 'continue' : 'ready',
+    document,
+    approved: decision === 'approve',
+    summary: typeof finalized?.summary === 'string' ? finalized.summary : '',
+  });
+}

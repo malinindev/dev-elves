@@ -1,0 +1,44 @@
+// The plan stage's result, and the execution data later stages read from disk: the units the
+// build loop walks, the frozen acceptance scenarios blind QA checks, and the delivery slices.
+// Everything comes from the last extraction, which ran on the document as finally approved.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { emit, input, refuse } from 'archon:script';
+import { lastOutput } from '../../.shared/outcomes.ts';
+
+type Unit = { id: string; title: string; depends_on: string[] };
+type Scenario = { id: string; title: string; steps: string };
+type Slice = { name: string; units: string[] };
+type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[] };
+
+const artifacts = process.env.ARTIFACTS_DIR ?? '';
+const planned = JSON.parse(input('planned')) as { status: string; reason: string };
+const extracted = (lastOutput('extract') ?? lastOutput('extract-auto')) as Extracted | null;
+
+function approved(plan: Extracted) {
+  const setting = input('stack');
+  const multi = plan.units.length > 1;
+  let stack = multi && setting !== 'never';
+  if (setting === 'auto') stack = input('size') === 'large' ? multi : plan.slices.length > 1;
+  const slices = !stack ? [] : plan.slices.length > 1 ? plan.slices : plan.units.map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
+
+  const doc = readFileSync(join(artifacts, 'doc.md'), 'utf8');
+  mkdirSync(join(artifacts, 'plan'), { recursive: true });
+  mkdirSync(join(artifacts, 'qa'), { recursive: true });
+  writeFileSync(join(artifacts, 'plan', 'units.json'), JSON.stringify(plan.units, null, 2));
+  writeFileSync(join(artifacts, 'plan', 'slices.json'), JSON.stringify(slices, null, 2));
+  writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
+  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
+  emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
+}
+
+if (planned.status !== 'planned') {
+  emit({ status: planned.status, reason: planned.reason, units: 0, stack: false, digest: '' });
+} else if (input('decision') === 'stop') {
+  emit({ status: 'stopped', reason: `Stopped by a person. ${input('text')}`.trim(), units: 0, stack: false, digest: '' });
+} else if (!extracted || extracted.units.length === 0) {
+  refuse('the approved plan has no implementation units');
+} else {
+  approved(extracted);
+}

@@ -1,0 +1,186 @@
+name: engineer-build
+description: |
+  Building block of Engineering; not for a standalone run. Implements the approved plan one unit
+  at a time: ce-work for the unit, the project's checks, a revmux review of the unit's commits,
+  and fix rounds until the review is clean, before the next unit starts. A stuck implementer gets
+  an independent Codex decision, recorded in the plan when it changes a requirement. Then
+  ce-simplify-code over the whole change.
+
+provider: claude
+
+inputs:
+  base: { required: true, description: The commit the run started on. }
+
+returns: result
+
+nodes:
+  - id: init
+    display: { label: "Prepare units" }
+    script: init
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        units: { type: number }
+      required: [units]
+
+  - id: units
+    display: { label: "Units, one at a time" }
+    depends_on: [init]
+    loop_group:
+      max_iterations: 60
+      until_bash: 'f=$record.output.finished; [ "$f" = true ]'
+      nodes:
+        - id: pick
+          display: { label: "Next unit" }
+          script: pick
+          runtime: bun
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              finished: { type: boolean }
+              unit: { type: string }
+              title: { type: string }
+              mode: { type: string, enum: [implement, fix, retry] }
+              round: { type: number }
+              start: { type: string }
+              findings: { type: string }
+              guidance: { type: string }
+            required: [finished, unit, title, mode, round, start, findings, guidance]
+
+        - id: implement
+          display: { label: "Implement the unit" }
+          depends_on: [pick]
+          when: "$pick.output.finished == 'false'"
+          command: implement
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-work, compound-engineering:ce-simplify-code, compound-engineering:ce-debug]
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              status: { type: string, enum: [complete, blocked, failed] }
+              summary: { type: string }
+              blocker: { type: string }
+              spec_conflict: { type: string }
+            required: [status, summary, blocker, spec_conflict]
+
+        - id: consult
+          display: { label: "Independent decision (Codex)" }
+          depends_on: [implement]
+          when: "$implement.output.status != 'complete'"
+          command: consult
+          provider: codex
+          effort: high
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              decision: { type: string, enum: [continue, stop] }
+              guidance: { type: string }
+              spec_amendment: { type: string }
+            required: [decision, guidance, spec_amendment]
+
+        - id: verify
+          display: { label: "Project checks" }
+          depends_on: [implement]
+          when: "$implement.output.status == 'complete'"
+          script: check-command
+          runtime: bun
+          with:
+            command: $INPUTS.verify_command
+            fallback: ""
+            label: verify
+          output_format: &checked
+            type: object
+            additionalProperties: false
+            properties:
+              ran: { type: boolean }
+              passed: { type: boolean }
+              log: { type: string }
+            required: [ran, passed, log]
+
+        - id: review
+          display: { label: "Review" }
+          depends_on: [verify]
+          when: "$verify.output.passed == 'true'"
+          script: revmux
+          runtime: bun
+          timeout: 3600000
+          with:
+            task: build
+            profile: focused
+            scope: "Review only the changes of unit $pick.output.unit ($pick.output.title) of the plan in context/doc.md. Diff command: git diff $pick.output.start HEAD"
+            goal: "Unit $pick.output.unit of the plan in context/doc.md, built to its requirements and verification contract."
+            context_files: doc.md
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              complete: { type: boolean }
+              clean: { type: boolean }
+              blocking: { type: number }
+              minor: { type: number }
+              report: { type: string }
+              round: { type: number }
+            required: [complete, clean, blocking, minor, report, round]
+
+        - id: record
+          display: { label: "Record the round" }
+          depends_on: [pick, implement, consult, verify, review]
+          trigger_rule: none_failed_min_one_success
+          when: "$pick.output.finished == 'false'"
+          script: record
+          runtime: bun
+          with:
+            unit: $pick.output.unit
+            implemented: { from: $implement.output, if_skipped: null }
+            consulted: { from: $consult.output, if_skipped: null }
+            checked: { from: $verify.output, if_skipped: null }
+            reviewed: { from: $review.output, if_skipped: null }
+          output_format: &build-status
+            type: object
+            additionalProperties: false
+            properties:
+              finished: { type: boolean }
+              blocked: { type: string }
+              done: { type: number }
+              total: { type: number }
+            required: [finished, blocked, done, total]
+
+  - id: status
+    display: { label: "Build status" }
+    depends_on: [units]
+    script: status
+    runtime: bun
+    output_format: *build-status
+
+  - id: simplify
+    display: { label: "Simplify" }
+    depends_on: [status]
+    when: "$status.output.blocked == ''"
+    command: simplify
+    model: ['@ew-builder', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-simplify-code]
+
+  - id: result
+    display: { label: "Result" }
+    depends_on: [status, simplify]
+    trigger_rule: none_failed_min_one_success
+    runtime: bun
+    script: |
+      const blocked = process.env.INPUTS_BLOCKED ?? '';
+      console.log(JSON.stringify({ status: blocked ? 'blocked' : 'done', reason: blocked }));
+    with:
+      blocked: $status.output.blocked
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [done, blocked] }
+        reason: { type: string }
+      required: [status, reason]

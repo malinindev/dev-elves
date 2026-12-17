@@ -1,0 +1,318 @@
+name: engineer-check
+description: |
+  Building block of Engineering; not for a standalone run. Independent validation and delivery
+  of the whole change, in rounds on one commit each: the project's integration checks, then in
+  parallel a revmux code review, a Codex requirements check, a test-quality check and blind QA;
+  a consolidated verdict, with an independent judge when the checks disagree; fixes and another
+  round; and once accepted, the pull requests and CI. Any code change after validation is
+  validated again. Ends with the report.
+
+provider: claude
+
+inputs:
+  task: { required: true, description: The task text. }
+  base: { required: true, description: The commit the run started on. }
+  ui: { required: true, description: "true when the change touches UI." }
+
+returns: result
+
+nodes:
+  - id: context
+    display: { label: "Context" }
+    runtime: bun
+    script: |
+      console.log(JSON.stringify({ ui: process.env.INPUTS_UI === 'true' }));
+    with:
+      ui: $INPUTS.ui
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ui: { type: boolean }
+      required: [ui]
+
+  - id: rounds
+    display: { label: "Validation and delivery rounds" }
+    depends_on: [context]
+    loop_group:
+      max_iterations: 10
+      until_bash: 'n=$round.output.next; [ "$n" = done ] || [ "$n" = blocked ]'
+      nodes:
+        - id: fix
+          display: { label: "Fix findings" }
+          when: "$LOOP_PREV.round.output.next == 'fix'"
+          command: fix
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-work, compound-engineering:ce-debug, compound-engineering:ce-simplify-code]
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              status: { type: string, enum: [complete, blocked, failed] }
+              summary: { type: string }
+              blocker: { type: string }
+            required: [status, summary, blocker]
+
+        - id: integrate
+          display: { label: "Integration checks" }
+          depends_on: [fix]
+          trigger_rule: all_done
+          script: check-command
+          runtime: bun
+          with:
+            command: $INPUTS.integration_command
+            fallback: $INPUTS.verify_command
+            label: integration
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              ran: { type: boolean }
+              passed: { type: boolean }
+              log: { type: string }
+            required: [ran, passed, log]
+
+        - id: snapshot
+          display: { label: "Fix the checked commit" }
+          depends_on: [integrate]
+          script: snapshot
+          runtime: bun
+          with:
+            base: $INPUTS.base
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              sha: { type: string }
+              clean: { type: boolean }
+              problems: { type: string }
+            required: [sha, clean, problems]
+
+        - id: code-review
+          display: { label: "Code review (revmux)" }
+          depends_on: [snapshot]
+          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
+          script: revmux
+          runtime: bun
+          timeout: 3600000
+          with:
+            task: change
+            profile: comprehensive
+            scope: "Review the whole change of this branch. Diff command: git diff $INPUTS.base HEAD"
+            goal: "The requirements and the plan in context/doc.md."
+            context_files: doc.md
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              complete: { type: boolean }
+              clean: { type: boolean }
+              blocking: { type: number }
+              minor: { type: number }
+              report: { type: string }
+              round: { type: number }
+            required: [complete, clean, blocking, minor, report, round]
+
+        - id: requirements
+          display: { label: "Requirements" }
+          depends_on: [snapshot]
+          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
+          command: requirements
+          provider: codex
+          effort: high
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              items:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    status: { type: string, enum: [met, not-met, unclear] }
+                    evidence: { type: string }
+                  required: [id, status, evidence]
+              unrequested: { type: array, items: { type: string } }
+              deviations: { type: array, items: { type: string } }
+            required: [items, unrequested, deviations]
+
+        - id: tests
+          display: { label: "Test quality" }
+          depends_on: [snapshot]
+          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
+          command: tests
+          model: ['@ew-assistant', sonnet]
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              problems:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    severity: { type: string, enum: [major, minor] }
+                    where: { type: string }
+                    problem: { type: string }
+                  required: [severity, where, problem]
+            required: [problems]
+
+        - id: qa
+          depends_on: [snapshot]
+          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true' && $context.output.ui == 'true'"
+          include: engineer-qa
+
+        - id: consolidate
+          display: { label: "Consolidate the checks" }
+          depends_on: [integrate, snapshot, code-review, requirements, tests, qa]
+          trigger_rule: all_done
+          command: consolidate
+          model: ['@ew-assistant', sonnet]
+          with:
+            code_review: { from: $code-review.output, if_skipped: "not run" }
+            requirements: { from: $requirements.output, if_skipped: "not run" }
+            tests: { from: $tests.output, if_skipped: "not run" }
+            qa: { from: $qa.output, if_skipped: "not run" }
+            ui: $context.output.ui
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              decision: { type: string, enum: [accept, fix, blocked] }
+              contradictions: { type: boolean }
+              findings: { type: string }
+              summary: { type: string }
+            required: [decision, contradictions, findings, summary]
+
+        - id: judge
+          display: { label: "Independent judge" }
+          depends_on: [consolidate]
+          when: "$consolidate.output.contradictions == 'true'"
+          command: judge
+          model: ['@ew-judge', claude-fable-5-1]
+          effort: high
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              decision: { type: string, enum: [accept, fix, blocked] }
+              findings: { type: string }
+              summary: { type: string }
+            required: [decision, findings, summary]
+
+        - id: verdict
+          display: { label: "Verdict" }
+          depends_on: [consolidate, judge]
+          trigger_rule: none_failed_min_one_success
+          script: verdict
+          runtime: bun
+          with:
+            integrate: $integrate.output
+            snapshot: $snapshot.output
+            code_review: { from: $code-review.output, if_skipped: null }
+            consolidate: $consolidate.output
+            judge: { from: $judge.output, if_skipped: null }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              decision: { type: string, enum: [accept, fix, blocked, revalidate] }
+              findings: { type: string }
+              summary: { type: string }
+            required: [decision, findings, summary]
+
+        - id: ship
+          depends_on: [verdict]
+          when: "$verdict.output.decision == 'accept'"
+          include: engineer-ship
+
+        - id: round
+          display: { label: "Next round" }
+          depends_on: [verdict, ship]
+          trigger_rule: none_failed_min_one_success
+          script: round
+          runtime: bun
+          with:
+            verdict: $verdict.output
+            shipped: { from: $ship.output, if_skipped: null }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              next: { type: string, enum: [done, fix, revalidate, blocked] }
+              reason: { type: string }
+              findings: { type: string }
+              round: { type: number }
+              pr_urls: { type: array, items: { type: string } }
+            required: [next, reason, findings, round, pr_urls]
+
+  - id: report
+    display: { label: "Report" }
+    depends_on: [rounds]
+    command: report
+    model: ['@ew-assistant', sonnet]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        summary: { type: string }
+      required: [summary]
+
+  - id: on-qa-completed
+    display: { label: "Did QA run" }
+    depends_on: [report]
+    runtime: bun
+    script: |
+      import { existsSync } from 'node:fs';
+      console.log(JSON.stringify({ ran: existsSync(`${process.env.ARTIFACTS_DIR}/qa/report.md`) }));
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ran: { type: boolean }
+      required: [ran]
+
+  - id: qa-hook
+    display: { label: "Hook: QA completed" }
+    depends_on: [on-qa-completed]
+    when: "$on-qa-completed.output.ran == 'true'"
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_qa_completed
+      event: on_qa_completed
+      outcome: ""
+      summary: ""
+      files: '{"qa_report": "qa/report.md"}'
+      pr_urls: "[]"
+
+  - id: result
+    display: { label: "Result" }
+    depends_on: [report, qa-hook]
+    trigger_rule: none_failed_min_one_success
+    runtime: bun
+    script: |
+      import { readFileSync } from 'node:fs';
+      const lines = readFileSync(`${process.env.ARTIFACTS_DIR}/check/rounds.jsonl`, 'utf8').trim().split('\n');
+      const last = JSON.parse(lines[lines.length - 1]);
+      console.log(JSON.stringify({
+        status: last.next === 'done' ? 'pr-ready' : 'blocked',
+        pr_urls: last.pr_urls,
+        reason: last.reason,
+        summary: process.env.INPUTS_SUMMARY ?? '',
+      }));
+    with:
+      summary: $report.output.summary
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [pr-ready, blocked] }
+        pr_urls: { type: array, items: { type: string } }
+        reason: { type: string }
+        summary: { type: string }
+      required: [status, pr_urls, reason, summary]

@@ -1,0 +1,141 @@
+# Settings every workflow of the pack reads. A project overrides them in
+# .archon/packs/malinindev.engineering-workflows.yaml under `settings:`; one run overrides
+# them with `--input name=value`.
+inputs:
+  approve_brief:
+    type: bool
+    default: true
+    section: Approvals
+    description: A human approves the brief before Discovery finishes.
+  approve_spec:
+    type: bool
+    default: true
+    section: Approvals
+    description: A human approves the specification before Specification finishes.
+  approve_plan:
+    type: bool
+    default: true
+    section: Approvals
+    description: A human approves the technical plan before Engineering writes code.
+
+  verify_command:
+    default: ""
+    section: Checks
+    description: >-
+      The project's fast checks after each subtask, such as types, lint and the related tests.
+      Runs in the run's checkout. Empty: the implementer's own verification is the only one.
+  integration_command:
+    default: ""
+    section: Checks
+    description: >-
+      The project's full checks before independent validation and after every later change.
+      Empty: verify_command runs instead.
+
+  qa_start_command:
+    default: ""
+    section: QA
+    description: >-
+      Starts the app for blind QA, listening on $PORT, for example `pnpm --filter web dev --port $PORT`.
+      Required when a change touches UI: without it such a change stops as blocked.
+  qa_ready_path:
+    default: "/"
+    section: QA
+    description: The path QA waits for before it starts, relative to the app's URL.
+
+  stack:
+    type: enum
+    values: [auto, always, never]
+    default: auto
+    section: Delivery
+    description: >-
+      auto: a Large task ships as a stack of pull requests and a Medium one when the plan cuts it
+      into slices; always: every multi-unit plan ships as a stack; never: one pull request.
+
+  review_rounds:
+    default: "3"
+    section: Limits
+    description: Review rounds per subtask and for the plan.
+  check_rounds:
+    default: "3"
+    section: Limits
+    description: Rounds of independent validation and delivery for the whole change.
+  max_returns:
+    default: "2"
+    section: Limits
+    description: How many times Engineering may send an item back to Specification.
+
+  on_brief_approved:
+    default: ""
+    section: Hooks
+    description: Executable run after the brief is approved. Path relative to the project.
+  on_spec_approved:
+    default: ""
+    section: Hooks
+    description: Executable run after the specification is approved. Path relative to the project.
+  on_plan_approved:
+    default: ""
+    section: Hooks
+    description: Executable run after the technical plan is approved. Path relative to the project.
+  on_qa_completed:
+    default: ""
+    section: Hooks
+    description: Executable run once after the last blind QA round. Path relative to the project.
+  on_workflow_completed:
+    default: ""
+    section: Hooks
+    description: Executable run when any run of the pack ends, with its outcome. Path relative to the project.
+
+# The chain: each stage is its own run on the same item. `target` is the last stage the chain
+# should reach, so a standalone /specify that had to write a brief first does not go on to code.
+bindings:
+  specify-after-discovery:
+    workflow: specify
+    resource: specify
+    overlap: queue
+    run_ended:
+      workflow: discovery
+      outcome: continue
+    inputs:
+      task: { input: task }
+      target: { input: target }
+      approve_spec: { input: approve_spec }
+      approve_plan: { input: approve_plan }
+  engineer-after-specify:
+    workflow: engineer
+    resource: engineer
+    overlap: queue
+    run_ended:
+      workflow: specify
+      outcome: continue
+    inputs:
+      task: { input: task }
+      approve_plan: { input: approve_plan }
+  specify-for-engineer:
+    workflow: specify
+    resource: specify
+    overlap: queue
+    limit: { starts: 5 }
+    run_ended:
+      workflow: engineer
+      outcome: [needs-spec, spec-change]
+    inputs:
+      task: { input: task }
+      target: engineer
+      reason: { result: /summary }
+      approve_spec: { input: approve_spec }
+      approve_plan: { input: approve_plan }
+  discovery-for-specify:
+    workflow: discovery
+    resource: discovery
+    overlap: queue
+    limit: { starts: 5 }
+    run_ended:
+      workflow: specify
+      outcome: needs-brief
+    inputs:
+      task: { input: task }
+      target: { input: target }
+      reason: { result: /summary }
+      approve_brief: { input: approve_brief }
+      approve_spec: { input: approve_spec }
+      approve_plan: { input: approve_plan }

@@ -1,0 +1,80 @@
+name: engineer-qa
+description: |
+  Building block of Engineering; not for a standalone run. Blind QA: starts the app with the
+  project's qa_start_command and has an agent with browser tools only (Playwright MCP, no file,
+  shell or code access) check the acceptance scenarios frozen at plan approval, recording a video
+  and a screenshot per scenario.
+
+provider: claude
+
+returns: finish
+
+nodes:
+  - id: start
+    display: { label: "Start" }
+    script: start
+    runtime: bun
+    timeout: 600000
+    with:
+      command: $INPUTS.qa_start_command
+      ready_path: $INPUTS.qa_ready_path
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        configured: { type: boolean }
+        url: { type: string }
+        scenarios: { type: string }
+      required: [configured, url, scenarios]
+
+  - id: qa
+    display: { label: "Blind QA" }
+    depends_on: [start]
+    when: "$start.output.url != ''"
+    command: qa
+    model: ['@ew-qa', sonnet]
+    settingSources: []
+    allowed_tools: []
+    denied_tools:
+      - mcp__playwright__browser_run_code_unsafe
+      - mcp__playwright__browser_file_upload
+      - mcp__playwright__browser_annotate
+      - mcp__playwright__browser_start_recording
+      - mcp__playwright__browser_stop_recording
+    mcp: { path: .ew-qa-mcp.json, optional: true }
+    idle_timeout: 600000
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              status: { type: string, enum: [pass, fail, blocked] }
+              observed: { type: string }
+            required: [id, status, observed]
+        summary: { type: string }
+      required: [results, summary]
+
+  - id: finish
+    display: { label: "Result" }
+    depends_on: [start, qa]
+    trigger_rule: all_done
+    script: finish
+    runtime: bun
+    with:
+      configured: { from: $start.output.configured, if_skipped: false }
+      answer: { from: $qa.output, if_skipped: null }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ran: { type: boolean }
+        configured: { type: boolean }
+        passed: { type: boolean }
+        report: { type: string }
+      required: [ran, configured, passed, report]

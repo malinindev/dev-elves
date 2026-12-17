@@ -1,0 +1,106 @@
+name: engineer-ship
+description: |
+  Building block of Engineering; not for a standalone run. Delivers a validated change: opens or
+  updates the pull request or the stack (ce-commit-push-pr), attaches the blind QA videos, watches
+  CI and bot reviews until the pull requests are ready (ce-babysit-pr), and captures learnings
+  once (ce-compound). Reports whether the code moved after validation.
+
+provider: claude
+
+returns: result
+
+nodes:
+  - id: publish
+    display: { label: "Open or update pull requests" }
+    command: publish
+    model: ['@ew-assistant', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-commit-push-pr, compound-engineering:ce-noslop]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [published, failed] }
+        pr_urls: { type: array, items: { type: string } }
+        note: { type: string }
+      required: [status, pr_urls, note]
+
+  - id: evidence
+    display: { label: "Attach QA video" }
+    depends_on: [publish]
+    when: "$publish.output.status == 'published'"
+    script: evidence
+    runtime: bun
+
+  - id: babysit
+    display: { label: "CI and bot reviews" }
+    depends_on: [evidence]
+    command: babysit
+    model: ['@ew-assistant', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills:
+      - compound-engineering:ce-babysit-pr
+      - compound-engineering:ce-resolve-pr-feedback
+      - compound-engineering:ce-debug
+      - compound-engineering:ce-commit-push-pr
+      - compound-engineering:ce-noslop
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [ready, needs-human, failed] }
+        residuals: { type: string }
+      required: [status, residuals]
+
+  # Learnings are captured once per run, on the first delivery that reaches ready.
+  - id: once
+    display: { label: "First delivery?" }
+    depends_on: [babysit]
+    when: "$babysit.output.status == 'ready'"
+    runtime: bun
+    script: |
+      import { existsSync, writeFileSync } from 'node:fs';
+      const marker = `${process.env.ARTIFACTS_DIR}/ship/compounded`;
+      const first = !existsSync(marker);
+      if (first) writeFileSync(marker, new Date().toISOString());
+      console.log(JSON.stringify({ first }));
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        first: { type: boolean }
+      required: [first]
+
+  - id: compound
+    display: { label: "Capture learnings" }
+    depends_on: [once]
+    when: "$once.output.first == 'true'"
+    command: compound
+    model: ['@ew-assistant', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-compound]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        changed: { type: boolean }
+      required: [changed]
+
+  - id: result
+    display: { label: "Result" }
+    depends_on: [publish, babysit, once, compound]
+    trigger_rule: all_done
+    script: result
+    runtime: bun
+    with:
+      published: $publish.output
+      babysat: { from: $babysit.output, if_skipped: null }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [ready, needs-human, failed] }
+        pr_urls: { type: array, items: { type: string } }
+        moved: { type: boolean }
+        note: { type: string }
+      required: [status, pr_urls, moved, note]

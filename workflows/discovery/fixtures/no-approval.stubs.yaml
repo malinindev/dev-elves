@@ -1,0 +1,14 @@
+# Approvals off: one draft, no pause, the brief is ready.
+start: started
+draft: { summary: "stub", question: "" }
+decision: { decision: auto, text: "" }
+on-brief-approved: { status: skipped }
+finish: { outcome: ready, brief: "# Brief", summary: "stub" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: ready
+  reached: [brief-auto, decision, finish]
+  inputs:
+    task: Users abandon long forms
+    approve_brief: "false"

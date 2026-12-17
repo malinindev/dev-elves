@@ -1,0 +1,19 @@
+{
+  "name": "engineering-workflows",
+  "owner": { "name": "malinindev" },
+  "metadata": {
+    "description": "Third-party Claude Code plugins that engineering-workflows runs on, pinned to exact commits."
+  },
+  "plugins": [
+    {
+      "name": "compound-engineering",
+      "description": "Compound Engineering by Every: plan, work, review, ship skills.",
+      "source": {
+        "source": "github",
+        "repo": "EveryInc/compound-engineering-plugin",
+        "ref": "compound-engineering-v3.41.0",
+        "sha": "6ac8fc35e542f97f803031191513d17d99ba4999"
+      }
+    }
+  ]
+}

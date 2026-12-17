@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Sets up engineering-workflows on this machine, or connects a product repository to it.
+#
+#   toolchain/setup.sh                   install or update everything on this machine
+#   toolchain/setup.sh project [<path>]  connect a product repository (default: current directory)
+#   toolchain/setup.sh check             report what is installed, change nothing
+#
+# Safe to rerun: each step does nothing when its tool is already at the pinned version.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=toolchain/versions.env
+. "$ROOT/toolchain/versions.env"
+PACK_ID="malinindev/engineering-workflows/workflows"
+PACK_KEY="malinindev.engineering-workflows"
+BIN_DIR="${EW_BIN_DIR:-$HOME/.local/bin}"
+SKILLS=(discovery specify engineer feature)
+
+say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+# version_ge A B: true when version A >= version B.
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+first_version() { grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n1; }
+
+check_prerequisites() {
+  local missing=()
+  for tool in git curl node npm gh claude codex jq; do have "$tool" || missing+=("$tool"); done
+  [ ${#missing[@]} -eq 0 ] || die "install first: ${missing[*]}"
+
+  local node_major gh_version claude_version
+  node_major="$(node -p 'process.versions.node.split(".")[0]')"
+  [ "$node_major" -ge "$NODE_MIN_MAJOR" ] || die "Node $NODE_MIN_MAJOR or newer is required (found $(node --version))"
+  gh_version="$(gh --version | first_version)"
+  version_ge "$gh_version" "$GH_MIN_VERSION" || die "gh $GH_MIN_VERSION or newer is required for QA video attachments (found $gh_version): https://cli.github.com"
+  claude_version="$(claude --version | first_version)"
+  version_ge "$claude_version" "$CLAUDE_CODE_MIN_VERSION" ||
+    die "Claude Code $CLAUDE_CODE_MIN_VERSION or newer is required (found $claude_version): run 'claude update'"
+  case ":$PATH:" in *":$BIN_DIR:"*) ;; *) warn "$BIN_DIR is not on PATH; add it, or tools installed there will not be found" ;; esac
+}
+
+install_archon() {
+  if have archon && [ "$(archon --version | first_version)" = "$ARCHON_VERSION" ]; then
+    say "Archon $ARCHON_VERSION is installed"
+  else
+    say "Installing Archon $ARCHON_VERSION"
+    curl -fsSL https://archon.diy/install | VERSION="v$ARCHON_VERSION" bash -s -- --providers claude,codex
+  fi
+  # Providers must match the CLI version; adding them again is a no-op when they do.
+  archon provider add claude codex >/dev/null
+  local config="${ARCHON_HOME:-$HOME/.archon}/config.yaml"
+  if ! grep -qE '^defaultAssistant:' "$config" 2>/dev/null; then
+    mkdir -p "$(dirname "$config")"
+    printf '\n# Set by engineering-workflows setup.sh\ndefaultAssistant: claude\n' >>"$config"
+  fi
+}
+
+install_bun() {
+  if have bun; then say "Bun $(bun --version) is installed"; return; fi
+  say "Installing Bun $BUN_VERSION (Archon script steps run on it)"
+  npm install --global --prefix "$(dirname "$BIN_DIR")" "bun@$BUN_VERSION" >/dev/null
+}
+
+install_revmux() {
+  if have revmux && [ "$(revmux --version | first_version)" = "$REVMUX_VERSION" ]; then
+    say "revmux $REVMUX_VERSION is installed"
+    return
+  fi
+  say "Installing revmux $REVMUX_VERSION into $BIN_DIR"
+  local os arch tmp
+  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  case "$(uname -m)" in x86_64 | amd64) arch=amd64 ;; arm64 | aarch64) arch=arm64 ;; *) die "unsupported CPU $(uname -m)" ;; esac
+  tmp="$(mktemp -d)"
+  curl -fsSL "https://github.com/umputun/revmux/releases/download/v$REVMUX_VERSION/revmux_${REVMUX_VERSION}_${os}_${arch}.tar.gz" | tar -xz -C "$tmp"
+  mkdir -p "$BIN_DIR"
+  install -m 0755 "$tmp/revmux" "$BIN_DIR/revmux"
+  rm -rf "$tmp"
+  [ "$(command -v revmux)" = "$BIN_DIR/revmux" ] || warn "another revmux comes first on PATH: $(command -v revmux)"
+}
+
+install_playwright_mcp() {
+  if have playwright-mcp && [ "$(npm ls --global --prefix "$(dirname "$BIN_DIR")" @playwright/mcp --json 2>/dev/null | jq -r '.dependencies["@playwright/mcp"].version // empty')" = "$PLAYWRIGHT_MCP_VERSION" ]; then
+    say "Playwright MCP $PLAYWRIGHT_MCP_VERSION is installed"
+  else
+    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's only tools)"
+    npm install --global --prefix "$(dirname "$BIN_DIR")" "@playwright/mcp@$PLAYWRIGHT_MCP_VERSION" >/dev/null
+  fi
+  say "Installing the Chromium build Playwright MCP drives"
+  "$BIN_DIR/playwright-mcp" install-browser chromium >/dev/null
+}
+
+install_claude_plugins() {
+  say "Installing Compound Engineering at the commit pinned in .claude-plugin/marketplace.json"
+  if claude plugin marketplace list 2>/dev/null | grep -q 'engineering-workflows'; then
+    claude plugin marketplace update engineering-workflows >/dev/null
+  else
+    claude plugin marketplace add "$ROOT" >/dev/null
+  fi
+  if claude plugin list 2>/dev/null | grep -q 'compound-engineering@engineering-workflows'; then
+    claude plugin update compound-engineering@engineering-workflows >/dev/null
+  else
+    claude plugin install compound-engineering@engineering-workflows --scope user >/dev/null
+  fi
+}
+
+install_pack() {
+  local ref
+  ref="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || true)"
+  local target="$PACK_ID${ref:+@$ref}"
+  if archon plugin list 2>/dev/null | grep -q "$PACK_ID"; then
+    say "Updating the workflow pack to ${ref:-the default branch}"
+    archon plugin update "$target"
+  else
+    say "Installing the workflow pack ${ref:-from the default branch}"
+    archon plugin add "$target"
+  fi
+}
+
+link_skills() {
+  local dir name
+  for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+    mkdir -p "$dir"
+    for name in "${SKILLS[@]}"; do
+      if [ -e "$dir/$name" ] && [ ! -L "$dir/$name" ]; then
+        warn "$dir/$name exists and is not ours; leaving it, so /$name stays as it is"
+        continue
+      fi
+      ln -sfn "$ROOT/skills/$name" "$dir/$name"
+    done
+  done
+  say "Linked the launch skills: /discovery /specify /engineer /feature (Codex: \$discovery …)"
+}
+
+report() {
+  local line
+  for line in \
+    "archon:$(have archon && archon --version | first_version)" \
+    "bun:$(have bun && bun --version)" \
+    "revmux:$(have revmux && revmux --version | first_version)" \
+    "playwright-mcp:$(have playwright-mcp && echo installed)" \
+    "claude:$(have claude && claude --version | first_version)" \
+    "codex:$(have codex && codex --version | first_version)" \
+    "gh:$(have gh && gh --version | first_version)"; do
+    printf '  %-16s %s\n' "${line%%:*}" "${line#*:}"
+  done
+  gh auth status >/dev/null 2>&1 || warn "gh is not signed in: run 'gh auth login'"
+  codex login status >/dev/null 2>&1 || warn "Codex is not signed in: run 'codex login'"
+  claude plugin list 2>/dev/null | grep -q 'compound-engineering@engineering-workflows' ||
+    warn "Compound Engineering is not installed for Claude Code"
+}
+
+connect_project() {
+  local repo="${1:-$PWD}" slug
+  repo="$(git -C "$repo" rev-parse --show-toplevel)" || die "$repo is not a git checkout"
+  slug="$(cd "$repo" && gh repo view --json nameWithOwner --jq .nameWithOwner)" || die "gh cannot see the GitHub repository of $repo"
+  say "Registering $repo with Archon"
+  archon project add "$repo" >/dev/null
+  say "Registering the chain (Discovery -> Specification -> Engineering) for github.com/$slug"
+  archon pack bindings "$PACK_KEY" --repo "github.com/$slug" --cwd "$repo" --apply
+  cat <<EOF
+
+Connected. Optional project settings go in $repo/.archon/packs/$PACK_KEY.yaml, committed:
+
+settings:
+  verify_command: <fast checks after each subtask, e.g. pnpm lint && pnpm test>
+  integration_command: <full checks before validation>
+  qa_start_command: <starts the app on \$PORT, for blind QA of UI changes>
+
+See README.md for every setting and the hooks.
+EOF
+}
+
+case "${1:-}" in
+  project) connect_project "${2:-}" ;;
+  check) report ;;
+  "")
+    check_prerequisites
+    install_archon
+    install_bun
+    install_revmux
+    install_playwright_mcp
+    install_claude_plugins
+    install_pack
+    link_skills
+    say "Done"
+    report
+    printf '\nNext: connect a product repository with  %s project <path>\n' "$0"
+    ;;
+  *) die "usage: $0 [project [<path>] | check]" ;;
+esac

@@ -1,0 +1,20 @@
+# The person stops at the plan: nothing is built.
+start: { base: abc123, has_spec: false, spec_approved: false }
+research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
+plan__context: { size: small }
+plan__plan-small: { status: planned, reason: "" }
+plan__planned: { status: planned, reason: "" }
+rework: "stub"
+recheck: { complete: true, clean: true, blocking: 0, minor: 0, report: "r.md", round: 1 }
+extract: { units: [{ id: U1, title: fix, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
+approve: { decision: stop, text: "Wrong approach" }
+plan__decision: { decision: stop, text: "Wrong approach" }
+plan__result: { status: stopped, reason: "Stopped by a person. Wrong approach", units: 0, stack: false, digest: "" }
+finish: { outcome: stopped, pr_urls: [], document: "", summary: "Stopped by a person. Wrong approach" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: stopped
+  reached: [approve, plan__result, finish]
+  inputs:
+    task: The total shows too many decimals

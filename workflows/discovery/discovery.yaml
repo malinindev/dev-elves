@@ -1,0 +1,166 @@
+name: discovery
+description: |
+  Discovery: researches a raw business problem and proposes a product solution as a brief
+  (brief.md) a person approves. Use it for an idea or a problem that is not yet a requirement.
+  Not for a bug or a technical task (start Engineering) or ready requirements (start Specification).
+  Inputs: task (text). Result: { outcome, brief, summary }.
+
+provider: claude
+
+display:
+  label: Discovery
+  short: Brief
+  blurb: Researches the problem and the product and proposes a solution as a brief a person approves.
+  outcomes:
+    continue: { label: "brief approved", story: "The brief is approved and Specification starts next" }
+    ready: { label: "brief ready", story: "The brief is approved; nothing else was asked for" }
+    stopped: { label: "stopped by you", story: "A person stopped Discovery" }
+
+inputs:
+  task:
+    required: true
+    description: The idea or problem, as text.
+  target:
+    default: discovery
+    description: "The last stage this chain should reach: discovery, specify or engineer."
+  reason:
+    default: ""
+    description: "Why another stage started this one; empty when a person did."
+
+returns: { node: finish, outcome: outcome, ends: [ready, stopped], summary: summary }
+
+nodes:
+  - id: start
+    display: { label: "Start" }
+    bash: 'git rev-parse HEAD > "$ARTIFACTS_DIR/base-commit" && echo started'
+
+  # Approvals off: write the brief, and pause only when the writer needs an answer.
+  - id: brief-auto
+    display: { label: "Brief (no approval)" }
+    depends_on: [start]
+    when: "$INPUTS.approve_brief == 'false'"
+    loop_group:
+      max_iterations: 3
+      until_bash: 'q=$draft.output.question; [ -z "$q" ]'
+      nodes:
+        - id: draft
+          display: { label: "Draft" }
+          command: brief
+          model: ['@ew-author', opus]
+          effort: high
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-ideate]
+          mcp: { path: .archon/mcp/analytics.json, optional: true }
+          with:
+            feedback: $LOOP_PREV.ask.output.text
+          output_format: &draft-result
+            type: object
+            additionalProperties: false
+            properties:
+              summary: { type: string }
+              question: { type: string }
+            required: [summary, question]
+        - id: ask
+          display: { label: "Question for a person" }
+          depends_on: [draft]
+          when: "$draft.output.question != ''"
+          wait:
+            attention: "Discovery needs an answer to finish the brief: $draft.output.question"
+
+  # Approvals on: a person approves the brief, or asks for changes, or stops.
+  - id: brief-approval
+    display: { label: "Brief and approval" }
+    depends_on: [start, brief-auto]
+    trigger_rule: none_failed_min_one_success
+    when: "$INPUTS.approve_brief == 'true'"
+    loop_group:
+      max_iterations: 10
+      until_bash: 'd=$review.output.decision; [ "$d" = approve ] || [ "$d" = stop ]'
+      nodes:
+        - id: draft
+          display: { label: "Draft" }
+          command: brief
+          model: ['@ew-author', opus]
+          effort: high
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-ideate]
+          mcp: { path: .archon/mcp/analytics.json, optional: true }
+          with:
+            feedback: $LOOP_PREV.review.output.text
+          output_format: *draft-result
+        - id: review
+          display: { label: "Review" }
+          depends_on: [draft]
+          wait:
+            attention: |
+              The brief is ready for your approval (file brief.md of this run).
+              $draft.output.summary
+              Open question, if any: $draft.output.question
+            form: select
+            options:
+              - { id: approve, label: Approve, does: The brief is final and the run finishes. }
+              - { id: reject, label: Request changes, does: The writer revises the brief using your text. }
+              - { id: stop, label: Stop, does: The run ends without a brief. }
+
+  - id: decision
+    display: { label: "Approval answer" }
+    depends_on: [brief-auto, brief-approval]
+    trigger_rule: none_failed_min_one_success
+    script: approval
+    runtime: bun
+    with:
+      gate: brief-approval.review
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [approve, reject, stop, auto] }
+        text: { type: string }
+      required: [decision, text]
+
+  - id: on-brief-approved
+    display: { label: "Hook: brief approved" }
+    depends_on: [decision]
+    when: "$decision.output.decision != 'stop'"
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_brief_approved
+      event: on_brief_approved
+      outcome: ""
+      summary: ""
+      files: '{"brief": "brief.md"}'
+      pr_urls: "[]"
+
+  - id: finish
+    display: { label: "Result" }
+    depends_on: [decision, on-brief-approved]
+    trigger_rule: none_failed_min_one_success
+    script: finish
+    runtime: bun
+    with:
+      decision: $decision.output.decision
+      text: $decision.output.text
+      target: $INPUTS.target
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [continue, ready, stopped] }
+        brief: { type: string }
+        summary: { type: string }
+      required: [outcome, brief, summary]
+
+  - id: on-workflow-completed
+    display: { label: "Hook: workflow completed" }
+    depends_on: [finish]
+    trigger_rule: all_done
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_workflow_completed
+      event: on_workflow_completed
+      outcome: { from: $finish.output.outcome, if_skipped: failed }
+      summary: { from: $finish.output.summary, if_skipped: "" }
+      files: '{"brief": "brief.md"}'
+      pr_urls: "[]"
