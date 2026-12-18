@@ -66,15 +66,23 @@ Settings:
 
     QA starts the apps whose `paths` the change touches, or all of them when it touches none.
 
-Checkout setup:
+Checkout setup, in this shape (both keys are lists):
 
-- `worktree.postCreate`: the install command the lockfile implies, such as
+```yaml
+worktree:
+  postCreate:
+    - pnpm install --frozen-lockfile
+  postCreateTimeout: 900000
+  copyFiles:
+    - apps/web/.env.local
+```
+
+- `postCreate`: the install command the lockfile implies, such as
   `pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable` or
-  `bun install --frozen-lockfile`; with `worktree.postCreateTimeout: 900000` for a large install.
-  Leave it out when the project has no dependencies to install.
-- `worktree.copyFiles`: the gitignored local files the checks or the apps read, such as
-  `apps/web/.env.local`. List the paths only; never read or print what is in them. A path that is
-  missing on a machine is skipped.
+  `bun install --frozen-lockfile`. `postCreateTimeout` (milliseconds) only for a large install.
+  Leave both out when the project has no dependencies to install.
+- `copyFiles`: the gitignored local files the checks or the apps read. List the paths only;
+  never read or print what is in them. A path that is missing on a machine is skipped.
 
 Leave out what you cannot find. Never invent a script the project does not have.
 
