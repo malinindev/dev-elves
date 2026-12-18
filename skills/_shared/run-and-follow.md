@@ -7,8 +7,10 @@ here names the workflow and its inputs. Talk to the user in their language; keep
 
 - `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
   engineering-workflows with the command from its README, and stop.
-- The current directory is inside the product repository. Use its root as `<repo>`
-  (`git rev-parse --show-toplevel`).
+- The current directory is inside the product repository. `<repo>` is the repository's main
+  checkout: `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git
+  worktree that is the main checkout, not the worktree: Archon reads the pack's settings from the
+  directory a run starts in, and they live in the main checkout.
 - The repository is set up: `archon project list --json` lists `<repo>`. If not, tell the user
   to run `/setup-repo` (in Codex, `$setup-repo`) first, and stop.
 - When `<repo>/.archon/packs/malinindev.engineering-workflows.yaml` is missing, say in one line
@@ -58,7 +60,10 @@ Keep the current run's ID; it changes when one stage starts the next.
    whole document again. When the message carries an open question, put it to the user too: their answer goes
    back as a requested change. Then ask: approve, request changes (with what to change), or stop.
    Answer with the occurrence from the wait, then wait again on the same run:
-   - approve: `archon workflow approve <runId> --occurrence <occ> --detach`
+   - approve: `archon workflow approve <runId> --occurrence <occ> --detach`. When the user
+     approves a plan on conditions ("approve, but these findings must be fixed"), pass them:
+     `archon workflow approve <runId> "<the conditions>" --occurrence <occ> --detach`. They become
+     conditions of approval every unit meets and the final check verifies.
    - changes: `archon workflow reject <runId> "<the user's words>" --occurrence <occ> --detach`
    - stop: `archon workflow respond <runId> stop "<reason>" --occurrence <occ> --detach`
 3. **Paused with a question** (`form` is `message`): put the question to the user and answer with
@@ -84,8 +89,19 @@ Keep the current run's ID; it changes when one stage starts the next.
      (`archon workflow artifacts <runId> report.md`). Stop following.
    - `stopped`: say so. Stop following.
    - `blocked`: show the reason from the result's `summary` and what the user can do about it.
-     A blocked run has ended: after the cause is fixed, start the stage again on the same item.
-     Stop following.
+     A blocked run has ended. An Engineering run blocked after its plan was approved and before
+     it opened pull requests (in the build or the final checks) goes on from that plan once the
+     cause is fixed: start `engineer` again on the same item with `--adopt <runId>` added and
+     `task` set to the user's note for the blocked unit. It keeps the approved plan, the
+     checkout as it is and the units already done, and plans nothing again; a fix made outside
+     that branch (on the base branch) reaches it only when the note asks to merge it. It also
+     keeps the settings copied into that checkout when it was made: compare
+     `.archon/packs/malinindev.engineering-workflows.yaml` there (the `working_path` of
+     `archon workflow get <runId> --json`) with `<repo>`'s, and pass each setting that differs
+     with `--input <name>=<value>`. A run that already opened pull
+     requests is not continued this way: the work goes on in those pull requests. Any other
+     blocked run: after the cause is fixed, start the stage again on the same item. Stop
+     following.
    - The run itself `failed` (no outcome): show the error from `archon workflow get <runId>`.
      After fixing the cause, `archon workflow resume <runId>` continues it from where it stopped.
      Stop following.

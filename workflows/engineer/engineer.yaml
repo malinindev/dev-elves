@@ -4,7 +4,9 @@ description: |
   stack of pull requests. Researches the code, plans with ce-plan (a person approves the plan),
   implements unit by unit with a revmux review of each, validates the whole change independently
   (code review, requirements, test quality, blind QA with video), delivers and watches CI.
-  Inputs: task (text); the item's specification is read automatically.
+  Inputs: task (text); the item's specification is read automatically. Started with
+  `--adopt <run>`, it goes on from that run's approved plan and build: task is then the person's
+  note, and the later steps work on the first run's task followed by that note.
   Result: { outcome, pr_urls, document, summary }.
 
 provider: claude
@@ -46,31 +48,36 @@ nodes:
       additionalProperties: false
       properties:
         base: { type: string }
+        task: { type: string }
         has_spec: { type: boolean }
         spec_approved: { type: boolean }
         task_key: { type: string }
-      required: [base, has_spec, spec_approved, task_key]
+        adopted: { type: boolean }
+      required: [base, task, has_spec, spec_approved, task_key, adopted]
 
   - id: research
     depends_on: [start]
     include: engineer-research
     with:
-      task: $INPUTS.task
+      task: $start.output.task
+      adopted: $start.output.adopted
 
+  # A run adopted from an earlier one (`--adopt`) goes on from its approved plan: no new plan.
   - id: plan
     depends_on: [research]
-    when: "$research.output.enough == 'true'"
+    when: "$research.output.enough == 'true' && $research.output.adopted == 'false'"
     include: engineer-plan
     with:
-      task: $INPUTS.task
+      task: $start.output.task
       kind: $research.output.kind
       size: $research.output.size
       spec_approved: $start.output.spec_approved
       base: $start.output.base
 
   - id: build
-    depends_on: [plan]
-    when: "$plan.output.status == 'approved'"
+    depends_on: [research, plan]
+    trigger_rule: none_failed_min_one_success
+    when: "$research.output.adopted == 'true' || $research.output.enough == 'true' && $plan.output.status == 'approved'"
     include: engineer-build
     with:
       base: $start.output.base
@@ -80,7 +87,7 @@ nodes:
     when: "$build.output.status == 'done'"
     include: engineer-check
     with:
-      task: $INPUTS.task
+      task: $start.output.task
       base: $start.output.base
       ui: $research.output.ui
       task_key: $start.output.task_key

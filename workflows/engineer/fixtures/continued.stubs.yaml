@@ -1,0 +1,21 @@
+# A run started with `--adopt` on one whose build was blocked: it takes over the approved plan
+# and the build state, so research and planning are skipped and the build goes on from the
+# blocked unit. Here the unit stays blocked, and the run ends blocked again.
+start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
+research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
+research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
+build__init: { units: 2 }
+pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start: abc123, since: "", findings: "", review: "", serious: "[]", guidance: "A person continued it" }
+implement: { status: blocked, summary: "", blocker: "A test outside the unit fails on the start commit too", spec_conflict: "" }
+consult: { decision: stop, guidance: "Fix the foreign test first", spec_amendment: "" }
+record: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
+build__status: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
+build__result: { status: blocked, reason: "U1: A test outside the unit fails on the start commit too" }
+finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: A test outside the unit fails on the start commit too" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: blocked
+  reached: [research__saved, research__result, build__init, implement, consult, record, finish]
+  inputs:
+    task: The failing test is fixed on main; go on

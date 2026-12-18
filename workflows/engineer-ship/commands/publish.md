@@ -28,7 +28,12 @@ branch's history uses.
 
 ## First publish (no `prs.json` yet)
 
-Run the `compound-engineering:ce-commit-push-pr` skill with `mode:pipeline babysit:off`, and:
+An earlier attempt may have opened pull requests before it failed: `gh pr list --head <branch>
+--state open --json url,baseRefName,isCrossRepository` for each branch you would push. A pull
+request of this repository (`isCrossRepository` false) with the base that branch should have is
+one of ours: push to it instead of opening it again, and list it in `prs.json`. One from a fork
+that only shares the branch name is not. For the rest, run the `compound-engineering:ce-commit-push-pr`
+skill with `mode:pipeline babysit:off`, and:
 
 - One pull request: open it against `$BASE_BRANCH`; pass `--base $BASE_BRANCH` to `gh pr create`.
 - A stack: ask for stack mode explicitly, "ship this branch as a stack of pull requests, one per

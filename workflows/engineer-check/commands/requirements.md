@@ -5,7 +5,8 @@ The document with the requirements and the plan: `$ARTIFACTS_DIR/plan/approved-d
 approved) and `$ARTIFACTS_DIR/doc.md` (with any `(changed at implementation: …)` amendments).
 The change: `git diff $INPUTS.base HEAD` in this checkout.
 
-For every requirement (R-ID) and acceptance example (AE-ID), decide from the code and its tests
+For every requirement (R-ID), acceptance example (AE-ID) and condition the person approved the
+plan on (AC-ID, under `Conditions of approval`), decide from the code and its tests
 whether the change meets it: `met`, `not-met`, or `unclear`, with the file and line that shows it.
 An example that allows several outcomes ("the browser blocks it, or the message appears") is met
 by any of them. `not-met` means you found evidence the change does not do what it says, on input a user of

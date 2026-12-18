@@ -1,16 +1,18 @@
 # A round after the person asked for a change to the plan (a dry run plays one round): the
 # change is made and checked by Codex, then the person stops. Nothing is built.
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: "" }
+start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: "", adopted: false }
+research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
+research__result: { adopted: false, kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
 plan__context: { size: small }
 plan__plan-small: { status: planned, reason: "" }
 plan__planned: { status: planned, reason: "" }
-plan__review-state: { reviewed: false, clean: true, line: "Small plan" }
+plan__review-state: { reviewed: false, clean: true, open: false, line: "Small plan" }
 snapshot: { revision: true }
 rework: "stub: U1 split"
 recheck: { clean: true, findings: [] }
 changes: { line: "Changed since the version you saw: U1; the diff is in doc.diff of this run." }
-state: { reviewed: true, clean: true, line: "Codex checked your changes: nothing serious." }
+state: { reviewed: true, clean: true, open: false, line: "Codex checked your changes: nothing serious." }
 extract: { units: [{ id: U1, title: fix, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
 approve: { decision: stop, text: "Wrong approach" }
 plan__decision: { decision: stop, text: "Wrong approach" }

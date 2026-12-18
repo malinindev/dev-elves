@@ -1,7 +1,8 @@
-// Applies one iteration's results to the unit: done after a clean review, another round with the
-// findings, a retry with an independent consultant's guidance, or blocked past the limits. The
-// first review of a unit is a full revmux review; after a fix, Codex checks the fix, and the
-// verdict on that check is computed here from its dispositions.
+// Applies one iteration's results to the unit: done once the project's checks pass and the review
+// is clean, another round with the findings of both, a retry with an independent consultant's
+// guidance, or blocked past the limits. The first review of a unit is a full revmux review; after
+// a fix, Codex checks the fix, and the verdict on that check is computed here from its
+// dispositions.
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { amendSpec, head, read, summary, write } from '../../.shared/build-state.ts';
@@ -40,6 +41,17 @@ if (!input('unit')) {
     unit.serious = serious;
     unit.reviewed_sha = head();
   };
+  // A clean review ends the unit when the checks passed; otherwise the fix for the checks is
+  // checked from here on, with no review finding left to settle.
+  const reviewClean = (passed: boolean) => {
+    if (passed) {
+      unit.status = 'done';
+      return;
+    }
+    unit.review = '';
+    unit.serious = [];
+    unit.reviewed_sha = head();
+  };
 
   if (!implemented || implemented.status !== 'complete') {
     unit.consults += 1;
@@ -51,26 +63,28 @@ if (!input('unit')) {
       unit.mode = 'retry';
       unit.guidance = consulted.guidance;
     }
-  } else if (checked && !checked.passed) {
-    // The review findings stay: a fix for failing checks does not settle them.
-    unit.checks += 1;
-    unit.mode = 'fix';
-    unit.findings = `The project's checks failed after this unit. Read the log: ${checked.log}`;
   } else {
-    unit.findings = '';
+    const passed = !checked || checked.passed;
+    if (passed) {
+      unit.findings = '';
+    } else {
+      unit.checks += 1;
+      unit.mode = 'fix';
+      unit.findings = `The project's checks failed after this unit. Read the log: ${checked.log}`;
+    }
     if (reviewed?.complete === false) {
       // Not a base for a check of the fix: the next review is a full one again.
       unit.rounds += 1;
       unit.mode = 'fix';
       unit.review = `The review could not complete; a reviewer failed. Change nothing for that; findings so far: ${reviewed.report}`;
     } else if (reviewed) {
-      if (reviewed.clean) unit.status = 'done';
+      if (reviewed.clean) reviewClean(passed);
       else reviewRound(reviewed.report, JSON.parse(reviewed.serious || '[]'));
     } else if (fixChecked) {
       const round = unit.rounds + 1;
       const report = join(process.env.ARTIFACTS_DIR ?? '', 'build', `${unit.id}-fix-check-${round}.md`);
       const verdict = judgeFix(unit.serious ?? [], fixChecked, round, report);
-      if (verdict.clean) unit.status = 'done';
+      if (verdict.clean) reviewClean(passed);
       else reviewRound(report, verdict.serious);
     } else {
       // The review step did not run or failed: the findings stand, and the next round reviews again.
