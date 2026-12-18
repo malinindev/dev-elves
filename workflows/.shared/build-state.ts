@@ -15,8 +15,15 @@ export type Unit = {
   checks: number;
   consults: number;
   mode: 'implement' | 'fix' | 'retry';
+  // Why the project's checks failed, for the next fix; empty once they pass.
   findings: string;
   guidance: string;
+  // The review: the commit it last reviewed (null until a review completes; the first one is a
+  // full revmux review, the later ones check the fix since), the report the fix works from, and
+  // the serious findings by ID that the check of the fix must settle.
+  reviewed_sha: string | null;
+  review: string;
+  serious: { id: string; title: string }[];
 };
 export type State = { units: Unit[]; blocked: string; token: string; applied: string[] };
 

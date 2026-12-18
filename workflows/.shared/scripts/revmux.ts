@@ -80,7 +80,7 @@ function toMarkdown(findings: Finding[]) {
   return findings
     .map(f => {
       const where = f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : 'general';
-      return `### ${f.severity.toUpperCase()} ${f.title}\n\n- Where: ${where}\n- Verdict: ${f.verdict ?? 'n/a'}\n\n${f.body ?? ''}\n\nFix: ${f.fix ?? 'n/a'}\n`;
+      return `### ${f.severity.toUpperCase()} ${f.id}: ${f.title}\n\n- Where: ${where}\n- Verdict: ${f.verdict ?? 'n/a'}\n\n${f.body ?? ''}\n\nFix: ${f.fix ?? 'n/a'}\n`;
     })
     .join('\n');
 }
@@ -109,6 +109,8 @@ emit({
   blocking: blocking.length,
   minor: findings.length - blocking.length,
   report: reportPath,
+  // The critical and major findings by ID: a later check of the fix must settle each of them.
+  serious: JSON.stringify(blocking.map(f => ({ id: f.id, title: f.title }))),
   round,
   // The last round the review_rounds setting allows: a loop stops revising after it.
   last: round >= (Number(input('review_rounds')) || 3),

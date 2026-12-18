@@ -154,14 +154,34 @@ describe('plan review state at approval', () => {
     output,
     loop_group_path: [{ groupId: 'plan__plan-approval', iteration }],
   });
-  const reviewed = { node_id: 'plan__plan-review.review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '', round: 2, last: false }, loop_group_path: [{ groupId: 'plan__plan-review', iteration: 1 }] };
+  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '', serious: '[]', round: 1, last: false } };
+  const flawed = { ...reviewed, output: { ...reviewed.output, clean: false, blocking: 2, report: '/r/01/findings.md', serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]' } };
+  const verdict = (iteration: number, state: string, output?: unknown) => ({
+    node_id: 'plan__review-fixes.fix-verdict',
+    state,
+    output,
+    loop_group_path: [{ groupId: 'plan__review-fixes', iteration }],
+  });
   function line(nodes: unknown[]) {
     const dir = scratch();
     return runScript('engineer-plan/scripts/review-state.ts', {}, { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, nodes) } }).output;
   }
 
   test('before any request for changes, the plan review', () => {
-    expect(line([reviewed])).toMatchObject({ clean: true, line: 'Independent review (revmux, Claude and Codex): clean after round 2.' });
+    expect(line([reviewed])).toMatchObject({ clean: true, line: 'Independent review (revmux, Claude and Codex): clean.' });
+  });
+  test('review findings the planner fixed and Codex checked clean', () => {
+    const checked = verdict(1, 'completed', { checked: true, clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', round: 2 });
+    expect(line([flawed, checked])).toMatchObject({ clean: true, line: expect.stringContaining('the planner fixed them and Codex checked the fix') });
+  });
+  test('what stays open after the last round is named', () => {
+    const open = verdict(2, 'completed', { checked: true, clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
+    expect(line([flawed, verdict(1, 'completed', { checked: true, clean: false, done: false, report: '', serious: '[]', round: 2 }), open])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
+  });
+  test('a fix that was not checked is never clean', () => {
+    const unchecked = verdict(1, 'completed', { checked: false, clean: false, done: true, report: '', serious: '[]', round: 2 });
+    expect(line([flawed, unchecked])).toMatchObject({ clean: false, line: expect.stringContaining('did not run') });
+    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, line: expect.stringContaining('did not complete') });
   });
   test('after a request, the check of that change', () => {
     const check = { clean: true, findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
@@ -176,6 +196,35 @@ describe('plan review state at approval', () => {
     expect(String(fixed?.line)).toContain('the planner fixed them');
     const unfixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'failed')]);
     expect(String(unfixed?.line)).toContain('fixing them failed');
+  });
+});
+
+describe('the verdict on a check of the planner\'s fix', () => {
+  const given = JSON.stringify([{ id: 'grounding-1', title: 'U3 reads a missing table' }, { id: 'adversarial-2', title: 'No rollback' }]);
+  function verdict(check: unknown, round = 2, rounds = '3') {
+    const artifacts = join(scratch(), 'artifacts');
+    const inputs = { serious: given, round: String(round), check: check === null ? 'null' : JSON.stringify(check), review_rounds: rounds };
+    return { artifacts, output: runScript('engineer-plan/scripts/fix-verdict.ts', inputs, { artifacts }).output };
+  }
+
+  test('clean only when every serious finding is settled and nothing serious is new', () => {
+    const settled = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'U3 creates it' }, { id: 'adversarial-2', status: 'justified', evidence: 'feature flag' }], findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
+    expect(verdict(settled).output).toMatchObject({ checked: true, clean: true, done: true, serious: '[]', round: 2 });
+  });
+  test('a finding the check skipped stays open, and new serious findings get IDs for the next round', () => {
+    const partial = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }], findings: [{ severity: 'major', issue: 'U5 now runs first', fix: 'reorder' }] };
+    const { output } = verdict(partial);
+    expect(output).toMatchObject({ checked: true, clean: false, done: false });
+    expect(JSON.parse(String(output?.serious))).toEqual([{ id: 'adversarial-2', title: 'No rollback' }, { id: 'C2-1', title: 'U5 now runs first' }]);
+    const report = readFileSync(String(output?.report), 'utf8');
+    expect(report).toContain('OPEN adversarial-2');
+    expect(report).toContain('MAJOR C2-1: U5 now runs first');
+  });
+  test('the last round of the budget ends the loop, clean or not', () => {
+    expect(verdict({ resolved: [], findings: [] }, 3).output).toMatchObject({ clean: false, done: true });
+  });
+  test('a check that did not run ends the loop and is not clean', () => {
+    expect(verdict(null).output).toMatchObject({ checked: false, clean: false, done: true });
   });
 });
 

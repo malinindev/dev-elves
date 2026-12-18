@@ -82,7 +82,7 @@ inputs:
   review_rounds:
     default: "3"
     section: Limits
-    description: Review rounds per subtask and for the plan.
+    description: Review rounds per subtask and for the plan; the first is a revmux review, the next are Codex checks of the fix.
   check_rounds:
     default: "3"
     section: Limits

@@ -13,4 +13,4 @@ under the plan's open questions that says so and why. Keep U-IDs stable and keep
 `(changed at planning: …)` marks; mark each requirement you change the same way. Change no file
 in the repository checkout.
 
-Finish with one line per point: fixed, or kept and why.
+Finish with one line per point, by its ID when it has one: fixed, or kept and why.

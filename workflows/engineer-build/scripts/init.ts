@@ -10,6 +10,7 @@ if (!exists()) {
     units: units.map(u => ({
       id: u.id, title: u.title, depends_on: u.depends_on, status: 'pending', start_sha: null,
       rounds: 0, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '',
+      reviewed_sha: null, review: '', serious: [],
     })),
     blocked: '',
     token: '',

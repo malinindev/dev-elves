@@ -1,0 +1,29 @@
+# A large plan: revmux reviews it once and finds problems, the planner fixes them and Codex checks
+# that fix (a dry run plays one round), then the person stops. Nothing is built.
+start: { base: abc123, has_spec: false, spec_approved: false, task_key: "" }
+research__research: { kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
+plan__context: { size: large }
+plan__plan-large: { status: planned, reason: "" }
+plan__planned: { status: planned, reason: "" }
+plan__plan-review: { complete: true, clean: false, blocking: 1, minor: 0, report: "/r/01/findings.md", serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]', round: 1, last: false }
+fix-round: { report: "/r/01/findings.md", serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]', round: 2 }
+fix-snapshot: { revision: true }
+fix: "stub: grounding-1 fixed"
+fix-check: { resolved: [{ id: grounding-1, status: fixed, evidence: "U2 creates the table" }], findings: [] }
+fix-verdict: { checked: true, clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", round: 2 }
+plan__review-state: { reviewed: true, clean: true, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
+snapshot: { revision: false }
+changes: { line: "" }
+state: { reviewed: true, clean: true, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
+extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
+approve: { decision: stop, text: "Not now" }
+plan__decision: { decision: stop, text: "Not now" }
+plan__result: { status: stopped, reason: "Stopped by a person. Not now", units: 0, stack: false, digest: "" }
+finish: { outcome: stopped, pr_urls: [], document: "", summary: "Stopped by a person. Not now" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: stopped
+  reached: [plan__plan-review, fix, fix-check, fix-verdict, plan__review-state, approve, finish]
+  inputs:
+    task: Add a usage report for admins
