@@ -25,4 +25,6 @@ jobs:
       - name: Install Claude Code
         run: npm install --global @anthropic-ai/claude-code
       - name: Validate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: toolchain/validate.sh

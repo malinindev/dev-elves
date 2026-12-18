@@ -47,11 +47,14 @@ git -C "$tmp" -c user.email=ci@example.com -c user.name=ci commit -q --allow-emp
 step "Compound Engineering skills the pack names exist at the pinned commit"
 repo="$(jq -r '.plugins[] | select(.name == "compound-engineering") | .source.repo' .claude-plugin/marketplace.json)"
 sha="$(jq -r '.plugins[] | select(.name == "compound-engineering") | .source.sha' .claude-plugin/marketplace.json)"
-available="$(curl -fsSL "https://api.github.com/repos/$repo/git/trees/$sha?recursive=1" | jq -r '.tree[].path | select(test("^skills/[^/]+/SKILL.md$")) | split("/")[1]')"
-while read -r skill; do
-  echo "$available" | grep -qx "$skill" || bad "workflows name compound-engineering:$skill, which $repo@$sha does not have"
-done < <(grep -rhoE 'compound-engineering:ce-[a-z-]+' workflows | sed 's/compound-engineering://' | sort -u)
-echo "  checked against $repo@${sha:0:12}"
+if available="$(gh api "repos/$repo/git/trees/$sha?recursive=1" --jq '.tree[].path | select(test("^skills/[^/]+/SKILL.md$")) | split("/")[1]')"; then
+  while read -r skill; do
+    echo "$available" | grep -qx "$skill" || bad "workflows name compound-engineering:$skill, which $repo@$sha does not have"
+  done < <(grep -rhoE 'compound-engineering:ce-[a-z-]+' workflows | sed 's/compound-engineering://' | sort -u)
+  echo "  checked against $repo@${sha:0:12}"
+else
+  bad "cannot read $repo@$sha from GitHub (gh api); is gh signed in?"
+fi
 
 step "Claude Code marketplace"
 if command -v claude >/dev/null 2>&1; then
