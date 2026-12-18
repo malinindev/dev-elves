@@ -14,6 +14,9 @@ const summary = `${typeof draft?.summary === 'string' ? draft.summary : ''}${not
 
 if (input('decision') === 'stop') {
   emit({ outcome: 'stopped', brief, summary: `Stopped by a person. ${input('text')}`.trim() });
+} else if (input('decision') === 'reject') {
+  // The approval loop ran out of rounds on a request for changes: nobody approved this version.
+  emit({ outcome: 'stopped', brief, summary: `Not approved; the last answer asked for changes: ${input('text')}` });
 } else if (!brief.trim()) {
   refuse('the brief was not written to $ARTIFACTS_DIR/brief.md');
 } else {

@@ -52,7 +52,10 @@ Keep the current run's ID; it changes when one stage starts the next.
    for the decision: for a brief, the problem and the proposed solution; for a specification, the
    requirements, acceptance examples and key decisions; for a plan, the units, every
    `(changed at planning: …)` mark, the risks and the review line. Offer the whole file on
-   request. When the message carries an open question, put it to the user too: their answer goes
+   request. After the user asked for changes, the message starts with what changed since the
+   version they saw: show only those items, before and after, from the diff
+   (`archon workflow artifacts <runId> spec.diff` or `doc.diff`), and the check's line, not the
+   whole document again. When the message carries an open question, put it to the user too: their answer goes
    back as a requested change. Then ask: approve, request changes (with what to change), or stop.
    Answer with the occurrence from the wait, then wait again on the same run:
    - approve: `archon workflow approve <runId> --occurrence <occ> --detach`

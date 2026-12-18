@@ -1,8 +1,9 @@
 name: specify-draft
 description: |
-  Building block of Specification; not for a standalone run. Writes or revises
-  $ARTIFACTS_DIR/spec.md: requirements (ce-brainstorm), high-level architecture, CE document
-  review, an independent Codex check against the task and brief, and the fixes it calls for.
+  Building block of Specification; not for a standalone run. Writes $ARTIFACTS_DIR/spec.md:
+  requirements (ce-brainstorm), high-level architecture, CE document review, an independent Codex
+  check against the task and brief, and the fixes it calls for. A person's request for changes
+  takes a shorter path: one revision, then a Codex check of that change only.
 
 provider: claude
 
@@ -14,8 +15,26 @@ inputs:
 returns: finalize
 
 nodes:
+  # A person's request (or answer) on a version they saw: keep that version to check the change.
+  - id: snapshot
+    display: { label: "Revision or new draft" }
+    script: snapshot
+    runtime: bun
+    with:
+      document: spec.md
+      feedback: $INPUTS.feedback
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: boolean }
+      required: [revision]
+
+  # A new draft or a new run: the full path.
   - id: requirements
     display: { label: "Requirements" }
+    depends_on: [snapshot]
+    when: "$snapshot.output.revision == 'false'"
     command: requirements
     model: ['@ew-author', opus]
     effort: high
@@ -46,7 +65,7 @@ nodes:
     command: conformance
     provider: codex
     effort: high
-    output_format:
+    output_format: &findings
       type: object
       additionalProperties: false
       properties:
@@ -62,9 +81,41 @@ nodes:
             required: [severity, issue, fix]
       required: [findings]
 
+  # A revision: change what the request touches, then check only that change. The review of the
+  # first version is not repeated, so the rounds converge.
+  - id: revise
+    display: { label: "Apply your changes" }
+    depends_on: [snapshot]
+    when: "$snapshot.output.revision == 'true'"
+    command: revise
+    model: ['@ew-author', opus]
+    effort: high
+    mcp: { path: .ew-mcp.json, optional: true }
+
+  - id: recheck
+    display: { label: "Check of the changes (Codex)" }
+    depends_on: [revise]
+    command: recheck
+    provider: codex
+    effort: high
+    output_format: *findings
+
+  - id: findings
+    display: { label: "Findings to apply" }
+    depends_on: [conformance, recheck]
+    trigger_rule: none_failed_min_one_success
+    runtime: bun
+    script: |
+      const pick = [process.env.INPUTS_FULL, process.env.INPUTS_CHANGE].find(v => v && v !== 'null');
+      console.log(JSON.stringify({ findings: pick ? JSON.parse(pick).findings : [] }));
+    with:
+      full: { from: $conformance.output, if_skipped: null }
+      change: { from: $recheck.output, if_skipped: null }
+    output_format: *findings
+
   - id: finalize
     display: { label: "Apply findings" }
-    depends_on: [conformance]
+    depends_on: [findings]
     command: finalize
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]

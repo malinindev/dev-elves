@@ -1,11 +1,14 @@
 # With an approved brief: no sufficiency check, one draft, the person approves.
 start: { base: abc123, has_brief: true, has_spec: false }
 route: { enough: true }
+draft__snapshot: { revision: false }
 draft__requirements: "stub: spec.md written"
 draft__architecture: "stub: KTD1 added"
 draft__doc-review: "stub: 0 findings"
 draft__conformance: { findings: [] }
+draft__findings: { findings: [] }
 draft__finalize: { summary: "stub: drafts saved locally", question: "", notes: "" }
+changes: { line: "" }
 review: { decision: approve, text: "" }
 message: { text: "stub: ready for approval" }
 decision: { decision: approve, text: "" }

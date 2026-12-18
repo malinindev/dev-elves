@@ -93,6 +93,82 @@ describe('plan result', () => {
     );
     expect(result.output).toMatchObject({ status: 'spec-change', reason: 'R3 cannot work' });
   });
+  test('a request for changes left as the last answer is not an approval', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# plan');
+    const result = runScript(
+      'engineer-plan/scripts/result.ts',
+      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'reject', text: 'split U2', size: 'small', stack: 'auto' },
+      { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([])]) } },
+    );
+    expect(result.output).toMatchObject({ status: 'blocked' });
+    expect(existsSync(join(artifacts, 'plan', 'units.json'))).toBe(false);
+  });
+});
+
+describe('a revision a person asked for', () => {
+  const before = ['# Spec', '', '## Requirements', '', '- **R1.** Shows the total.', '- **R2.** Rounds to', '  two decimals.', '', '## Key Decisions', '', 'KTD1. Client side.', ''].join('\n');
+  function revise(after: string | null, feedback = 'Round to cents') {
+    const artifacts = join(scratch(), 'artifacts');
+    writeFileSync(join(artifacts, 'spec.md'), before);
+    const snap = runScript('.shared/scripts/snapshot.ts', { document: 'spec.md', feedback }, { artifacts });
+    if (after !== null) writeFileSync(join(artifacts, 'spec.md'), after);
+    const changes = runScript('.shared/scripts/changes.ts', { document: 'spec.md' }, { artifacts });
+    return { artifacts, revision: snap.output?.revision, line: String(changes.output?.line) };
+  }
+
+  test('names the items it changed, even by a line inside an item, and keeps the diff', () => {
+    const { artifacts, revision, line } = revise(before.replace('  two decimals.', '  whole cents.').replace('KTD1. Client side.', 'KTD1. Server side.'));
+    expect(revision).toBe(true);
+    expect(line).toBe('Changed since the version you saw: R2, KTD1; the diff is in spec.diff of this run.');
+    expect(readFileSync(join(artifacts, 'spec.diff'), 'utf8')).toContain('+  whole cents.');
+  });
+  test('a new and a removed item', () => {
+    const after = before.replace('- **R1.** Shows the total.\n', '').replace('KTD1. Client side.', 'KTD1. Client side.\nKTD2. Cache the total.');
+    expect(revise(after).line).toBe('Changed since the version you saw: R1, KTD2; the diff is in spec.diff of this run.');
+  });
+  test('says so when the writer changed nothing', () => {
+    expect(revise(before).line).toBe('Nothing changed since the version you saw.');
+  });
+  test('a first draft is no revision and shows no changes', () => {
+    const { artifacts, revision, line } = revise(null, '');
+    expect(revision).toBe(false);
+    expect(line).toBe('');
+    expect(existsSync(join(artifacts, 'spec.prev.md'))).toBe(false);
+  });
+});
+
+describe('plan review state at approval', () => {
+  const node = (id: string, iteration: number, state: string, output?: unknown) => ({
+    node_id: `plan__plan-approval.${id}`,
+    state,
+    output,
+    loop_group_path: [{ groupId: 'plan__plan-approval', iteration }],
+  });
+  const reviewed = { node_id: 'plan__plan-review.review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '', round: 2, last: false }, loop_group_path: [{ groupId: 'plan__plan-review', iteration: 1 }] };
+  function line(nodes: unknown[]) {
+    const dir = scratch();
+    return runScript('engineer-plan/scripts/review-state.ts', {}, { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, nodes) } }).output;
+  }
+
+  test('before any request for changes, the plan review', () => {
+    expect(line([reviewed])).toMatchObject({ clean: true, line: 'Independent review (revmux, Claude and Codex): clean after round 2.' });
+  });
+  test('after a request, the check of that change', () => {
+    const check = { clean: true, findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
+    expect(line([reviewed, node('rework', 1, 'completed', {}), node('recheck', 1, 'completed', check)])).toMatchObject({ clean: true, line: 'Codex checked your changes: nothing serious, 1 minor notes.' });
+  });
+  test('a check that failed is never shown as the old clean review', () => {
+    expect(line([reviewed, node('rework', 1, 'completed', {}), node('recheck', 1, 'failed')])).toMatchObject({ clean: false, reviewed: false });
+  });
+  test('serious findings of the check and whether they were fixed', () => {
+    const check = { clean: false, findings: [{ severity: 'major', issue: 'U3 now runs before U2', fix: 'reorder' }] };
+    const fixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'completed', {})]);
+    expect(String(fixed?.line)).toContain('the planner fixed them');
+    const unfixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'failed')]);
+    expect(String(unfixed?.line)).toContain('fixing them failed');
+  });
 });
 
 describe('hooks', () => {
@@ -368,10 +444,13 @@ describe('blind QA starts the apps the change touches', () => {
 });
 
 describe('approval message', () => {
-  const message = (question: string, notes: string) =>
-    String(runScript('.shared/scripts/review-message.ts', { ready: 'The brief is ready.', summary: 'A sidebar.', question, notes }, { artifacts: join(scratch(), 'artifacts') }).output?.text);
+  const message = (question: string, notes: string, changes = '') =>
+    String(runScript('.shared/scripts/review-message.ts', { ready: 'The brief is ready.', changes, summary: 'A sidebar.', question, notes }, { artifacts: join(scratch(), 'artifacts') }).output?.text);
   test('leaves out an empty question and empty notes', () => {
     expect(message('', '')).toBe('The brief is ready.\n\nA sidebar.');
+  });
+  test('on a revision, what changed comes before the summary', () => {
+    expect(message('', '', 'Changed since the version you saw: R2.')).toBe('The brief is ready.\n\nChanged since the version you saw: R2.\n\nA sidebar.');
   });
   test('shows the question and the notes when there are any', () => {
     expect(message('Which app?', 'The prototype did not open.')).toBe(

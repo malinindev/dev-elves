@@ -16,6 +16,9 @@ if (input('enough') !== 'true') {
   emit({ outcome: 'needs-brief', document: '', approved: false, summary: `Needs Discovery first: ${input('missing')}` });
 } else if (decision === 'stop') {
   emit({ outcome: 'stopped', document, approved: false, summary: `Stopped by a person. ${input('text')}`.trim() });
+} else if (decision === 'reject') {
+  // The approval loop ran out of rounds on a request for changes: nobody approved this version.
+  emit({ outcome: 'stopped', document, approved: false, summary: `Not approved; the last answer asked for changes: ${input('text')}` });
 } else if (!document.trim()) {
   refuse('the specification was not written to $ARTIFACTS_DIR/spec.md');
 } else {

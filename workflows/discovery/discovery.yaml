@@ -103,6 +103,7 @@ nodes:
           runtime: bun
           with:
             ready: The brief is ready for your approval (file brief.md of this run).
+            changes: ""
             summary: $draft.output.summary
             question: $draft.output.question
             notes: $draft.output.notes
