@@ -28,8 +28,9 @@ Two files hold the setup:
 ## 2. Already set up?
 
 When the settings file exists, show its `settings:` and the `worktree:` part of
-`.archon/config.yaml`, and say the repository is ready. Change them only when the user asks.
-Stop here.
+`.archon/config.yaml`. When `doc_language` or `title_language` is missing, ask for them as in
+step 4 and add them to the file where it is: a file tracked by git then needs a commit, so say
+so. Otherwise change nothing unless the user asks, say the repository is ready, and stop here.
 
 ## 3. Find what the project needs
 
@@ -90,14 +91,23 @@ worktree:
 
 Leave out what you cannot find. Never invent a script the project does not have.
 
-## 4. Ask how to save
+## 4. Ask the languages and how to save
 
 Show both files as YAML. For each setting left out, say what that means: without
 `verify_command`, only the implementer checks its own work; without a way to start the app, a
-change to the UI stops as blocked. Then ask how to save them, unless the user already said:
+change to the UI stops as blocked.
 
-- **Only for me.** Works right away; nothing enters git.
-- **Pull request for the team.** Everyone gets it once it is merged.
+Ask, in one message, unless the user already said:
+
+- **Languages.** `doc_language`, the language of the brief, the specification, the plan and the
+  report; and `title_language`, the language of document titles and pull request titles. Suggest
+  what the repository shows: the language of recent pull request titles
+  (`gh pr list --state merged --limit 10 --json title`) for titles, and the language the user
+  writes to you in for documents. Write both as the language's English name, such as `Russian`.
+- **How to save:**
+
+  - **Only for me.** Works right away; nothing enters git.
+  - **Pull request for the team.** Everyone gets it once it is merged.
 
 ## 5a. Only for me
 
