@@ -89,12 +89,14 @@ Keep the current run's ID; it changes when one stage starts the next.
      (`archon workflow artifacts <runId> report.md`). Stop following.
    - `stopped`: say so. Stop following.
    - `blocked`: show the reason from the result's `summary` and what the user can do about it.
-     A blocked run has ended. An Engineering run blocked after its plan was approved (in the
-     build or the final checks) goes on from that plan once the cause is fixed: start
-     `engineer` again on the same item with `--adopt <runId>` added and `task` set to the
-     user's note for the blocked unit. It keeps the approved plan, the branch and the units
-     already done, and plans nothing again. Any other blocked run: after the cause is fixed,
-     start the stage again on the same item. Stop following.
+     A blocked run has ended. An Engineering run blocked after its plan was approved and before
+     it opened pull requests (in the build or the final checks) goes on from that plan once the
+     cause is fixed: start `engineer` again on the same item with `--adopt <runId>` added and
+     `task` set to the user's note for the blocked unit. It keeps the approved plan, the
+     checkout as it is and the units already done, and plans nothing again; a fix made outside
+     that branch (on the base branch) reaches it only when the note asks to merge it. Any other
+     blocked run: after the cause is fixed, start the stage again on the same item. Stop
+     following.
    - The run itself `failed` (no outcome): show the error from `archon workflow get <runId>`.
      After fixing the cause, `archon workflow resume <runId>` continues it from where it stopped.
      Stop following.

@@ -3,7 +3,7 @@ description: |
   Building block of Engineering; not for a standalone run. Researches the codebase for the
   task, writes research.md and classifies the task: kind, size (small / medium / large), UI or
   not, and whether the input is enough to plan without a specification. A run that goes on from
-  an earlier one reuses that run's research instead.
+  an earlier one reuses the research that run saved.
 
 provider: claude
 
@@ -20,23 +20,19 @@ nodes:
     runtime: bun
     with:
       adopted: $INPUTS.adopted
-    output_format: &research
+    output_format:
       type: object
       additionalProperties: false
       properties:
         adopted: { type: boolean }
-        kind: { type: string, enum: [bug, feature, tech] }
-        size: { type: string, enum: [small, medium, large] }
-        ui: { type: boolean }
-        enough: { type: boolean }
-        missing: { type: string }
-        summary: { type: string }
-      required: [adopted, kind, size, ui, enough, missing, summary]
+        reuse: { type: boolean }
+        research: { type: string }
+      required: [adopted, reuse, research]
 
   - id: research
     display: { label: "Codebase research" }
     depends_on: [saved]
-    when: "$saved.output.adopted == 'false'"
+    when: "$saved.output.reuse == 'false'"
     command: research
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
@@ -62,4 +58,15 @@ nodes:
     with:
       found: { from: $research.output, if_skipped: null }
       saved: $saved.output
-    output_format: *research
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        adopted: { type: boolean }
+        kind: { type: string, enum: [bug, feature, tech] }
+        size: { type: string, enum: [small, medium, large] }
+        ui: { type: boolean }
+        enough: { type: boolean }
+        missing: { type: string }
+        summary: { type: string }
+      required: [adopted, kind, size, ui, enough, missing, summary]

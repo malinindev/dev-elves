@@ -28,14 +28,19 @@ const judged = parse<Decided>(input('judge'));
 const decided = judged ?? parse<Decided>(input('consolidate'));
 const fixed = parse<Fixed>(input('fixed'));
 
-/** Every requirement (R-ID), acceptance example (AE-ID) and condition of approval (AC-ID) of the approved and the current document. */
-function documentIds(): string[] {
-  const artifacts = process.env.ARTIFACTS_DIR ?? '';
-  const docs = [join(artifacts, 'plan', 'approved-doc.md'), join(artifacts, 'doc.md')].filter(existsSync);
-  // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
-  const ids = docs.flatMap(doc => [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)?(?:\*\*|__)?((?:R|AE|AC)\d+)\b/gm)].map(m => m[1]));
-  return [...new Set(ids)];
-}
+// A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
+const idLines = (text: string, prefix: string) =>
+  [...text.matchAll(new RegExp(`^\\s*(?:#{1,6}\\s+|[-*+]\\s+|\\d+\\.\\s+)?(?:\\*\\*|__)?((?:${prefix})\\d+)\\b`, 'gm'))].map(m => m[1]);
+/** The conditions the person approved the plan on: the AC-IDs of its `Conditions of approval` section. */
+const conditionIds = (text: string) => idLines(text.split(/^## Conditions of approval\s*$/m)[1]?.split(/^## /m)[0] ?? '', 'AC');
+
+// The approved and the current document.
+const documents = [join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'approved-doc.md'), join(process.env.ARTIFACTS_DIR ?? '', 'doc.md')]
+  .filter(existsSync)
+  .map(doc => readFileSync(doc, 'utf8'));
+const conditions = new Set(documents.flatMap(conditionIds));
+/** Every requirement (R-ID), acceptance example (AE-ID) and condition of approval (AC-ID) of the documents. */
+const documentIds = () => [...new Set([...documents.flatMap(text => idLines(text, 'R|AE')), ...conditions])];
 
 function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string } | null {
   if (fixed?.status === 'blocked') return { decision: 'blocked', findings: `The fix could not go on: ${fixed.blocker}` };
@@ -65,9 +70,11 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
   const problems: string[] = [];
   if (ui && qa && !qa.passed) problems.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
   if (review && !review.clean) problems.push(`The code review reported ${review.blocking} critical or major findings: ${review.report}`);
-  // `unclear` is not a veto: the consolidation, or the judge, weighs it with the other checks.
+  // `unclear` is not a veto: the consolidation, or the judge, weighs it with the other checks. A
+  // condition the person approved the plan on is: it must be shown met.
   for (const item of requirements?.items ?? []) {
     if (item.status === 'not-met') problems.push(`Requirement ${item.id} is not met: ${item.evidence}`);
+    else if (item.status !== 'met' && conditions.has(item.id)) problems.push(`Condition of approval ${item.id} is not shown met: ${item.evidence}`);
   }
   for (const problem of tests?.problems ?? []) {
     if (problem.severity === 'major') problems.push(`Test quality: ${problem.where}: ${problem.problem}`);

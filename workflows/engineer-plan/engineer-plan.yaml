@@ -243,8 +243,9 @@ nodes:
       properties:
         reviewed: { type: boolean }
         clean: { type: boolean }
+        open: { type: boolean }
         line: { type: string }
-      required: [reviewed, clean, line]
+      required: [reviewed, clean, open, line]
 
   # Approvals off: extract the execution data once.
   - id: extract-auto

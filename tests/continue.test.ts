@@ -4,14 +4,19 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
-/** A checkout with a base commit and a unit's earlier work, an Archon CLI that names the item, and an earlier run. */
-function earlierRun(withPlan = true) {
+/**
+ * A checkout whose branch forked from origin/main at `base` and holds a unit's earlier work, an
+ * Archon CLI that names the item, and an earlier run.
+ */
+function earlierRun({ withPlan = true, published = false } = {}) {
   const dir = scratch();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
   git('commit', '-q', '--allow-empty', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', base);
   git('commit', '-q', '--allow-empty', '-m', 'U1 work');
+  const work = git('rev-parse', 'HEAD');
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'archon'), `#!/bin/sh\necho '{"item":{"key":"PPW-373"}}'\n`, { mode: 0o755 });
@@ -20,7 +25,7 @@ function earlierRun(withPlan = true) {
   writeFileSync(join(dir, 'doc.md'), '');
   writeJson(join(old, 'build', 'state.json'), {
     units: [
-      { id: 'U1', title: 'one', depends_on: [], status: 'blocked', start_sha: base, rounds: 1, checks: 3, consults: 0, mode: 'fix', findings: 'Read the log', guidance: '' },
+      { id: 'U1', title: 'one', depends_on: [], status: 'blocked', start_sha: base, rounds: 1, checks: 3, consults: 0, mode: 'fix', findings: 'Read the log', guidance: '', reviewed_sha: work, review: '/r/findings.md', serious: [{ id: 'C2-1', title: 'open' }] },
       { id: 'U2', title: 'two', depends_on: ['U1'], status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '' },
     ],
     blocked: 'U1: still failing project checks after 3 rounds.',
@@ -28,11 +33,14 @@ function earlierRun(withPlan = true) {
     applied: ['U1-1'],
   });
   writeFileSync(join(old, 'doc.md'), '# Plan\n\n- R1. Sidebar.\n');
+  // An agent of the earlier run could rewrite its artifacts: the base is never read from them.
+  writeFileSync(join(old, 'base'), work);
+  if (published) writeJson(join(old, 'ship', 'prs.json'), [{ url: 'https://github.com/o/r/pull/1', base: 'main', head: 'feature/ppw-373' }]);
   if (withPlan) {
     writeJson(join(old, 'plan', 'units.json'), [{ id: 'U1', title: 'one', depends_on: [] }, { id: 'U2', title: 'two', depends_on: ['U1'] }]);
     writeFileSync(join(old, 'plan', 'approved-doc.md'), '# Plan\n');
   }
-  const env = { ARCHON_CLI_COMMAND: JSON.stringify([join(bin, 'archon')]), CLAUDE_CONFIG_DIR: join(dir, 'claude'), ADOPTED_RUN_DIR: old };
+  const env = { ARCHON_CLI_COMMAND: JSON.stringify([join(bin, 'archon')]), CLAUDE_CONFIG_DIR: join(dir, 'claude'), ADOPTED_RUN_DIR: old, BASE_BRANCH: 'main' };
   const start = (task: string) => runScript('engineer/scripts/start.ts', { spec: 'null', task }, { artifacts: join(dir, 'artifacts'), cwd: dir, env });
   return { artifacts: join(dir, 'artifacts'), base, start };
 }
@@ -42,12 +50,12 @@ describe('a run that goes on from an earlier one', () => {
     const { artifacts, base, start } = earlierRun();
     const result = start('The failing test is not ours: it was fixed on main.');
     expect(result.output).toMatchObject({ base, adopted: true, has_spec: false, task_key: 'PPW-373' });
-    expect(readFileSync(join(artifacts, 'base'), 'utf8')).toBe(base);
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# Plan\n');
     expect(readFileSync(join(artifacts, 'doc.md'), 'utf8')).toContain('R1. Sidebar');
     const state = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8'));
     expect(state.blocked).toBe('');
-    expect(state.units[0]).toMatchObject({ status: 'pending', mode: 'retry', rounds: 0, checks: 0, consults: 0, findings: '' });
+    // The earlier review's finding IDs would collide with the new round's: the unit is reviewed in full again.
+    expect(state.units[0]).toMatchObject({ status: 'pending', mode: 'retry', rounds: 0, checks: 0, consults: 0, findings: '', reviewed_sha: null, review: '', serious: [] });
     expect(state.units[0].guidance).toContain('still failing project checks');
     expect(state.units[0].guidance).toContain('fixed on main');
     expect(state.units[0].guidance).toContain(base);
@@ -55,39 +63,44 @@ describe('a run that goes on from an earlier one', () => {
   });
 
   test('is refused when the earlier run has no approved plan', () => {
-    const { start } = earlierRun(false);
-    const result = start('go on');
+    const result = earlierRun({ withPlan: false }).start('go on');
     expect(result.status).not.toBe(0);
     expect(result.output).toBeNull();
     expect(result.stderr).toContain('no approved plan');
+  });
+
+  test('is refused when the earlier run already opened its pull requests', () => {
+    const result = earlierRun({ published: true }).start('go on');
+    expect(result.output).toBeNull();
+    expect(result.stderr).toContain('continue the work in them');
   });
 });
 
 describe('the research of a run', () => {
   const classification = { kind: 'bug', size: 'small', ui: false, enough: true, missing: '', summary: 'one line' };
+  const result = (saved: unknown, found: unknown, artifacts: string) =>
+    runScript('engineer-research/scripts/result.ts', { saved: JSON.stringify(saved), found: JSON.stringify(found) }, { artifacts }).output;
 
   test('a run that goes on from an earlier one reuses its saved classification', () => {
     const artifacts = join(scratch(), 'artifacts');
     writeJson(join(artifacts, 'research.json'), classification);
-    expect(runScript('engineer-research/scripts/saved.ts', { adopted: 'true' }, { artifacts }).output).toEqual({ ...classification, adopted: true });
+    const saved = runScript('engineer-research/scripts/saved.ts', { adopted: 'true' }, { artifacts }).output;
+    expect(saved).toMatchObject({ adopted: true, reuse: true });
+    expect(result(saved, null, artifacts)).toEqual({ ...classification, adopted: true });
   });
 
-  test('without a saved classification it falls back to a large UI change, so blind QA still runs', () => {
+  test('an earlier run that saved none is researched again, and its approved plan means the input was enough', () => {
     const artifacts = join(scratch(), 'artifacts');
-    expect(runScript('engineer-research/scripts/saved.ts', { adopted: 'true' }, { artifacts }).output).toMatchObject({ size: 'large', ui: true, enough: true, adopted: true });
+    const saved = runScript('engineer-research/scripts/saved.ts', { adopted: 'true' }, { artifacts }).output;
+    expect(saved).toEqual({ adopted: true, reuse: false, research: '' });
+    expect(result(saved, { ...classification, enough: false, missing: 'scope' }, artifacts)).toEqual({ ...classification, adopted: true });
   });
 
-  test('new research is saved for a later run and wins over the fallback', () => {
+  test('new research is saved for a later run', () => {
     const artifacts = join(scratch(), 'artifacts');
-    const saved = JSON.stringify({ ...classification, size: 'large', adopted: false });
-    const result = runScript('engineer-research/scripts/result.ts', { found: JSON.stringify(classification), saved }, { artifacts });
-    expect(result.output).toEqual({ ...classification, adopted: false });
-    expect(JSON.parse(readFileSync(join(artifacts, 'research.json'), 'utf8'))).toEqual(classification);
-  });
-
-  test('skipped research passes the saved classification through', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    const saved = JSON.stringify({ ...classification, adopted: true });
-    expect(runScript('engineer-research/scripts/result.ts', { found: 'null', saved }, { artifacts }).output).toEqual({ ...classification, adopted: true });
+    const saved = runScript('engineer-research/scripts/saved.ts', { adopted: 'false' }, { artifacts }).output;
+    const missing = { ...classification, enough: false, missing: 'scope' };
+    expect(result(saved, missing, artifacts)).toEqual({ ...missing, adopted: false });
+    expect(JSON.parse(readFileSync(join(artifacts, 'research.json'), 'utf8'))).toEqual(missing);
   });
 });

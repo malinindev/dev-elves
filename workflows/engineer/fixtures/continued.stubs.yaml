@@ -2,7 +2,7 @@
 # and the build state, so research and planning are skipped and the build goes on from the
 # blocked unit. Here the unit stays blocked, and the run ends blocked again.
 start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
-research__saved: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
+research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }
 pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start: abc123, since: "", findings: "", review: "", serious: "[]", guidance: "A person continued it" }

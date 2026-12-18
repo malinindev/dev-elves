@@ -30,9 +30,9 @@ Rules for this pipeline, on top of the skill's own:
   touch: meet the ones that touch this unit.
 - When the project's checks fail, find the cause before changing anything. A failure in a test
   this task did not change, which the change does not cause (it fails the same way on the commit
-  the unit started from, or only under load), is not this unit's to fix: never change that test,
-  its timeouts, its expectations or its skips, and do not work around it. Return
-  `status: blocked` with the failing tests and the evidence in `blocker`. The same holds for
+  the run started from, $INPUTS.base, run the same way), is not this unit's to fix: never change
+  that test, its timeouts, its expectations or its skips, and do not work around it. Return
+  `status: blocked` with the failing tests and that evidence in `blocker`. The same holds for
   tests of this task: make the code right, never weaken a test to make it pass.
 - When a requirement or a settled decision cannot be met as written, do not silently deviate:
   stop and return `status: blocked` with the conflict in `spec_conflict`. Any other blocker goes in

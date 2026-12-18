@@ -20,15 +20,13 @@ const extracted = (lastOutput('extract') ?? lastOutput('extract-auto')) as Extra
 
 /**
  * What the person approved the plan on: the text they gave with the approval, and the serious
- * findings the plan's review left open. Each becomes a condition (AC-ID) the units meet and the
- * requirements check verifies.
+ * findings still open in the review state they saw last. Each becomes a condition (AC-ID) the
+ * units meet and the requirements check verifies.
  */
 function conditions() {
   const text = input('decision') === 'approve' ? input('text').trim() : '';
-  const items = [
-    text,
-    review && !review.clean ? `Every serious finding the plan's review left open is settled in the code: ${review.line}` : '',
-  ].filter(Boolean);
+  const seen = (lastOutput('state') ?? review) as { open: boolean; line: string } | null;
+  const items = [text, seen?.open ? `Every serious finding the plan's review left open is settled in the code: ${seen.line}` : ''].filter(Boolean);
   if (items.length === 0) return;
   const lines = items.map((item, i) => `- AC${i + 1}. ${item}`).join('\n');
   appendFileSync(join(artifacts, 'doc.md'), `\n\n## Conditions of approval\n\nThe person approved this plan on these conditions. Every unit meets the ones that touch it.\n\n${lines}\n`);

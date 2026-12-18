@@ -23,7 +23,8 @@ Two files hold the setup:
   engineering-workflows with the command from its README, and stop.
 - `<repo>` is the repository's main checkout:
   `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git worktree that
-  is the main checkout, where Archon reads the settings from; never write them into a worktree.
+  is the main checkout, where runs start and Archon reads the settings from. Only the team pull
+  request (5b) writes them elsewhere, in its own temporary checkout.
 - Run `~/.engineering-workflows/toolchain/setup.sh project <repo>`. It registers the repository
   with Archon and the chain Discovery → Specification → Engineering.
 
@@ -47,8 +48,10 @@ Settings:
   types over what the change reaches (in a monorepo, the affected packages, as CI does: for
   example `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`),
   and only the test files the task itself changed: the files from
-  `git diff --name-only --diff-filter=d origin/$BASE_BRANCH` that are tests, passed to the test
-  runner, which must not fail when there are none (Vitest `--passWithNoTests`). Never a test
+  `git diff --name-only --diff-filter=d origin/$BASE_BRANCH...HEAD` (three dots: since the branch
+  forked, so a test changed only on the base branch is not picked up) that are tests, passed to
+  the test runner; with none, skip the run. A failing `git diff` must fail the command, not run
+  nothing. Never a test
   run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
   shared module that is hundreds of slow tests, which time out under load and block the task
   for code it did not touch. The full suite is CI's, and delivery waits for CI.

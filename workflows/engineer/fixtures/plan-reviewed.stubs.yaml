@@ -1,7 +1,7 @@
 # A large plan: revmux reviews it once and finds problems, the planner fixes them and Codex checks
 # that fix (a dry run plays one round), then the person stops. Nothing is built.
 start: { base: abc123, has_spec: false, spec_approved: false, task_key: "", adopted: false }
-research__saved: { adopted: false, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "fallback" }
+research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
 research__result: { adopted: false, kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
 plan__context: { size: large }
@@ -13,10 +13,10 @@ fix-snapshot: { diff: "`git diff --no-index /a/plan/before-fix-2.md /a/doc.md`" 
 fix: "stub: grounding-1 fixed"
 fix-check: { resolved: [{ id: grounding-1, status: fixed, evidence: "U2 creates the table" }], findings: [] }
 fix-verdict: { clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", minor: 0, round: 2 }
-plan__review-state: { reviewed: true, clean: true, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
+plan__review-state: { reviewed: true, clean: true, open: false, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
 snapshot: { revision: false }
 changes: { line: "" }
-state: { reviewed: true, clean: true, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
+state: { reviewed: true, clean: true, open: false, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
 extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
 approve: { decision: stop, text: "Not now" }
 plan__decision: { decision: stop, text: "Not now" }

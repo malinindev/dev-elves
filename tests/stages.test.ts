@@ -88,7 +88,7 @@ describe('plan result', () => {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const review = JSON.stringify({ clean: false, line: 'after round 2 these remain: M1 (r.md)' });
+    const review = JSON.stringify({ reviewed: true, clean: false, open: true, line: 'after round 2 these remain: M1 (r.md)' });
     const result = runScript(
       'engineer-plan/scripts/result.ts',
       { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: 'Settle M1 in the code', size: 'large', stack: 'never', review },
@@ -99,6 +99,23 @@ describe('plan result', () => {
     expect(approved).toContain('## Conditions of approval');
     expect(approved).toContain('- AC1. Settle M1 in the code');
     expect(approved).toContain('- AC2. Every serious finding the plan\'s review left open is settled in the code: after round 2 these remain: M1');
+  });
+  test('a review that did not complete, or findings settled by the last change, are no condition', () => {
+    for (const [review, nodes] of [
+      [{ reviewed: true, clean: false, open: false, line: 'did not complete' }, []],
+      [{ reviewed: true, clean: false, open: true, line: 'M1 remains' }, [{ node_id: 'plan__plan-approval.state', state: 'completed', output: { reviewed: true, clean: true, open: false, line: 'nothing serious' }, loop_group_path: [{ groupId: 'plan__plan-approval', iteration: 2 }] }]],
+    ] as const) {
+      const dir = scratch();
+      const artifacts = join(dir, 'artifacts');
+      writeFileSync(join(artifacts, 'doc.md'), '# plan');
+      const result = runScript(
+        'engineer-plan/scripts/result.ts',
+        { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: '', size: 'large', stack: 'never', review: JSON.stringify(review) },
+        { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([]), ...nodes]) } },
+      );
+      expect(result.output).toMatchObject({ status: 'approved' });
+      expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
+    }
   });
   test('a plain approval of a clean plan adds no conditions', () => {
     const { artifacts } = run('small', 'auto');
@@ -203,10 +220,10 @@ describe('plan review state at approval', () => {
   });
   test('what stays open after the last round is named', () => {
     const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
-    expect(line([flawed, verdict(1, 'completed', { clean: false, done: false, report: '', serious: '[]', round: 2 }), open])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
+    expect(line([flawed, verdict(1, 'completed', { clean: false, done: false, report: '', serious: '[]', round: 2 }), open])).toMatchObject({ clean: false, open: true, line: expect.stringContaining('C3-1: U4 drops the index') });
   });
   test('an incomplete review is never clean', () => {
-    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, line: expect.stringContaining('did not complete') });
+    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, open: false, line: expect.stringContaining('did not complete') });
   });
   test('after a request, the check of that change', () => {
     const check = { clean: true, findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
