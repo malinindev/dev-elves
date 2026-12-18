@@ -19,6 +19,21 @@ unit only:
   independent reviewer, or a person's note when they continued a stopped run):
   `$pick.output.guidance`. Continue the unit with that guidance:
   `mode:return-to-caller Implement unit $pick.output.unit of the plan at $ARTIFACTS_DIR/doc.md following this decision: <the guidance>.`
+  Findings still open from earlier rounds, if any: $pick.output.findings
+
+The serious findings this round must settle, whatever the mode (JSON, `id` and `title`; `[]` when
+none): $pick.output.serious. A later check report marks one that is still open `OPEN`, without its
+severity. When there are any:
+
+- Before changing anything, note `git rev-parse HEAD`. Before returning, read
+  `git diff <that commit> HEAD` and answer each of them by its ID in `summary`: the file and change
+  that settle it, or why you kept it. Each answer must match the diff: a finding about the code is
+  not settled by a test alone, and a commit message names only what its diff contains.
+- When one says a test cannot catch the bug, prove the new test the way the reviewer checked it:
+  make the same change to the guarded code that the finding describes (such as removing the
+  guards), run the test and see it fail for that reason, then restore the code. Say in `summary`
+  what you broke and how the test failed; a test you did not see fail that way does not settle
+  the finding.
 
 Rules for this pipeline, on top of the skill's own:
 
