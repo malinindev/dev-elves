@@ -394,9 +394,17 @@ fi
   test('a review whose report cannot be written in its round does not count, and reports next to the rounds', () => {
     // The run leaves a directory where the report goes.
     const { artifacts, review } = checkout(fake.replace('else\n', 'else\n  mkdir -p "$6/$2/$4/findings.md"\n'));
-    const { output } = review(unit);
-    expect(output).toMatchObject({ complete: false, report: join(artifacts, 'revmux', 'build-01-incomplete.md') });
+    const { output } = review(plan);
+    expect(output).toMatchObject({ complete: false, report: join(artifacts, 'revmux', 'plan-01-incomplete.md') });
     expect(read(output?.report)).toContain('its report could not be written');
+    // A later review counts no round for it.
+    expect(review(plan).output).toMatchObject({ round: 1, last: false });
+  });
+
+  test("a log that cannot be written costs the review nothing", () => {
+    // The run leaves a directory where revmux's log goes.
+    const { review } = checkout(fake.replace('else\n', 'else\n  mkdir -p "$6/$2/$4/stderr.log"\n'));
+    expect(review(unit).output).toMatchObject({ complete: true, clean: true });
   });
 
   test('a task directory that cannot be read is an incomplete review, not a failed node', () => {

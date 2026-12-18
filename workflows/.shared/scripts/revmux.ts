@@ -3,7 +3,7 @@
 // engine-recorded output), so a change under review cannot rewrite the rules it is reviewed by.
 // The pack's own profiles are laid on top.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
 
@@ -85,7 +85,9 @@ function runRound(run: string, flags: string[] = []): Attempt {
         '--profile', profile, '--no-tui', ...flags],
       { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: Math.max(deadline - Date.now(), 1) },
     );
-    writeFileSync(join(dir, 'stderr.log'), result.stderr ?? '');
+    // The log is for reading later; a failure to keep it must not cost the review its findings.
+    const logFailed = tryWrite(join(dir, 'stderr.log'), result.stderr ?? '');
+    if (logFailed) console.error(`revmux's log could not be written to ${dir}: ${logFailed}`);
     if (result.error || result.signal) return { dir, report: null, error: `revmux was stopped: ${result.error?.message ?? result.signal}` };
     // Exit 1 means "findings were raised", a normal outcome. Only 2 is a tool error.
     if (result.status !== 0 && result.status !== 1) {
@@ -122,11 +124,12 @@ function toMarkdown(findings: Finding[]) {
     .join('\n');
 }
 
-/** Writes a file and returns why it could not, or an empty string. */
+/** Writes a file whole (a reader never sees part of it) and returns why it could not, or ''. */
 function tryWrite(path: string, text: string): string {
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text);
+    writeFileSync(`${path}.tmp`, text);
+    renameSync(`${path}.tmp`, path);
     return '';
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -152,7 +155,8 @@ function review(): Output {
   const entries = existsSync(taskDir) ? readdirSync(taskDir) : [];
   const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)).size;
   const name = String(numbers(entries) + 1).padStart(2, '0');
-  const round = numbers(entries.filter(n => existsSync(join(taskDir, n, 'findings.md')))) + 1;
+  const wrote = (round: string) => statSync(join(taskDir, round, 'findings.md'), { throwIfNoEntry: false })?.isFile() ?? false;
+  const round = numbers(entries.filter(wrote)) + 1;
   // A round counts only when every reviewer reported and every finding was verified. One retry,
   // which groups verification by the reviewer that raised a finding: revmux names each directory
   // group's prompt file after its directories, and three deep ones exceed the file system's
