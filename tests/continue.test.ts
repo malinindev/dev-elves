@@ -22,8 +22,10 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
   mkdirSync(bin);
   // `workflow runs --item-of` names the item; `workflow get` gives Archon's record of a run. A
   // chained earlier run adopted the first one and started on its work.
-  const first = recorded ? `{"checkout_baseline":{"commit":"${base}"}}` : '{}';
-  const earlier = chained ? `{"adopted_from_run_id":"first-run","checkout_baseline":{"commit":"${work}"}}` : first;
+  const first = recorded ? `{"checkout_baseline":{"commit":"${base}"},"metadata":{"inputs":{"task":"Fix the sidebar"}}}` : '{}';
+  const earlier = chained
+    ? `{"adopted_from_run_id":"first-run","checkout_baseline":{"commit":"${work}"},"metadata":{"inputs":{"task":"An earlier note"}}}`
+    : first;
   writeFileSync(
     join(bin, 'archon'),
     `#!/bin/sh\nif [ "$2" = get ] && [ "$3" = first-run ]; then echo '${first}'; elif [ "$2" = get ]; then echo '${earlier}'; else echo '{"item":{"key":"PPW-373"}}'; fi\n`,
@@ -58,6 +60,9 @@ describe('a run that goes on from an earlier one', () => {
     const { artifacts, base, start } = earlierRun();
     const result = start('The failing test is not ours: it was fixed on main.');
     expect(result.output).toMatchObject({ base, adopted: true, has_spec: false, task_key: 'PPW-373' });
+    // Research, plan and checks work on the first run's task; the note says how to go on.
+    expect(result.output.task).toStartWith('Fix the sidebar\n\n');
+    expect(result.output.task).toContain('fixed on main');
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# Plan\n');
     expect(readFileSync(join(artifacts, 'doc.md'), 'utf8')).toContain('R1. Sidebar');
     const state = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8'));
@@ -82,7 +87,9 @@ describe('a run that goes on from an earlier one', () => {
 
   test('a run that adopted another started on its work: the base is the first run\'s', () => {
     const { base, start } = earlierRun({ chained: true });
-    expect(start('go on').output).toMatchObject({ base, adopted: true });
+    const output = start('go on').output;
+    expect(output).toMatchObject({ base, adopted: true });
+    expect(output.task).toStartWith('Fix the sidebar\n\n');
   });
 
   test('is refused without Archon\'s record of where the earlier run started', () => {

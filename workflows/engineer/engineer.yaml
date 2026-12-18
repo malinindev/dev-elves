@@ -6,7 +6,7 @@ description: |
   (code review, requirements, test quality, blind QA with video), delivers and watches CI.
   Inputs: task (text); the item's specification is read automatically. Started with
   `--adopt <run>`, it goes on from that run's approved plan and build: task is then the person's
-  note for the unit that was blocked.
+  note, and the later steps work on the first run's task followed by that note.
   Result: { outcome, pr_urls, document, summary }.
 
 provider: claude
@@ -48,17 +48,18 @@ nodes:
       additionalProperties: false
       properties:
         base: { type: string }
+        task: { type: string }
         has_spec: { type: boolean }
         spec_approved: { type: boolean }
         task_key: { type: string }
         adopted: { type: boolean }
-      required: [base, has_spec, spec_approved, task_key, adopted]
+      required: [base, task, has_spec, spec_approved, task_key, adopted]
 
   - id: research
     depends_on: [start]
     include: engineer-research
     with:
-      task: $INPUTS.task
+      task: $start.output.task
       adopted: $start.output.adopted
 
   # A run adopted from an earlier one (`--adopt`) goes on from its approved plan: no new plan.
@@ -67,7 +68,7 @@ nodes:
     when: "$research.output.enough == 'true' && $research.output.adopted == 'false'"
     include: engineer-plan
     with:
-      task: $INPUTS.task
+      task: $start.output.task
       kind: $research.output.kind
       size: $research.output.size
       spec_approved: $start.output.spec_approved
@@ -86,7 +87,7 @@ nodes:
     when: "$build.output.status == 'done'"
     include: engineer-check
     with:
-      task: $INPUTS.task
+      task: $start.output.task
       base: $start.output.base
       ui: $research.output.ui
       task_key: $start.output.task_key

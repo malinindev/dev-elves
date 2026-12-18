@@ -1,7 +1,7 @@
 # A run started with `--adopt` on one whose build was blocked: it takes over the approved plan
 # and the build state, so research and planning are skipped and the build goes on from the
 # blocked unit. Here the unit stays blocked, and the run ends blocked again.
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
+start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
 research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }

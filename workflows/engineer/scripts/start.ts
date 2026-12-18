@@ -19,25 +19,27 @@ const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const adopted = process.env.ADOPTED_RUN_DIR ?? '';
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
+type RunRecord = { adopted_from_run_id?: string; checkout_baseline?: { commit?: string }; metadata?: { inputs?: { task?: string } } };
+
 /**
- * The commit the first run of the adopted chain started on, as Archon recorded it (`archon workflow
- * get`; the script API reads no other run's record). A run that adopted another started on that
- * run's work, so the chain is followed back. Never from artifacts or git refs, which agents could
- * rewrite: hooks and review rules are read from that commit.
+ * Archon's record of the first run of the adopted chain (`archon workflow get`; the script API reads
+ * no other run's record): a run that adopted another started on that run's work, with a note for a
+ * task. Its start commit is the base, never taken from artifacts or git refs, which agents could
+ * rewrite: hooks and review rules are read from it.
  */
-function adoptedBase(): string {
+function firstRun(): { base: string; task: string } {
   let id = basename(adopted);
   for (let hops = 0; hops < 20; hops += 1) {
     const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
-    const run = answer.status === 0 ? JSON.parse(answer.stdout) : null;
-    if (typeof run?.adopted_from_run_id === 'string' && run.adopted_from_run_id) {
+    const run = (answer.status === 0 ? JSON.parse(answer.stdout) : null) as RunRecord | null;
+    if (run?.adopted_from_run_id) {
       id = run.adopted_from_run_id;
       continue;
     }
-    const commit = run?.checkout_baseline?.commit;
-    return typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit) ? commit : '';
+    const commit = run?.checkout_baseline?.commit ?? '';
+    return { base: /^[0-9a-f]{40}$/.test(commit) ? commit : '', task: run?.metadata?.inputs?.task ?? '' };
   }
-  return '';
+  return { base: '', task: '' };
 }
 
 /** Why the adopted run cannot be continued, or '' when it can. */
@@ -88,15 +90,17 @@ const spec = (text && text !== 'null' ? JSON.parse(text) : null) as Spec;
 const usable = (spec?.outcome === 'continue' || spec?.outcome === 'ready') && Boolean(spec?.document?.trim());
 const key = item()?.item.key ?? '';
 const taskKey = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(key) ? key : '';
-const base = adopted ? adoptedBase() : git('rev-parse', 'HEAD');
-const why = adopted ? unadoptable(base) : '';
+const first = adopted ? firstRun() : { base: git('rev-parse', 'HEAD'), task: input('task') };
+const why = adopted ? unadoptable(first.base) : '';
 
 if (why) {
   refuse(why);
 } else if (adopted) {
   adopt();
-  emit({ base, has_spec: false, spec_approved: false, task_key: taskKey, adopted: true });
+  // The task the later steps work on is the first run's; this run's input is a note on going on.
+  const task = `${first.task || 'The task planned in the document.'}\n\nContinued after the run stopped, with this note: ${input('task').trim()}`;
+  emit({ base: first.base, task, has_spec: false, spec_approved: false, task_key: taskKey, adopted: true });
 } else {
   if (usable) writeFileSync(join(artifacts, 'doc.md'), spec?.document ?? '');
-  emit({ base, has_spec: usable, spec_approved: usable && spec?.approved === true, task_key: taskKey, adopted: false });
+  emit({ base: first.base, task: first.task, has_spec: usable, spec_approved: usable && spec?.approved === true, task_key: taskKey, adopted: false });
 }

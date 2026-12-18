@@ -1,6 +1,6 @@
 # A round after the person asked for a change to the plan (a dry run plays one round): the
 # change is made and checked by Codex, then the person stops. Nothing is built.
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: "", adopted: false }
+start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
 research__result: { adopted: false, kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }

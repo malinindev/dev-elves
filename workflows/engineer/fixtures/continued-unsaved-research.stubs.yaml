@@ -1,6 +1,6 @@
 # `--adopt` on a run from before research was saved: the research runs again to classify the
 # task, but the approved plan is still taken over and the build goes on.
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
+start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
 research__saved: { adopted: true, reuse: false, research: "" }
 research__research: { kind: feature, size: large, ui: true, enough: false, missing: "scope", summary: "again" }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "again" }
