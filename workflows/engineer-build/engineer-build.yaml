@@ -178,7 +178,8 @@ nodes:
                     severity: { type: string, enum: [critical, major, minor] }
                     issue: { type: string }
                     fix: { type: string }
-                  required: [severity, issue, fix]
+                    file: { type: string }
+                  required: [severity, issue, fix, file]
             required: [resolved, findings]
 
         - id: record

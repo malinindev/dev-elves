@@ -336,6 +336,19 @@ fi
     expect(output).toMatchObject({ complete: true, clean: true, round: 1, last: false });
     expect(existsSync(join(artifacts, 'revmux', 'tasks', 'plan', '02', 'findings.md'))).toBe(true);
   });
+
+  test('the retry groups verification by reviewer, which a failure on long directory names cannot repeat', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(dir, 'bin'));
+    // Fails as revmux did on three deep directories, unless verification is grouped by source.
+    writeFileSync(join(dir, 'bin', 'revmux'), fake.replace('else\n', 'elif [[ " $* " != *" --verify-group-by source "* ]]; then\n  echo "file name too long" >&2; exit 2\nelse\n'));
+    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
+    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
+    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    expect(output).toMatchObject({ complete: true, clean: true });
+    expect(String(output?.report)).toContain('01-retry');
+  });
 });
 
 describe('hooks', () => {

@@ -11,6 +11,7 @@ if (!exists()) {
     blocked: '',
     token: '',
     applied: [],
+    carried: [],
   });
 }
 emit({ units: read().units.length });

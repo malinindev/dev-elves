@@ -43,7 +43,7 @@ function prepareConfig(): string {
   return dir;
 }
 
-function runRound(run: string, configDir: string) {
+function runRound(run: string, configDir: string, flags: string[] = []) {
   const created = JSON.parse(
     execFileSync('revmux', ['new', '--task', task, '--run', run, '--tasks-dir', tasksDir, '--config-dir', configDir], {
       encoding: 'utf8',
@@ -66,7 +66,7 @@ function runRound(run: string, configDir: string) {
   const result = spawnSync(
     'revmux',
     ['--task', task, '--run', run, '--tasks-dir', tasksDir, '--config-dir', configDir, '--workdir', process.cwd(),
-      '--profile', profile, '--no-tui'],
+      '--profile', profile, '--no-tui', ...flags],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
   writeFileSync(join(created.round_dir, 'stderr.log'), result.stderr ?? '');
@@ -99,7 +99,10 @@ const complete = (r: Report | null) =>
   (r.sources?.reported ?? 0) === (r.sources?.expected ?? -1) &&
   (r.sources?.degraded ?? []).length === 0 &&
   !(r.findings ?? []).some(f => f.verdict === 'unverified');
-if (!complete(attempt.report)) attempt = runRound(`${name}-retry`, prepareConfig());
+// The retry groups verification by the reviewer that raised a finding. revmux names each
+// directory group's prompt file after its directories, and three deep ones exceed the file system's
+// 255-byte limit, which fails the same way on every attempt; reviewer names are short.
+if (!complete(attempt.report)) attempt = runRound(`${name}-retry`, prepareConfig(), ['--verify-group-by', 'source']);
 
 const findings = attempt.report?.findings ?? [];
 const blocking = findings.filter(f => f.severity === 'critical' || f.severity === 'major');
@@ -112,7 +115,7 @@ emit({
   minor: findings.length - blocking.length,
   report: reportPath,
   // The critical and major findings by ID: a later check of the fix must settle each of them.
-  serious: JSON.stringify(blocking.map(f => ({ id: f.id, title: f.title }))),
+  serious: JSON.stringify(blocking.map(f => ({ id: f.id, title: f.title, file: f.file ?? '' }))),
   round,
   // The last round the review_rounds setting allows: a loop stops revising after it.
   last: round >= (Number(input('review_rounds')) || 3),

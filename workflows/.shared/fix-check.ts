@@ -4,9 +4,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export type Serious = { id: string; title: string };
+// `file`: where the finding is, relative to the repository; empty when it spans several files.
+export type Serious = { id: string; title: string; file?: string };
 type Disposition = { id: string; status: 'fixed' | 'justified' | 'open'; evidence: string };
-type Finding = { severity: 'critical' | 'major' | 'minor'; issue: string; fix: string };
+type Finding = { severity: 'critical' | 'major' | 'minor'; issue: string; fix: string; file?: string };
+
+/** A finding about documentation text only: Markdown, reStructuredText or AsciiDoc. */
+export const aboutDocumentation = (finding: Serious) => /\.(md|mdx|rst|adoc)$/i.test(finding.file ?? '');
 export type FixCheck = { resolved: Disposition[]; findings: Finding[] };
 
 /** Judges one check and writes its report, the findings the next fix works from, to `reportPath`. */
@@ -18,7 +22,7 @@ export function judgeFix(given: Serious[], check: FixCheck, round: number, repor
   };
   const open = given.filter(f => !settled(f.id));
   const found = check.findings.map((f, i) => ({ ...f, id: `C${round}-${i + 1}` }));
-  const serious = [...open, ...found.filter(f => f.severity !== 'minor').map(f => ({ id: f.id, title: f.issue }))];
+  const serious = [...open, ...found.filter(f => f.severity !== 'minor').map(f => ({ id: f.id, title: f.issue, ...(f.file ? { file: f.file } : {}) }))];
   const why = (id: string) => {
     const said = check.resolved.filter(d => d.id === id);
     return (said.find(d => d.status === 'open') ?? said[0])?.evidence || 'The check gave no disposition.';

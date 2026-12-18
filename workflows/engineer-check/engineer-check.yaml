@@ -107,8 +107,8 @@ nodes:
             profile: comprehensive
             base: $INPUTS.base
             scope: "Review the whole change of this branch. Diff command: git diff $INPUTS.base HEAD"
-            goal: "The requirements and the plan in context/doc.md."
-            context_files: doc.md
+            goal: "The requirements and the plan in context/doc.md. Findings about documentation that the build carried here instead of holding a unit, if any, are in context/carried.md: report again each one the change has not settled."
+            context_files: doc.md, build/carried.md
           output_format:
             type: object
             additionalProperties: false
