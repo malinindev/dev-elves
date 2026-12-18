@@ -3,7 +3,7 @@
 // Empty when this round was not a revision.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { emit, input } from 'archon:script';
 
 const document = join(process.env.ARTIFACTS_DIR ?? '', input('document'));
@@ -12,8 +12,12 @@ const diffFile = document.replace(/\.md$/, '.diff');
 // An item starts on a line that opens with its ID: "R3.", "- **AE2**", "### U4:", "| KTD1 |".
 const ITEM = /^\s*(?:#+\s*|[-*+]\s+|\d+\.\s+|\|\s*)?(?:\*\*|__)?\s*((?:R|AE|KTD|U)\d+)\b/;
 
+// Run beside the files, so the diff names them as a person sees them in the run's artifacts.
 const diff = (unified: number) =>
-  spawnSync('git', ['diff', '--no-index', '--no-color', `--unified=${unified}`, previous, document], { encoding: 'utf8' }).stdout;
+  spawnSync('git', ['diff', '--no-index', '--no-color', `--unified=${unified}`, basename(previous), basename(document)], {
+    cwd: dirname(document),
+    encoding: 'utf8',
+  }).stdout;
 
 /** The ID of the item that holds a line: the nearest line at or above it that opens an item. */
 function owner(lines: string[], index: number): string | null {

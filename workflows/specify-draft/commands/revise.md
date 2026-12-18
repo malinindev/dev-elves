@@ -16,8 +16,8 @@ $INPUTS.feedback
    requirements, their acceptance examples, scope, and the Key Decisions that govern them.
 2. Change nothing else, except where the document would otherwise contradict itself. Do not
    rewrite or polish untouched text.
-3. Keep requirement, example and decision IDs stable. A new item takes the next free ID. Mark
-   each changed requirement and decision `(changed: <why>)`.
+3. Keep requirement, example and decision IDs stable. A new item takes the next free ID. Add no
+   change markers: the person sees the change as a diff.
 4. Keep the open questions and open review items that the request does not settle.
 5. Read the codebase only where the request needs it, `AGENTS.md` first. Open a link the request
    gives; a page that needs JavaScript goes in the browser (`mcp__playwright__*` tools).

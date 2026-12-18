@@ -123,6 +123,7 @@ describe('a revision a person asked for', () => {
     expect(revision).toBe(true);
     expect(line).toBe('Changed since the version you saw: R2, KTD1; the diff is in spec.diff of this run.');
     expect(readFileSync(join(artifacts, 'spec.diff'), 'utf8')).toContain('+  whole cents.');
+    expect(readFileSync(join(artifacts, 'spec.diff'), 'utf8')).toContain('--- a/spec.prev.md');
   });
   test('a new and a removed item', () => {
     const after = before.replace('- **R1.** Shows the total.\n', '').replace('KTD1. Client side.', 'KTD1. Client side.\nKTD2. Cache the total.');
