@@ -1,11 +1,14 @@
 name: engineer-qa
 description: |
-  Building block of Engineering; not for a standalone run. Blind QA: starts the app with the
-  project's qa_start_command and has an agent with browser tools only (Playwright MCP, no file,
-  shell or code access) check the acceptance scenarios frozen at plan approval, recording a video
-  and a screenshot per scenario.
+  Building block of Engineering; not for a standalone run. Blind QA: starts the project's app
+  (qa_start_command), or the apps of qa_apps the change touches, and has an agent with browser
+  tools only (Playwright MCP, no file, shell or code access) check the acceptance scenarios frozen
+  at plan approval, recording a video and a screenshot per scenario.
 
 provider: claude
+
+inputs:
+  base: { required: true, description: The commit the run started on. }
 
 returns: finish
 
@@ -18,20 +21,22 @@ nodes:
     with:
       command: $INPUTS.qa_start_command
       ready_path: $INPUTS.qa_ready_path
+      apps: $INPUTS.qa_apps
+      base: $INPUTS.base
     output_format:
       type: object
       additionalProperties: false
       properties:
-        url: { type: string }
+        apps: { type: string }
         scenarios: { type: string }
         problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed] }
         error: { type: string }
-      required: [url, scenarios, problem, error]
+      required: [apps, scenarios, problem, error]
 
   - id: qa
     display: { label: "Blind QA" }
     depends_on: [start]
-    when: "$start.output.url != ''"
+    when: "$start.output.apps != ''"
     command: qa
     model: ['@ew-qa', sonnet]
     settingSources: []

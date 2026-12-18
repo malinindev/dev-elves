@@ -41,6 +41,13 @@ inputs:
     default: "/"
     section: QA
     description: The path QA waits for before it starts, relative to the app's URL.
+  qa_apps:
+    default: ""
+    section: QA
+    description: >-
+      For a repository with several apps, instead of qa_start_command: a YAML list, one entry per
+      app, `{name, paths, start, ready}`. QA starts the apps whose `paths` the change touches, or
+      every app when it touches none of them; `start` listens on $PORT, `ready` defaults to `/`.
 
   stack:
     type: enum
@@ -112,6 +119,7 @@ bindings:
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
+      qa_apps: { input: qa_apps }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -133,6 +141,7 @@ bindings:
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
+      qa_apps: { input: qa_apps }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -156,6 +165,7 @@ bindings:
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
+      qa_apps: { input: qa_apps }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -179,3 +189,4 @@ bindings:
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
+      qa_apps: { input: qa_apps }

@@ -172,6 +172,8 @@ nodes:
           depends_on: [snapshot]
           when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true' && $context.output.ui == 'true'"
           include: engineer-qa
+          with:
+            base: $INPUTS.base
 
         - id: consolidate
           display: { label: "Consolidate the checks" }

@@ -1,6 +1,6 @@
 ---
 name: setup-repo
-description: "Set up the current repository for engineering-workflows: register it with Archon and the stage chain, find the project's check and app-start commands, and save them as the pack's settings, for this machine only or through a pull request for the team. Use when the user asks for /setup-repo, or a launch skill says the repository is not set up."
+description: "Set up the current repository for engineering-workflows: register it with Archon and the stage chain, prepare each run's checkout (dependencies, local env files), find the project's check and app-start commands, and save it all for this machine only or through a pull request for the team. Use when the user asks for /setup-repo, or a launch skill says the repository is not set up."
 argument-hint: "[only for me | pull request]"
 ---
 
@@ -8,6 +8,14 @@ argument-hint: "[only for me | pull request]"
 
 Run once per repository, from inside it. Rerunning is safe. Talk to the user in their language;
 keep it short.
+
+Two files hold the setup:
+
+- `.archon/packs/malinindev.engineering-workflows.yaml`, the pack's settings: the checks and how
+  blind QA starts the app.
+- `.archon/config.yaml`, Archon's checkout setup: each run works in a fresh checkout of the base
+  branch, without `node_modules` or gitignored files, so `worktree.postCreate` installs the
+  dependencies and `worktree.copyFiles` copies the local files the project needs.
 
 ## 1. Connect
 
@@ -17,56 +25,80 @@ keep it short.
 - Run `~/.engineering-workflows/toolchain/setup.sh project <repo>`. It registers the repository
   with Archon and the chain Discovery → Specification → Engineering.
 
-## 2. Settings already there?
+## 2. Already set up?
 
-The settings file is `<repo>/.archon/packs/malinindev.engineering-workflows.yaml`. When it
-exists, show its `settings:` and say the repository is ready. Change it only when the user asks.
+When the settings file exists, show its `settings:` and the `worktree:` part of
+`.archon/config.yaml`, and say the repository is ready. Change them only when the user asks.
 Stop here.
 
-## 3. Find the commands
+## 3. Find what the project needs
 
-Read the project, do not run anything: `package.json` scripts and the package manager its
-lockfile implies, `Makefile` or `justfile`, CI workflows (`.github/workflows/`), and `AGENTS.md`,
-`CLAUDE.md`, `CONTRIBUTING.md` or `README` for how the project is tested and started.
+Read the project, do not run anything: `package.json` files and the package manager the lockfile
+implies, the workspace layout, `Makefile` or `justfile`, CI workflows (`.github/workflows/`), and
+`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `README` for how the project is tested and
+started.
+
+Settings:
 
 - `verify_command`: the fast checks after each subtask, the way the project runs them: lint,
-  types, unit tests.
+  types, unit tests. In a monorepo, scope them to the packages the change reaches, as CI does
+  (for example `turbo run lint check-types test --affected` with
+  `TURBO_SCM_BASE=origin/$BASE_BRANCH`), never the whole repository.
 - `integration_command`: the full checks CI runs, only when they are more than `verify_command`.
-- `qa_start_command`: only for a project with a web UI. The command that starts the app for a
-  browser, listening on `$PORT`: pass the port the way that server takes it (`--port $PORT`,
-  `-p $PORT`, or nothing when it reads `PORT` from the environment). Add a build step only when
-  the app cannot start without one.
-- `qa_ready_path`: only when the app does not answer at `/`.
+- How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
+  pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
+  reads `PORT` from the environment). Add a build step only when the app cannot start without
+  one. Say what else the app needs to work in a browser, such as a backend or emulators, and put
+  starting it in the command when the project has a command for that.
+  - One app: `qa_start_command`, and `qa_ready_path` only when it does not answer at `/`.
+  - Several apps: `qa_apps` instead, a YAML list in a block string:
 
-Leave out a command you cannot find. Never invent a script the project does not have.
+    ```yaml
+    qa_apps: |
+      - name: shop
+        paths: [apps/shop/]
+        start: pnpm --filter shop dev --port $PORT
+      - name: admin
+        paths: [apps/admin/]
+        start: pnpm --filter admin dev --port $PORT
+        ready: /login
+    ```
+
+    QA starts the apps whose `paths` the change touches, or all of them when it touches none.
+
+Checkout setup:
+
+- `worktree.postCreate`: the install command the lockfile implies, such as
+  `pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable` or
+  `bun install --frozen-lockfile`; with `worktree.postCreateTimeout: 900000` for a large install.
+  Leave it out when the project has no dependencies to install.
+- `worktree.copyFiles`: the gitignored local files the checks or the apps read, such as
+  `apps/web/.env.local`. List the paths only; never read or print what is in them. A path that is
+  missing on a machine is skipped.
+
+Leave out what you cannot find. Never invent a script the project does not have.
 
 ## 4. Ask how to save
 
-Show the settings as YAML. For each one left out, say what that means: without
-`verify_command`, only the implementer checks its own work; without `qa_start_command`, a change
-to the UI stops as blocked. Then ask how to save them, unless the user already said:
+Show both files as YAML. For each setting left out, say what that means: without
+`verify_command`, only the implementer checks its own work; without a way to start the app, a
+change to the UI stops as blocked. Then ask how to save them, unless the user already said:
 
 - **Only for me.** Works right away; nothing enters git.
-- **Pull request for the team.** Everyone gets the settings once it is merged.
+- **Pull request for the team.** Everyone gets it once it is merged.
 
 ## 5a. Only for me
 
-Archon starts each run from the base branch on GitHub, so it does not see an uncommitted file.
-`worktree.copyFiles` in a local `.archon/config.yaml` copies it into every run.
+Archon starts each run from the base branch on GitHub, so it does not see an uncommitted settings
+file; `copyFiles` copies it in. Archon reads `.archon/config.yaml` from the working tree, so that
+one works uncommitted.
 
 1. If `<repo>/.archon/config.yaml` is tracked by git (`git ls-files --error-unmatch`), do not
-   touch it: say this option needs `worktree.copyFiles` in that shared file, and offer the pull
-   request instead.
+   change it: say this option needs changes to that shared file, and offer the pull request
+   instead.
 2. Write the settings file.
-3. In `<repo>/.archon/config.yaml` (create it when missing, keep what is there), list the
-   settings file under `worktree.copyFiles`:
-
-   ```yaml
-   worktree:
-     copyFiles:
-       - .archon/packs/malinindev.engineering-workflows.yaml
-   ```
-
+3. Write `<repo>/.archon/config.yaml` (keep what is there): the checkout setup from step 3, and
+   the settings file under `worktree.copyFiles`.
 4. Keep both files out of git on this machine only: append their paths, one per line, to
    `$(git rev-parse --git-common-dir)/info/exclude` unless they are listed there already.
 
@@ -77,11 +109,12 @@ Leave the user's checkout as it is; work in a temporary one.
 1. Base branch: `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.
 2. `git fetch origin <base>`, then
    `git worktree add -b engineering-workflows-settings <tmp> origin/<base>`.
-3. Write the settings file in `<tmp>`, commit only that file ("Add engineering-workflows
-   settings"), `git push -u origin engineering-workflows-settings`, and
+3. In `<tmp>`, write the settings file and `.archon/config.yaml` with the checkout setup (merged
+   into the existing one, if it is tracked). Commit only these two files ("Add
+   engineering-workflows settings"), `git push -u origin engineering-workflows-settings`, and
    `gh pr create --base <base> --fill`.
 4. `git worktree remove <tmp>`.
-5. Give the pull request link. Runs use the settings once it is merged.
+5. Give the pull request link. Runs use the setup once it is merged.
 
 ## 6. Done
 

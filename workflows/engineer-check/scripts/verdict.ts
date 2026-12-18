@@ -45,7 +45,7 @@ function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string 
   }
   if (!snapshot.clean) return { decision: 'fix', findings: snapshot.problems };
   if (ui && (!qa || qa.problem === 'not-configured')) {
-    return { decision: 'blocked', findings: 'The change touches UI, but the project has no qa_start_command, so blind QA cannot run. Set it in .archon/packs/malinindev.engineering-workflows.yaml.' };
+    return { decision: 'blocked', findings: `The change touches UI, but blind QA has no app to start: ${qa?.report ? `see ${qa.report}` : 'qa_start_command and qa_apps are empty'}. Run /setup-repo, or set them in .archon/packs/malinindev.engineering-workflows.yaml.` };
   }
   if (ui && qa?.problem === 'tool-missing') return { decision: 'blocked', findings: `Blind QA cannot run on this machine: ${qa.report}` };
   if (ui && qa?.problem === 'no-scenarios') {

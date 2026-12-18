@@ -308,3 +308,42 @@ describe('delivery verified against GitHub', () => {
     expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
   });
 });
+
+describe('blind QA starts the apps the change touches', () => {
+  const server = `node -e "require('http').createServer((q, r) => r.end('ok')).listen(process.env.PORT)"`;
+  const apps = `- name: shop\n  paths: [apps/shop/]\n  start: ${server}\n- name: admin\n  paths: [apps/admin/]\n  start: ${server}\n`;
+  function qaStart(changed: string, qaApps: string) {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    const sh = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    sh('init', '-q');
+    sh('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base');
+    const base = sh('rev-parse', 'HEAD');
+    mkdirSync(join(dir, changed, '..'), { recursive: true });
+    writeFileSync(join(dir, changed), 'x');
+    sh('add', '-A');
+    sh('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'change');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, base }, { artifacts, cwd: dir, env }).output;
+    runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
+    return started;
+  }
+
+  test('only the app whose files changed', () => {
+    const started = qaStart('apps/shop/page.js', apps);
+    expect(started).toMatchObject({ problem: '' });
+    expect(String(started?.apps)).toMatch(/^shop: http:\/\/localhost:\d+$/);
+  });
+  test('every app when the change is in shared code', () => {
+    const started = qaStart('packages/ui/button.js', apps);
+    expect(String(started?.apps).split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);
+  });
+  test('a malformed app list is a configuration problem', () => {
+    expect(qaStart('apps/shop/page.js', '- name: shop\n  start: x\n')).toMatchObject({ problem: 'not-configured' });
+  });
+});

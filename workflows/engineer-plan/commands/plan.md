@@ -9,6 +9,10 @@ Size: $INPUTS.size. Kind: $INPUTS.kind. Research notes: `$ARTIFACTS_DIR/research
 The document: `$ARTIFACTS_DIR/doc.md`. It holds the specification when the task came with one,
 and the plan goes into the same document.
 
+Apps blind QA can open, when the project has several (empty otherwise):
+
+$INPUTS.qa_apps
+
 Specification approved by a person: $INPUTS.spec_approved. When true, a person approved its
 requirements and its Key Decisions: treat every Key Decision as
 `session-settled: user-approved` (its rejected alternative and reason are on the entry).
@@ -33,7 +37,8 @@ requirements and its Key Decisions: treat every Key Decision as
      browser itself does (such as native form validation), not what you assume it does. An example
      for a UI change is one a user can carry out in the running app; behaviour only code can reach
      (such as an error the form's own validation never lets through) is proven by tests instead,
-     and the example says so.
+     and the example says so. When the project lists several apps for blind QA (`qa_apps`
+     below), each such example names the app it runs in.
    - When a requirement can be met in a better way than written, change it in the document and
      mark it `(changed at planning: <why>)`. The person approving the plan sees the marks.
    - When a requirement or a settled decision cannot be built, asks for the wrong thing or would
