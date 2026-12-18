@@ -20,7 +20,8 @@ when they are cheap. Change no file in the repository checkout. Keep the documen
 
 - `summary`: three to six lines a person reads before opening the specification.
   - First draft (`false` above): what will be built, the key architecture decisions, and anything
-    they must decide. Not what the reviewers changed.
+    they must decide. Leave out what the review findings changed: the person never saw the
+    version before them.
   - Revision (`true`): what changed in answer to their request, then what the check of that
     change added. Name a point of the request that was not done, and why; leave out the ones
     that were.

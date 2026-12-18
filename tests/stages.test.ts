@@ -129,6 +129,13 @@ describe('a revision a person asked for', () => {
     const after = before.replace('- **R1.** Shows the total.\n', '').replace('KTD1. Client side.', 'KTD1. Client side.\nKTD2. Cache the total.');
     expect(revise(after).line).toBe('Changed since the version you saw: R1, KTD2; the diff is in spec.diff of this run.');
   });
+  test('text under a heading after the last item belongs to no item', () => {
+    expect(revise(`${before}\n## Scope\n\nWeb only.\n`).line).toBe('Changed since the version you saw, outside numbered items; the diff is in spec.diff of this run.');
+  });
+  test('an item and text outside the items', () => {
+    const after = `${before.replace('KTD1. Client side.', 'KTD1. Server side.')}\n## Scope\n\nWeb only.\n`;
+    expect(revise(after).line).toBe('Changed since the version you saw: KTD1, and text outside numbered items; the diff is in spec.diff of this run.');
+  });
   test('says so when the writer changed nothing', () => {
     expect(revise(before).line).toBe('Nothing changed since the version you saw.');
   });
