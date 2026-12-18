@@ -17,8 +17,8 @@ fixture:
   reached: [spec-auto, decision, finish]
   iteration-stubs:
     draft__finalize:
-      - { summary: "stub", question: "Round up or to the nearest step?" }
-      - { summary: "stub", question: "" }
+      - { summary: "stub", question: "Round up or to the nearest step?", notes: "" }
+      - { summary: "stub", question: "", notes: "" }
   inputs:
     task: Cash-friendly split
     approve_spec: "false"

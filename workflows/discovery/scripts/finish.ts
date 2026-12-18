@@ -8,7 +8,9 @@ import { lastOutput } from '../../.shared/outcomes.ts';
 const briefPath = join(process.env.ARTIFACTS_DIR ?? '', 'brief.md');
 const brief = existsSync(briefPath) ? readFileSync(briefPath, 'utf8') : '';
 const draft = lastOutput('draft');
-const summary = typeof draft?.summary === 'string' ? draft.summary : '';
+// The writer's notes on how the brief was made reach the person with the result, not the brief.
+const notes = typeof draft?.notes === 'string' && draft.notes.trim() ? `\n\nNotes from the writer: ${draft.notes.trim()}` : '';
+const summary = `${typeof draft?.summary === 'string' ? draft.summary : ''}${notes}`;
 
 if (input('decision') === 'stop') {
   emit({ outcome: 'stopped', brief, summary: `Stopped by a person. ${input('text')}`.trim() });

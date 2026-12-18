@@ -1,7 +1,7 @@
 # A person asks for changes once, then approves: the brief is redrafted and the chain continues
 # to Specification because the target is Engineering.
 start: { base: abc123 }
-draft: { summary: "stub: drop-off in long forms; save drafts", question: "" }
+draft: { summary: "stub: drop-off in long forms; save drafts", question: "", notes: "" }
 on-brief-approved: { status: skipped }
 decision: { decision: approve, text: "" }
 finish: { outcome: continue, brief: "# Brief", summary: "stub" }

@@ -5,8 +5,9 @@ draft__requirements: "stub: spec.md written"
 draft__architecture: "stub: KTD1 added"
 draft__doc-review: "stub: 0 findings"
 draft__conformance: { findings: [] }
-draft__finalize: { summary: "stub: drafts saved locally", question: "" }
+draft__finalize: { summary: "stub: drafts saved locally", question: "", notes: "" }
 review: { decision: approve, text: "" }
+message: { text: "stub: ready for approval" }
 decision: { decision: approve, text: "" }
 on-spec-approved: { status: skipped }
 finish: { outcome: continue, document: "# Spec", approved: true, summary: "stub" }

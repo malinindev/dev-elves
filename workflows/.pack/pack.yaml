@@ -18,6 +18,20 @@ inputs:
     section: Approvals
     description: A human approves the technical plan before Engineering writes code.
 
+  doc_language:
+    default: ""
+    section: Language
+    description: >-
+      Language of the brief, the specification, the plan and the report, such as Russian.
+      Empty: the language the task is written in.
+  title_language:
+    default: ""
+    section: Language
+    description: >-
+      Language of titles: the documents' titles and the pull request titles, such as English.
+      Empty: document titles follow doc_language, and pull request titles the language of the
+      base branch's history.
+
   verify_command:
     default: ""
     section: Checks
@@ -128,6 +142,8 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      doc_language: { input: doc_language }
+      title_language: { input: title_language }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -151,6 +167,8 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      doc_language: { input: doc_language }
+      title_language: { input: title_language }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -176,6 +194,8 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      doc_language: { input: doc_language }
+      title_language: { input: title_language }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -201,3 +221,5 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      doc_language: { input: doc_language }
+      title_language: { input: title_language }

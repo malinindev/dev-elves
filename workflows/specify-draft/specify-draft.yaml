@@ -21,6 +21,7 @@ nodes:
     effort: high
     plugins: [compound-engineering@engineering-workflows]
     skills: [compound-engineering:ce-brainstorm]
+    mcp: { path: .ew-research-mcp.json, optional: true }
 
   - id: architecture
     display: { label: "High-level architecture" }
@@ -28,6 +29,7 @@ nodes:
     command: architecture
     model: ['@ew-architect', opus]
     effort: high
+    mcp: { path: .ew-research-mcp.json, optional: true }
 
   - id: doc-review
     display: { label: "Document review" }
@@ -70,4 +72,5 @@ nodes:
       properties:
         summary: { type: string }
         question: { type: string }
-      required: [summary, question]
+        notes: { type: string }
+      required: [summary, question, notes]

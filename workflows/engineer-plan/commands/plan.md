@@ -9,6 +9,9 @@ Size: $INPUTS.size. Kind: $INPUTS.kind. Research notes: `$ARTIFACTS_DIR/research
 The document: `$ARTIFACTS_DIR/doc.md`. It holds the specification when the task came with one,
 and the plan goes into the same document.
 
+Language of the document: $INPUTS.doc_language, and of its title: $INPUTS.title_language. Empty
+means the language the document or the task is already written in.
+
 Apps blind QA can open, when the project has several (empty otherwise):
 
 $INPUTS.qa_apps

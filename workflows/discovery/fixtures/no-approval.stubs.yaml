@@ -1,6 +1,6 @@
 # Approvals off: one draft, no pause, the brief is ready.
 start: { base: abc123 }
-draft: { summary: "stub", question: "" }
+draft: { summary: "stub", question: "", notes: "" }
 decision: { decision: auto, text: "" }
 on-brief-approved: { status: skipped }
 finish: { outcome: ready, brief: "# Brief", summary: "stub" }

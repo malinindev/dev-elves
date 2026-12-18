@@ -366,3 +366,33 @@ describe('blind QA starts the apps the change touches', () => {
     expect(qaStart('apps/shop/page.js', '- name: shop\n  start: x\n')).toMatchObject({ problem: 'not-configured' });
   });
 });
+
+describe('approval message', () => {
+  const message = (question: string, notes: string) =>
+    String(runScript('.shared/scripts/review-message.ts', { ready: 'The brief is ready.', summary: 'A sidebar.', question, notes }, { artifacts: join(scratch(), 'artifacts') }).output?.text);
+  test('leaves out an empty question and empty notes', () => {
+    expect(message('', '')).toBe('The brief is ready.\n\nA sidebar.');
+  });
+  test('shows the question and the notes when there are any', () => {
+    expect(message('Which app?', 'The prototype did not open.')).toBe(
+      'The brief is ready.\n\nA sidebar.\n\nQuestion for you: Which app?\n\nNotes from the writer: The prototype did not open.',
+    );
+  });
+});
+
+describe('research tools of the writing steps', () => {
+  test('a browser, plus the analytics servers of the project', () => {
+    const dir = scratch();
+    mkdirSync(join(dir, '.archon', 'mcp'), { recursive: true });
+    writeFileSync(join(dir, '.archon', 'mcp', 'analytics.json'), JSON.stringify({ mcpServers: { amplitude: { url: 'https://mcp.example' } } }));
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    runScript('discovery/scripts/start.ts', {}, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { PATH: `${bin}:${process.env.PATH}` } });
+    const servers = JSON.parse(readFileSync(join(dir, '.ew-research-mcp.json'), 'utf8')).mcpServers;
+    expect(Object.keys(servers).sort()).toEqual(['amplitude', 'playwright']);
+    expect(servers.playwright.args).toContain('--headless');
+  });
+});

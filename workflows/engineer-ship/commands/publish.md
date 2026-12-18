@@ -21,6 +21,11 @@ The project's tooling may read the key from them, such as its release automation
 - Put the key in every pull request title the way the base branch's history does
   (`git log --oneline -20 origin/$BASE_BRANCH`); with no pattern there, `<KEY>: <title>`.
 
+## Language
+
+Pull request titles in $INPUTS.title_language; when that is empty, in the language the base
+branch's history uses.
+
 ## First publish (no `prs.json` yet)
 
 Run the `compound-engineering:ce-commit-push-pr` skill with `mode:pipeline babysit:off`, and:

@@ -1,7 +1,8 @@
 # The person stops at the brief: no approval hook, the run ends `stopped`.
 start: { base: abc123 }
-draft: { summary: "stub", question: "" }
+draft: { summary: "stub", question: "", notes: "" }
 review: { decision: stop, text: "Not now" }
+message: { text: "stub: ready for approval" }
 decision: { decision: stop, text: "Not now" }
 finish: { outcome: stopped, brief: "# Brief", summary: "Stopped by a person. Not now" }
 on-workflow-completed: { status: skipped }

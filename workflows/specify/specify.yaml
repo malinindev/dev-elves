@@ -119,14 +119,27 @@ nodes:
             task: $INPUTS.task
             reason: $INPUTS.reason
             feedback: $LOOP_PREV.review.output.text
+        - id: message
+          display: { label: "Approval message" }
+          depends_on: [draft]
+          script: review-message
+          runtime: bun
+          with:
+            ready: The specification is ready for your approval (file spec.md of this run).
+            summary: $draft.output.summary
+            question: $draft.output.question
+            notes: $draft.output.notes
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              text: { type: string }
+            required: [text]
         - id: review
           display: { label: "Review" }
-          depends_on: [draft]
+          depends_on: [message]
           wait:
-            attention: |
-              The specification is ready for your approval (file spec.md of this run).
-              $draft.output.summary
-              Question for you, if any: $draft.output.question
+            attention: $message.output.text
             form: select
             options:
               - { id: approve, label: Approve, does: The specification is final and goes on to Engineering when this is a chain. }

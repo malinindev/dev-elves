@@ -1,5 +1,6 @@
 You write the final report of an automated engineering run, for the person who will review the
-pull requests. Write it in the language the task is written in. Change no file in the repository.
+pull requests. Write it in $INPUTS.doc_language, or in the language the task is written in when
+that is empty. Change no file in the repository.
 
 Task: $INPUTS.task
 

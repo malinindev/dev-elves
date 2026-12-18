@@ -8,6 +8,8 @@ import { lastOutput } from '../../.shared/outcomes.ts';
 const specPath = join(process.env.ARTIFACTS_DIR ?? '', 'spec.md');
 const document = existsSync(specPath) ? readFileSync(specPath, 'utf8') : '';
 const finalized = lastOutput('finalize');
+// The writer's notes on how the specification was made reach the person with the result.
+const notes = typeof finalized?.notes === 'string' && finalized.notes.trim() ? `\n\nNotes from the writer: ${finalized.notes.trim()}` : '';
 const decision = input('decision');
 
 if (input('enough') !== 'true') {
@@ -21,6 +23,6 @@ if (input('enough') !== 'true') {
     outcome: input('target') === 'engineer' ? 'continue' : 'ready',
     document,
     approved: decision === 'approve',
-    summary: typeof finalized?.summary === 'string' ? finalized.summary : '',
+    summary: `${typeof finalized?.summary === 'string' ? finalized.summary : ''}${notes}`,
   });
 }

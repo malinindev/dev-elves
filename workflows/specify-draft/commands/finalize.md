@@ -17,3 +17,6 @@ when they are cheap. Change no file in the repository checkout. Keep the documen
   built, the key architecture decisions, and anything they must decide.
 - `question`: the one question a person must answer before this can be approved, or an empty
   string. Ask only what you cannot decide from the task, the brief and the codebase.
+- `notes`: the content of `$ARTIFACTS_DIR/notes.md`, shortened to what the person should know,
+  or an empty string. Notes on how the document was made stay out of the document itself: move
+  any you find in it there.

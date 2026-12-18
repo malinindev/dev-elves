@@ -15,6 +15,9 @@ here names the workflow and its inputs. Talk to the user in their language; keep
   that the project's checks and blind QA will not run without settings, and that `/setup-repo`
   finds them; then go on.
 
+Run every `archon` command from `<repo>` (`cd <repo> && archon …`): `approve`, `reject` and
+`respond` refuse to run outside a git checkout.
+
 ## 2. Pick the item
 
 All runs of one task share an Archon item, so stages pass results to each other.

@@ -32,7 +32,8 @@ returns: { node: finish, outcome: outcome, ends: [ready, stopped], summary: summ
 nodes:
   - id: start
     display: { label: "Start" }
-    bash: 'printf "{\"base\": \"%s\"}" "$(git rev-parse HEAD)"'
+    script: start
+    runtime: bun
     output_format:
       type: object
       additionalProperties: false
@@ -56,7 +57,7 @@ nodes:
           effort: high
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-ideate]
-          mcp: { path: .archon/mcp/analytics.json, optional: true }
+          mcp: { path: .ew-research-mcp.json, optional: true }
           with:
             feedback: $LOOP_PREV.ask.output.text
           output_format: &draft-result
@@ -65,7 +66,8 @@ nodes:
             properties:
               summary: { type: string }
               question: { type: string }
-            required: [summary, question]
+              notes: { type: string }
+            required: [summary, question, notes]
         - id: ask
           display: { label: "Question for a person" }
           depends_on: [draft]
@@ -90,18 +92,31 @@ nodes:
           effort: high
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-ideate]
-          mcp: { path: .archon/mcp/analytics.json, optional: true }
+          mcp: { path: .ew-research-mcp.json, optional: true }
           with:
             feedback: $LOOP_PREV.review.output.text
           output_format: *draft-result
+        - id: message
+          display: { label: "Approval message" }
+          depends_on: [draft]
+          script: review-message
+          runtime: bun
+          with:
+            ready: The brief is ready for your approval (file brief.md of this run).
+            summary: $draft.output.summary
+            question: $draft.output.question
+            notes: $draft.output.notes
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              text: { type: string }
+            required: [text]
         - id: review
           display: { label: "Review" }
-          depends_on: [draft]
+          depends_on: [message]
           wait:
-            attention: |
-              The brief is ready for your approval (file brief.md of this run).
-              $draft.output.summary
-              Open question, if any: $draft.output.question
+            attention: $message.output.text
             form: select
             options:
               - { id: approve, label: Approve, does: The brief is final and the run finishes. }

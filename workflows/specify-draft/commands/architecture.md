@@ -16,6 +16,10 @@ tech lead approves before planning starts:
 - integration points, compatibility and rollout constraints;
 - security, privacy and observability implications.
 
+When the specification links a prototype or a page that needs JavaScript, open it in the browser
+(`mcp__playwright__*` tools). Notes on how you worked, such as a link that would not open, go in
+`$ARTIFACTS_DIR/notes.md`, not in the document.
+
 Write each as `KTD<n>. <decision> — chosen over <alternative>: <one-line reason>. Governs R<…>.`
 Keep it at this altitude: no file-by-file plan and no code. Leave the requirements as they are;
 when one cannot be built as written, add an outstanding question that says why. Keep the
