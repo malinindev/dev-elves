@@ -30,8 +30,17 @@ export type State = { units: Unit[]; blocked: string; token: string; applied: st
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const file = join(artifacts, 'build', 'state.json');
 
+/** A unit's fields before its first round. A state an earlier pack version wrote lacks the later ones. */
+export const unitStart = (): Omit<Unit, 'id' | 'title' | 'depends_on' | 'status'> => ({
+  start_sha: null, rounds: 0, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '',
+  reviewed_sha: null, review: '', serious: [],
+});
+
 export const exists = () => existsSync(file);
-export const read = (): State => JSON.parse(readFileSync(file, 'utf8')) as State;
+export function read(): State {
+  const state = JSON.parse(readFileSync(file, 'utf8')) as State;
+  return { ...state, units: state.units.map(unit => ({ ...unitStart(), ...unit })) };
+}
 export function write(state: State) {
   mkdirSync(join(artifacts, 'build'), { recursive: true });
   writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2));
