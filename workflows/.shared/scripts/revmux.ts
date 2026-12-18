@@ -151,12 +151,16 @@ function review(): Output {
   // Rounds are numbered per task. A resumed run reviews in a new directory (revmux refuses to
   // rerun one), but only a review that completed and wrote its findings in its round counts
   // against the review_rounds budget; an incomplete one writes `incomplete.md` instead.
+  // A round is a directory named by its number (`01`, `01-retry`); revmux keeps `task.md` and may
+  // keep other files beside them.
   const taskDir = join(tasksDir, task);
-  const entries = existsSync(taskDir) ? readdirSync(taskDir) : [];
-  const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)).size;
-  const name = String(numbers(entries) + 1).padStart(2, '0');
+  const rounds = existsSync(taskDir)
+    ? readdirSync(taskDir, { withFileTypes: true }).filter(e => e.isDirectory() && /^\d+/.test(e.name)).map(e => e.name)
+    : [];
+  const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1])).size;
+  const name = String(numbers(rounds) + 1).padStart(2, '0');
   const wrote = (round: string) => statSync(join(taskDir, round, 'findings.md'), { throwIfNoEntry: false })?.isFile() ?? false;
-  const round = numbers(entries.filter(wrote)) + 1;
+  const round = numbers(rounds.filter(wrote)) + 1;
   // A round counts only when every reviewer reported and every finding was verified. One retry,
   // which groups verification by the reviewer that raised a finding: revmux names each directory
   // group's prompt file after its directories, and three deep ones exceed the file system's
