@@ -16,3 +16,5 @@ Follow `references/run-and-follow.md` with:
 - inputs: `task` = the task, complete. For a bug: what happens, what should happen, how to
   reproduce it.
 - add `--input approve_plan=false` only when the user asks to skip the plan approval.
+- to continue a blocked Engineering run of the item, add `--adopt <its run ID>` and set `task` to
+  the user's note for the blocked unit (see `blocked` in the reference).

@@ -34,6 +34,9 @@ requirements and its Key Decisions: treat every Key Decision as
    `docs/plans/` in the checkout, move it there and delete the copy: no planning document is
    committed to the repository.
 3. On top of the skill's own rules:
+   - The plan records decisions, not code: per unit, what changes and why, the files, the
+     interfaces between units and what the tests prove. No line-by-line edits, code, exact
+     signatures or line numbers beyond what a decision needs: the implementer reads the code.
    - Each Implementation Unit is one step that ends green (it builds, its tests pass) and can be
      reviewed on its own: its tests and the code that makes them pass are in the same unit, never
      a unit of failing tests followed by a unit of code. For a bug, the unit that fixes it starts

@@ -93,12 +93,28 @@ describe('build loop state', () => {
     expect(pick(artifacts)).toMatchObject({ mode: 'fix', since: '' });
   });
 
-  test('failed project checks are a fix round and skip review', () => {
+  test('failed project checks are a fix round, and the review of the same code still counts', () => {
     const artifacts = setup();
     pick(artifacts);
-    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: '/c/verify.log' } });
-    expect(state(artifacts).units[0]).toMatchObject({ mode: 'fix', checks: 1, rounds: 0 });
-    expect(state(artifacts).units[0].findings).toContain('/c/verify.log');
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: '/c/verify.log' }, reviewed: flawed });
+    expect(state(artifacts).units[0]).toMatchObject({ mode: 'fix', checks: 1, rounds: 1 });
+    const next = pick(artifacts);
+    expect(String(next?.findings)).toContain('/c/verify.log');
+    expect(String(next?.findings)).toContain('/r/findings.md');
+    expect(next).toMatchObject({ serious });
+  });
+
+  test('a clean review does not end a unit whose checks fail: the fix of the checks gets a check', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    const failing = { ran: true, passed: false, log: '/c/verify.log' };
+    record(artifacts, 'U1', { implemented: complete, checked: failing, reviewed: { complete: true, clean: true, report: '' } });
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'pending', mode: 'fix', checks: 1, rounds: 0 });
+    const next = pick(artifacts);
+    expect(String(next?.since)).toMatch(/^[0-9a-f]{40}$/);
+    expect(next).toMatchObject({ review: '', serious: '[]' });
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: true, log: '' }, fix_checked: { resolved: [], findings: [] } });
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'done' });
   });
 
   test('a unit still failing after review_rounds blocks the build', () => {

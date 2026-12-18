@@ -28,12 +28,12 @@ const judged = parse<Decided>(input('judge'));
 const decided = judged ?? parse<Decided>(input('consolidate'));
 const fixed = parse<Fixed>(input('fixed'));
 
-/** Every requirement (R-ID) and acceptance example (AE-ID) of the approved and the current document. */
+/** Every requirement (R-ID), acceptance example (AE-ID) and condition of approval (AC-ID) of the approved and the current document. */
 function documentIds(): string[] {
   const artifacts = process.env.ARTIFACTS_DIR ?? '';
   const docs = [join(artifacts, 'plan', 'approved-doc.md'), join(artifacts, 'doc.md')].filter(existsSync);
   // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
-  const ids = docs.flatMap(doc => [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)?(?:\*\*|__)?((?:R|AE)\d+)\b/gm)].map(m => m[1]));
+  const ids = docs.flatMap(doc => [...readFileSync(doc, 'utf8').matchAll(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)?(?:\*\*|__)?((?:R|AE|AC)\d+)\b/gm)].map(m => m[1]));
   return [...new Set(ids)];
 }
 

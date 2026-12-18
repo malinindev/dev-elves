@@ -21,7 +21,9 @@ Two files hold the setup:
 
 - `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
   engineering-workflows with the command from its README, and stop.
-- `<repo>` is `git rev-parse --show-toplevel`.
+- `<repo>` is the repository's main checkout:
+  `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git worktree that
+  is the main checkout, where Archon reads the settings from; never write them into a worktree.
 - Run `~/.engineering-workflows/toolchain/setup.sh project <repo>`. It registers the repository
   with Archon and the chain Discovery → Specification → Engineering.
 
@@ -41,11 +43,17 @@ started.
 
 Settings:
 
-- `verify_command`: the fast checks after each subtask, the way the project runs them: lint,
-  types, unit tests. In a monorepo, scope them to the packages the change reaches, as CI does
-  (for example `turbo run lint check-types test --affected` with
-  `TURBO_SCM_BASE=origin/$BASE_BRANCH`), never the whole repository.
-- `integration_command`: the full checks CI runs, only when they are more than `verify_command`.
+- `verify_command`: the fast checks after each subtask, the way the project runs them. Lint and
+  types over what the change reaches (in a monorepo, the affected packages, as CI does: for
+  example `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`),
+  and only the test files the task itself changed: the files from
+  `git diff --name-only --diff-filter=d origin/$BASE_BRANCH` that are tests, passed to the test
+  runner, which must not fail when there are none (Vitest `--passWithNoTests`). Never a test
+  run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
+  shared module that is hundreds of slow tests, which time out under load and block the task
+  for code it did not touch. The full suite is CI's, and delivery waits for CI.
+- `integration_command`: checks CI runs that are more than `verify_command` and fit a local
+  run, such as dead-code or rule checks over the whole repository; never the full test suite.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without

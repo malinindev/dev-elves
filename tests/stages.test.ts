@@ -84,6 +84,26 @@ describe('plan result', () => {
     const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'small', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [twice]) } });
     expect(result.output).toMatchObject({ status: 'blocked' });
   });
+  test('the approval text and the open findings of the review become conditions every unit meets', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# plan');
+    const review = JSON.stringify({ clean: false, line: 'after round 2 these remain: M1 (r.md)' });
+    const result = runScript(
+      'engineer-plan/scripts/result.ts',
+      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: 'Settle M1 in the code', size: 'large', stack: 'never', review },
+      { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([])]) } },
+    );
+    expect(result.output).toMatchObject({ status: 'approved' });
+    const approved = readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8');
+    expect(approved).toContain('## Conditions of approval');
+    expect(approved).toContain('- AC1. Settle M1 in the code');
+    expect(approved).toContain('- AC2. Every serious finding the plan\'s review left open is settled in the code: after round 2 these remain: M1');
+  });
+  test('a plain approval of a clean plan adds no conditions', () => {
+    const { artifacts } = run('small', 'auto');
+    expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
+  });
   test('a spec change passes through without execution data', () => {
     const dir = scratch();
     const result = runScript(

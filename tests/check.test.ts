@@ -194,6 +194,18 @@ describe('requirements coverage', () => {
     };
     expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('AE2') });
   });
+  test('a condition the person approved the plan on is required like a requirement', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'check'), { recursive: true });
+    writeFileSync(join(artifacts, 'doc.md'), '- R1. Resets.\n\n## Conditions of approval\n\n- AC1. Settle M1 in the code\n');
+    const inputs = {
+      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
+      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
+      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }] }),
+      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
+    };
+    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('AC1') });
+  });
   test('a requirements check that skips a requirement of the document is run again', () => {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'check'), { recursive: true });

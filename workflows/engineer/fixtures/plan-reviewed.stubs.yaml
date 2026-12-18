@@ -1,7 +1,9 @@
 # A large plan: revmux reviews it once and finds problems, the planner fixes them and Codex checks
 # that fix (a dry run plays one round), then the person stops. Nothing is built.
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: "" }
+start: { base: abc123, has_spec: false, spec_approved: false, task_key: "", adopted: false }
+research__saved: { adopted: false, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "fallback" }
 research__research: { kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
+research__result: { adopted: false, kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
 plan__context: { size: large }
 plan__plan-large: { status: planned, reason: "" }
 plan__planned: { status: planned, reason: "" }

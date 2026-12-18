@@ -2,18 +2,41 @@ name: engineer-research
 description: |
   Building block of Engineering; not for a standalone run. Researches the codebase for the
   task, writes research.md and classifies the task: kind, size (small / medium / large), UI or
-  not, and whether the input is enough to plan without a specification.
+  not, and whether the input is enough to plan without a specification. A run that goes on from
+  an earlier one reuses that run's research instead.
 
 provider: claude
 
 inputs:
   task: { required: true, description: The task text. }
+  adopted: { default: "false", description: "true when the run goes on from an earlier run's approved plan." }
 
-returns: research
+returns: result
 
 nodes:
+  - id: saved
+    display: { label: "Research of the earlier run" }
+    script: saved
+    runtime: bun
+    with:
+      adopted: $INPUTS.adopted
+    output_format: &research
+      type: object
+      additionalProperties: false
+      properties:
+        adopted: { type: boolean }
+        kind: { type: string, enum: [bug, feature, tech] }
+        size: { type: string, enum: [small, medium, large] }
+        ui: { type: boolean }
+        enough: { type: boolean }
+        missing: { type: string }
+        summary: { type: string }
+      required: [adopted, kind, size, ui, enough, missing, summary]
+
   - id: research
     display: { label: "Codebase research" }
+    depends_on: [saved]
+    when: "$saved.output.adopted == 'false'"
     command: research
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
@@ -29,3 +52,14 @@ nodes:
         missing: { type: string }
         summary: { type: string }
       required: [kind, size, ui, enough, missing, summary]
+
+  - id: result
+    display: { label: "Research result" }
+    depends_on: [saved, research]
+    trigger_rule: none_failed_min_one_success
+    script: result
+    runtime: bun
+    with:
+      found: { from: $research.output, if_skipped: null }
+      saved: $saved.output
+    output_format: *research

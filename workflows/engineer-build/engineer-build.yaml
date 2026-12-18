@@ -112,11 +112,12 @@ nodes:
 
         # The unit's first review is a full revmux review of all its commits. A blind second one
         # would find new things elsewhere instead of confirming the fixes: after a fix, Codex
-        # checks the fix only, against the findings it had to settle.
+        # checks the fix only, against the findings it had to settle. Both run after the
+        # project's checks, also when they failed, so the next fix gets everything at once.
         - id: review
           display: { label: "Review (revmux)" }
-          depends_on: [verify]
-          when: "$verify.output.passed == 'true' && $pick.output.since == ''"
+          depends_on: [implement, verify]
+          when: "$implement.output.status == 'complete' && $pick.output.since == ''"
           script: revmux
           runtime: bun
           timeout: 3600000
@@ -125,7 +126,7 @@ nodes:
             profile: focused
             base: $INPUTS.base
             scope: "Review only the changes of unit $pick.output.unit ($pick.output.title) of the plan in context/doc.md. Diff command: git diff $pick.output.start HEAD"
-            goal: "Unit $pick.output.unit of the plan in context/doc.md, built to its requirements and verification contract."
+            goal: "Unit $pick.output.unit of the plan in context/doc.md, built to its requirements, the conditions of approval (AC-IDs) that touch it and its verification contract."
             context_files: doc.md
           output_format:
             type: object
@@ -143,8 +144,8 @@ nodes:
 
         - id: fix-check
           display: { label: "Check of the fix (Codex)" }
-          depends_on: [verify]
-          when: "$verify.output.passed == 'true' && $pick.output.since != ''"
+          depends_on: [implement, verify]
+          when: "$implement.output.status == 'complete' && $pick.output.since != ''"
           command: fix-check
           provider: codex
           effort: high

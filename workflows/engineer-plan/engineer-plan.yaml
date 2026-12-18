@@ -400,7 +400,7 @@ nodes:
               $state.output.line
             form: select
             options:
-              - { id: approve, label: Approve, does: Implementation starts. }
+              - { id: approve, label: Approve, does: "Implementation starts. Text you add becomes conditions every unit meets." }
               - { id: reject, label: Request changes, does: "The planner makes your changes; Codex checks that change, and you see what changed." }
               - { id: stop, label: Stop, does: The run ends without code. }
 
