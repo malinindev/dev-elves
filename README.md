@@ -57,13 +57,22 @@ flowchart TD
 
 Нужны: `git`, Node 22+, [`gh`](https://cli.github.com) 2.99+ с входом, [Claude Code](https://claude.com/claude-code) 2.1.334+ и [Codex CLI](https://github.com/openai/codex) с входом, `jq`, `timeout` (на macOS: `brew install coreutils`).
 
-```bash
-# 1. Один раз на машину: Archon, Bun, revmux, Playwright MCP, Compound Engineering, пакет, скиллы
-git clone https://github.com/malinindev/engineering-workflows ~/.engineering-workflows
-~/.engineering-workflows/toolchain/setup.sh
+**1. Один раз на машину.** Ставит Archon, Bun, revmux, Playwright MCP, Compound Engineering, пакет и скиллы:
 
-# 2. Один раз на репозиторий продукта: регистрация в Archon и связки этапов
+```bash
+git clone https://github.com/malinindev/engineering-workflows ~/.engineering-workflows && ~/.engineering-workflows/toolchain/setup.sh
+```
+
+**2. Один раз на репозиторий продукта.** Регистрирует его в Archon и включает связки этапов. Замените путь на свой:
+
+```bash
 ~/.engineering-workflows/toolchain/setup.sh project ~/repos/my-product
+```
+
+**Обновление** — тот же скрипт после `git pull`, он ставит только то, что изменилось:
+
+```bash
+git -C ~/.engineering-workflows pull && ~/.engineering-workflows/toolchain/setup.sh
 ```
 
 Дальше — из Claude Code или Codex в репозитории продукта:
@@ -208,15 +217,15 @@ QA-агент не видит код. У него нет инструменто�
 
 ### Где смотреть результаты
 
-```bash
-archon workflow runs --item PPW-123                 # все запуски задачи
-archon workflow get <run-id>                         # итог и статус
-archon workflow artifacts <run-id>                   # файлы запуска
-archon workflow artifacts <run-id> doc.md            # спецификация с планом
-archon workflow artifacts <run-id> report.md         # отчёт
-archon workflow attention                            # что ждёт человека
-archon workflow resume <run-id>                      # продолжить после сбоя
-```
+| Команда | Что показывает |
+| --- | --- |
+| `archon workflow runs --item PPW-123` | Все запуски задачи |
+| `archon workflow get <run-id>` | Итог и статус |
+| `archon workflow artifacts <run-id>` | Файлы запуска |
+| `archon workflow artifacts <run-id> doc.md` | Спецификацию с планом |
+| `archon workflow artifacts <run-id> report.md` | Отчёт |
+| `archon workflow attention` | Что ждёт человека |
+| `archon workflow resume <run-id>` | Продолжает запуск после сбоя |
 
 Веб-консоль Archon (`archon serve`) показывает то же самое.
 
@@ -307,20 +316,28 @@ Discovery смотрит в аналитику, только если в зад�
 
 ## Запуск без скиллов
 
-Скиллы — тонкая обёртка над CLI Archon. То же самое руками:
+Скиллы — тонкая обёртка над CLI Archon. То же самое руками, из репозитория продукта.
+
+Баг или техзадача сразу в Engineering:
 
 ```bash
-archon workflow run malinindev/engineering-workflows:engineer --cwd . --item PPW-123 \
-  --input task="Итог показывает 36.666666 вместо 36.67" --detach --json
-
-archon workflow run malinindev/engineering-workflows:discovery --cwd . --item PPW-124 \
-  --input target=engineer --input task="Пользователи бросают длинные формы" --detach --json
-
-archon workflow wait --item PPW-124 --json          # ждать паузы или конца
-archon workflow approve <run-id> --occurrence <id> --detach
-archon workflow reject <run-id> "что поправить" --occurrence <id> --detach
-archon workflow respond <run-id> stop "причина" --occurrence <id> --detach
+archon workflow run malinindev/engineering-workflows:engineer --cwd . --item PPW-123 --input task="Итог показывает 36.666666 вместо 36.67" --detach --json
 ```
+
+Вся цепочка от Discovery до PR:
+
+```bash
+archon workflow run malinindev/engineering-workflows:discovery --cwd . --item PPW-124 --input target=engineer --input task="Пользователи бросают длинные формы" --detach --json
+```
+
+Дальше запуск ведётся этими командами:
+
+| Команда | Что делает |
+| --- | --- |
+| `archon workflow wait --item PPW-124 --json` | Ждёт паузы на согласование или конца |
+| `archon workflow approve <run-id> --occurrence <id> --detach` | Утверждает документ |
+| `archon workflow reject <run-id> "что поправить" --occurrence <id> --detach` | Просит правки |
+| `archon workflow respond <run-id> stop "причина" --occurrence <id> --detach` | Останавливает запуск |
 
 ## Устройство репозитория
 
@@ -366,15 +383,13 @@ Archon требует плоской раскладки пакета: `<workflow
 ## Разработка
 
 ```bash
-bun install
-toolchain/validate.sh    # типы, unit-тесты, archon validate, фикстуры, имена скиллов CE, marketplace
+bun install && toolchain/validate.sh
 ```
 
-`validate.sh` не вызывает моделей и запускается в CI на каждый PR. Живой прогон — в демо-проекте:
+`validate.sh` проверяет типы, unit-тесты, `archon validate`, фикстуры, имена скиллов CE и marketplace. Моделей он не вызывает и запускается в CI на каждый PR. Живой прогон — в демо-проекте:
 
 ```bash
-archon workflow run engineer --workflow-source ~/.engineering-workflows/workflows \
-  --cwd ~/repos/engineering-workflows-demo --item DEMO-1 --input task="…"
+archon workflow run engineer --workflow-source ~/.engineering-workflows/workflows --cwd ~/repos/engineering-workflows-demo --item DEMO-1 --input task="…"
 ```
 
 ## Ограничения
