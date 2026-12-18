@@ -23,9 +23,15 @@ export type Unit = {
   // the serious findings by ID that the check of the fix must settle.
   reviewed_sha: string | null;
   review: string;
-  serious: { id: string; title: string }[];
+  serious: { id: string; title: string; file?: string }[];
+  // Reviews in a row that could not complete: a reviewer or the review tool failed. Such a review
+  // costs no review round; past the limit the unit stops with that reason.
+  review_failures: number;
 };
-export type State = { units: Unit[]; blocked: string; token: string; applied: string[] };
+// A serious finding about documentation only, taken out of its unit: later units do not depend on
+// it, and the final check, which reviews the documents of the whole change, gets the list.
+export type Carried = { unit: string; id: string; title: string; file: string; report: string };
+export type State = { units: Unit[]; blocked: string; token: string; applied: string[]; carried: Carried[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const file = join(artifacts, 'build', 'state.json');
@@ -33,18 +39,26 @@ const file = join(artifacts, 'build', 'state.json');
 /** A unit's fields before its first round. A state an earlier pack version wrote lacks the later ones. */
 export const unitStart = (): Omit<Unit, 'id' | 'title' | 'depends_on' | 'status'> => ({
   start_sha: null, rounds: 0, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '',
-  reviewed_sha: null, review: '', serious: [],
+  reviewed_sha: null, review: '', serious: [], review_failures: 0,
 });
 
 export const exists = () => existsSync(file);
 export function read(): State {
-  const state = JSON.parse(readFileSync(file, 'utf8')) as State;
-  return { ...state, units: state.units.map(unit => ({ ...unitStart(), ...unit })) };
+  // A state an earlier pack version wrote lacks the fields added since.
+  const state = JSON.parse(readFileSync(file, 'utf8')) as Omit<State, 'carried'> & Partial<State>;
+  return { ...state, carried: state.carried ?? [], units: state.units.map(unit => ({ ...unitStart(), ...unit })) };
 }
+const replace = (path: string, text: string) => {
+  writeFileSync(`${path}.tmp`, text);
+  renameSync(`${path}.tmp`, path);
+};
 export function write(state: State) {
   mkdirSync(join(artifacts, 'build'), { recursive: true });
-  writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2));
-  renameSync(`${file}.tmp`, file);
+  // The final check's code review reads the carried findings from here. Written before the state:
+  // an iteration the state does not have yet is applied again, and the list is written with it.
+  const carried = state.carried.map(f => `### ${f.id} (${f.unit}): ${f.title}\n\n- Where: ${f.file}\n- Report: ${f.report}\n`);
+  replace(join(artifacts, 'build', 'carried.md'), carried.length ? carried.join('\n') : 'No findings carried from the build.\n');
+  replace(file, JSON.stringify(state, null, 2));
 }
 export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 

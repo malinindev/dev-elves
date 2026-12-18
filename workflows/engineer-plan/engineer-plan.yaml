@@ -178,6 +178,8 @@ nodes:
           command: fix-check
           provider: codex
           effort: high
+          # The check changes no file, so a failed attempt of any kind is safe to repeat.
+          retry: { max_attempts: 2, on_error: all }
           with:
             subject: "the technical plan, revised after its review"
             findings: $fix-round.output.report

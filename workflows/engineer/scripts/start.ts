@@ -69,7 +69,7 @@ function adopt() {
   const file = join(artifacts, 'build', 'state.json');
   if (!existsSync(file)) return;
   const state = JSON.parse(readFileSync(file, 'utf8')) as State;
-  const fresh = { status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'retry', findings: '', review: '', serious: [] };
+  const fresh = { status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'retry', findings: '', review: '', serious: [], review_failures: 0 };
   const finished = state.units.every(u => u.status === 'done');
   for (const unit of state.units.filter(u => u.status === 'blocked')) {
     const why = `The earlier run stopped here: ${state.blocked}. A person continued it${note ? ` with this note: ${note}` : ''}.`;
