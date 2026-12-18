@@ -22,7 +22,10 @@ text it touches and around it, starting with `AGENTS.md`.
    otherwise.
 2. Report the problems the fix brought in or left in what it touched. Severity: `critical` when it
    cannot work, breaks something users rely on or loses data; `major` for a real gap to close
-   before going on; `minor` when it is worth fixing but changes nothing.
+   before going on; `minor` when it is worth fixing but changes nothing. In a plan, `major` means
+   fixing it changes the plan's structure (units, their order, delivery slices, interfaces,
+   requirements); a code-level mistake the build's linter, types or tests catch on the unit's
+   first run is `minor`.
 3. When the fix changes an interface or contract, stored data or security, or rewrites most of
    what it touches, check beyond the diff: everything that depends on it in the plan and the code.
 
