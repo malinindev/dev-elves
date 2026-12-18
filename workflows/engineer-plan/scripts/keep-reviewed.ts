@@ -9,4 +9,4 @@ const document = join(artifacts, 'doc.md');
 const kept = join(artifacts, 'plan', `before-fix-${input('round')}.md`);
 mkdirSync(join(artifacts, 'plan'), { recursive: true });
 if (!existsSync(kept)) copyFileSync(document, kept);
-emit({ diff: `\`git diff --no-index ${kept} ${document}\`` });
+emit({ diff: `\`git diff --no-index '${kept}' '${document}'\`` });

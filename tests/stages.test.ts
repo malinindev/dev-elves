@@ -175,8 +175,11 @@ describe('plan review state at approval', () => {
     expect(line([noted])).toMatchObject({ clean: true, line: expect.stringContaining('2 minor notes, read them for questions to you: /r/01/findings.md') });
   });
   test('review findings the planner fixed and Codex checked clean', () => {
-    const checked = verdict(1, 'completed', { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', round: 2 });
-    expect(line([flawed, checked])).toMatchObject({ clean: true, line: expect.stringContaining('the planner fixed them and Codex checked the fix') });
+    const checked = verdict(1, 'completed', { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', minor: 1, round: 2 });
+    const state = line([flawed, checked]);
+    expect(state?.clean).toBe(true);
+    expect(String(state?.line)).toContain('the planner fixed them and Codex checked the fix');
+    expect(String(state?.line)).toContain('The last check left 1 minor notes: /p/fix-check-2.md');
   });
   test('what stays open after the last round is named', () => {
     const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
@@ -218,7 +221,7 @@ describe('the verdict on a check of the planner\'s fix', () => {
 
   test('clean only when every serious finding is settled and nothing serious is new', () => {
     const settled = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'U3 creates it' }, { id: 'adversarial-2', status: 'justified', evidence: 'feature flag' }], findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
-    expect(verdict(settled).output).toMatchObject({ clean: true, done: true, serious: '[]', round: 2 });
+    expect(verdict(settled).output).toMatchObject({ clean: true, done: true, serious: '[]', minor: 1, round: 2 });
   });
   test('a finding the check skipped stays open, and new serious findings get IDs for the next round', () => {
     const partial = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }], findings: [{ severity: 'major', issue: 'U5 now runs first', fix: 'reorder' }] };
@@ -234,7 +237,9 @@ describe('the verdict on a check of the planner\'s fix', () => {
   });
   test('a finding the check also called open, or settled without evidence, stays open', () => {
     const torn = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }, { id: 'grounding-1', status: 'open', evidence: 'U3 still reads it' }, { id: 'adversarial-2', status: 'justified', evidence: ' ' }], findings: [] };
-    expect(JSON.parse(String(verdict(torn).output?.serious))).toEqual(JSON.parse(given));
+    const { output } = verdict(torn);
+    expect(JSON.parse(String(output?.serious))).toEqual(JSON.parse(given));
+    expect(readFileSync(String(output?.report), 'utf8')).toContain('Still open after the fix. U3 still reads it');
   });
 });
 
@@ -247,7 +252,7 @@ describe('the plan before a fix', () => {
     const again = runScript('engineer-plan/scripts/keep-reviewed.ts', { round: '2' }, { artifacts }).output;
     expect(again).toEqual(first);
     expect(readFileSync(join(artifacts, 'plan', 'before-fix-2.md'), 'utf8')).toBe('reviewed');
-    expect(String(first?.diff)).toContain(`${join(artifacts, 'plan', 'before-fix-2.md')} ${join(artifacts, 'doc.md')}`);
+    expect(String(first?.diff)).toContain(`'${join(artifacts, 'plan', 'before-fix-2.md')}' '${join(artifacts, 'doc.md')}'`);
   });
 });
 

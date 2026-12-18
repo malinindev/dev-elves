@@ -19,7 +19,10 @@ export function judgeFix(given: Serious[], check: FixCheck, round: number, repor
   const open = given.filter(f => !settled(f.id));
   const found = check.findings.map((f, i) => ({ ...f, id: `C${round}-${i + 1}` }));
   const serious = [...open, ...found.filter(f => f.severity !== 'minor').map(f => ({ id: f.id, title: f.issue }))];
-  const why = (id: string) => check.resolved.find(d => d.id === id)?.evidence || 'The check gave no disposition.';
+  const why = (id: string) => {
+    const said = check.resolved.filter(d => d.id === id);
+    return (said.find(d => d.status === 'open') ?? said[0])?.evidence || 'The check gave no disposition.';
+  };
   const report = [
     ...open.map(f => `### OPEN ${f.id}: ${f.title}\n\nStill open after the fix. ${why(f.id)}\n`),
     ...found.map(f => `### ${f.severity.toUpperCase()} ${f.id}: ${f.issue}\n\nFix: ${f.fix}\n`),

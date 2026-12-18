@@ -9,4 +9,4 @@ const report = join(process.env.ARTIFACTS_DIR ?? '', 'plan', `fix-check-${round}
 const given = JSON.parse(input('serious') || '[]') as Serious[];
 const verdict = judgeFix(given, JSON.parse(input('check')) as FixCheck, round, report);
 const done = verdict.clean || round >= (Number(input('review_rounds')) || 3);
-emit({ clean: verdict.clean, done, report, serious: JSON.stringify(verdict.serious), round });
+emit({ clean: verdict.clean, done, report, serious: JSON.stringify(verdict.serious), minor: verdict.minor, round });

@@ -10,7 +10,7 @@ fix-round: { report: "/r/01/findings.md", serious: '[{"id":"grounding-1","title"
 fix-snapshot: { diff: "`git diff --no-index /a/plan/before-fix-2.md /a/doc.md`" }
 fix: "stub: grounding-1 fixed"
 fix-check: { resolved: [{ id: grounding-1, status: fixed, evidence: "U2 creates the table" }], findings: [] }
-fix-verdict: { clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", round: 2 }
+fix-verdict: { clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", minor: 0, round: 2 }
 plan__review-state: { reviewed: true, clean: true, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
 snapshot: { revision: false }
 changes: { line: "" }

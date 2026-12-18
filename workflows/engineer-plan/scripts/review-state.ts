@@ -21,10 +21,13 @@ function reviewState(): State {
     const notes = Number(review.minor) > 0 ? `nothing serious; ${review.minor} minor notes, read them for questions to you: ${review.report}` : 'clean.';
     return { reviewed: true, clean: true, line: `${name}: ${notes}` };
   }
-  const found = `${name} found ${review.blocking} critical or major problems`;
+  const found = `${name} found ${review.blocking} critical or major problem${review.blocking === 1 ? '' : 's'}`;
   const verdict = lastOutput('fix-verdict');
   if (!verdict) return { reviewed: true, clean: false, line: `${found}; the review_rounds setting allows no fix: ${review.report}` };
-  if (verdict.clean === true) return { reviewed: true, clean: true, line: `${found}; the planner fixed them and Codex checked the fix: nothing serious remains.` };
+  if (verdict.clean === true) {
+    const notes = Number(verdict.minor) > 0 ? ` The last check left ${verdict.minor} minor notes: ${verdict.report}` : '';
+    return { reviewed: true, clean: true, line: `${found}; the planner fixed them and Codex checked the fix: nothing serious remains.${notes}` };
+  }
   return { reviewed: true, clean: false, line: `${found}; after round ${verdict.round} these remain: ${titles(verdict.serious)} (${verdict.report})` };
 }
 

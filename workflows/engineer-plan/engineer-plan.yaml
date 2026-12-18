@@ -226,8 +226,9 @@ nodes:
               done: { type: boolean }
               report: { type: string }
               serious: { type: string }
+              minor: { type: number }
               round: { type: number }
-            required: [clean, done, report, serious, round]
+            required: [clean, done, report, serious, minor, round]
 
   - id: review-state
     display: { label: "Plan review state" }
