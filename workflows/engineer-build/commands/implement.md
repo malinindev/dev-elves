@@ -14,19 +14,26 @@ unit only:
 - Mode `implement`: `mode:return-to-caller Implement unit $pick.output.unit ("$pick.output.title") of the plan at $ARTIFACTS_DIR/doc.md, and only that unit.`
 - Mode `fix`: `mode:return-to-caller Fix unit $pick.output.unit of the plan at $ARTIFACTS_DIR/doc.md. $pick.output.findings`
   Fix every critical and major finding, and minor ones when cheap. When you are sure a finding is
-  wrong, leave the code and say why in `summary`. Before changing anything, note
-  `git rev-parse HEAD`; before returning, read `git diff <that commit> HEAD` and answer every
-  critical and major finding by its ID in `summary`: the file and change that settle it, or why you
-  kept it. Each answer must match the diff: a finding about the code is not settled by a test
-  alone, and a commit message names only what its diff contains.
-  When a finding says a test cannot catch the bug, prove the new test the way the reviewer checked
-  it (the finding says how, such as removing the guards): break the guarded code, run the test and
-  see it fail for that reason, then restore the code. Say in `summary` what you broke and how the
-  test failed; a test you did not see fail that way does not settle the finding.
+  wrong, leave the code and say why in `summary`.
 - Mode `retry`: the previous attempt was blocked, and this is how to go on (a decision of an
   independent reviewer, or a person's note when they continued a stopped run):
   `$pick.output.guidance`. Continue the unit with that guidance:
   `mode:return-to-caller Implement unit $pick.output.unit of the plan at $ARTIFACTS_DIR/doc.md following this decision: <the guidance>.`
+  Findings still open from earlier rounds, if any: $pick.output.findings
+
+The serious findings this round must settle, whatever the mode (JSON, `id` and `title`; `[]` when
+none): $pick.output.serious. A later check report marks one that is still open `OPEN`, without its
+severity. When there are any:
+
+- Before changing anything, note `git rev-parse HEAD`. Before returning, read
+  `git diff <that commit> HEAD` and answer each of them by its ID in `summary`: the file and change
+  that settle it, or why you kept it. Each answer must match the diff: a finding about the code is
+  not settled by a test alone, and a commit message names only what its diff contains.
+- When one says a test cannot catch the bug, prove the new test the way the reviewer checked it:
+  make the same change to the guarded code that the finding describes (such as removing the
+  guards), run the test and see it fail for that reason, then restore the code. Say in `summary`
+  what you broke and how the test failed; a test you did not see fail that way does not settle
+  the finding.
 
 Rules for this pipeline, on top of the skill's own:
 
