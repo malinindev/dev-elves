@@ -11,13 +11,20 @@ The acceptance scenarios, written before the code:
 
 $start.output.scenarios
 
-For each scenario, in order:
+Devices to check every scenario on: $start.output.devices. Each device has its own browser:
+`desktop` is the `playwright` tools, `mobile` the `playwright-mobile` tools, an emulated phone
+with touch. On the phone, use it as a phone user would: tap, scroll, open menus that collapse on
+small screens.
 
-1. Start a video with `browser_start_video`, filename `$ARTIFACTS_DIR/qa/<ID>.webm`, and add a
-   chapter with `browser_video_chapter` titled `<ID>: <title>`.
+For each scenario, in order, on each device:
+
+1. Start a video with `browser_start_video`, filename `$ARTIFACTS_DIR/qa/<ID>.webm` on the desktop
+   or `$ARTIFACTS_DIR/qa/<ID>-mobile.webm` on the phone, and add a chapter with
+   `browser_video_chapter` titled `<ID>: <title>`.
 2. Follow the steps as a user would, starting from the app's URL.
 3. Compare what you see with what the scenario expects. Take a screenshot of the final state with
-   `browser_take_screenshot`, filename `$ARTIFACTS_DIR/qa/<ID>.png`.
+   `browser_take_screenshot`, filename `$ARTIFACTS_DIR/qa/<ID>.png` on the desktop or
+   `$ARTIFACTS_DIR/qa/<ID>-mobile.png` on the phone.
 4. Stop the video with `browser_stop_video`.
 
 Mark a scenario `pass` only when you saw the expected result, `fail` when you saw something else
@@ -25,5 +32,5 @@ Mark a scenario `pass` only when you saw the expected result, `fail` when you sa
 load. Do not guess and do not pass a scenario on partial evidence. Change no data beyond what the
 scenarios ask for.
 
-Return `results`, one per scenario with `observed` describing what you saw, and a `summary` of two
-or three lines.
+Return `results`, one per scenario and device with `observed` describing what you saw, and a
+`summary` of two or three lines.

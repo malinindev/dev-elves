@@ -48,7 +48,8 @@ nodes:
         base: { type: string }
         has_spec: { type: boolean }
         spec_approved: { type: boolean }
-      required: [base, has_spec, spec_approved]
+        task_key: { type: string }
+      required: [base, has_spec, spec_approved, task_key]
 
   - id: research
     depends_on: [start]
@@ -82,6 +83,7 @@ nodes:
       task: $INPUTS.task
       base: $start.output.base
       ui: $research.output.ui
+      task_key: $start.output.task_key
 
   - id: finish
     display: { label: "Result" }

@@ -1,18 +1,22 @@
 // Turns the QA agent's answer into the report a person and the verdict read. A UI change passes
-// only when every acceptance scenario frozen at plan approval has a `pass`, matched by ID: a
-// missing, duplicated, failed or blocked scenario is not a pass.
+// only when every acceptance scenario frozen at plan approval has a `pass` on every device QA
+// checks, matched by ID: a missing, duplicated, failed or blocked check is not a pass.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
-type Result = { id: string; status: 'pass' | 'fail' | 'blocked'; observed: string };
+type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string };
 type Answer = { results: Result[]; summary: string } | null;
 
 const dir = join(process.env.ARTIFACTS_DIR ?? '', 'qa');
 const text = input('answer');
 const answer: Answer = text && text !== 'null' ? (JSON.parse(text) as Answer) : null;
 const problem = input('problem');
+const devices = input('devices').split(',').map(d => d.trim()).filter(Boolean);
 const report = join(dir, 'report.md');
+
+/** A check's evidence: `AE1.png` on the desktop, `AE1-mobile.png` on the phone. */
+const evidenceName = (id: string, device: string, ext: string) => `${id}${device === 'desktop' ? '' : `-${device}`}.${ext}`;
 
 if (problem) {
   writeFileSync(report, `# Blind QA\n\nQA did not run: ${problem}. ${input('error')}\n`);
@@ -23,19 +27,24 @@ if (problem) {
   // Scenarios frozen at plan approval stay expected even if the scenario file loses one.
   const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
   const current = [...readFileSync(join(dir, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim());
-  const expected = [...new Set([...(existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : []), ...current])];
-  const byId = new Map<string, Result[]>();
-  for (const result of answer.results) byId.set(result.id, [...(byId.get(result.id) ?? []), result]);
-  const gaps = expected.filter(id => byId.get(id)?.length !== 1 || byId.get(id)?.[0].status !== 'pass');
+  const ids = [...new Set([...(existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : []), ...current])];
+  const expected = ids.flatMap(id => (devices.length ? devices : ['desktop']).map(device => ({ id, device, key: `${id} (${device})` })));
+  const byKey = new Map<string, Result[]>();
+  for (const result of answer.results) {
+    const key = `${result.id} (${result.device})`;
+    byKey.set(key, [...(byKey.get(key) ?? []), result]);
+  }
+  const gaps = expected.filter(c => byKey.get(c.key)?.length !== 1 || byKey.get(c.key)?.[0].status !== 'pass');
   const evidence = existsSync(dir) ? readdirSync(dir).filter(f => /\.(webm|mp4|png)$/.test(f)) : [];
-  const lines = answer.results.map(r => `- **${r.id}: ${r.status.toUpperCase()}**. ${r.observed}`);
-  const missing = expected.filter(id => !byId.has(id)).map(id => `- **${id}: NOT CHECKED**`);
+  const lines = answer.results.map(r => `- **${r.id} (${r.device}): ${r.status.toUpperCase()}**. ${r.observed}`);
+  const missing = expected.filter(c => !byKey.has(c.key)).map(c => `- **${c.key}: NOT CHECKED**`);
   writeFileSync(report, `# Blind QA\n\n${answer.summary}\n\n${[...lines, ...missing].join('\n')}\n\nEvidence: ${evidence.join(', ') || 'none'}\n`);
   const failed = answer.results.filter(r => r.status !== 'pass');
-  // A pass needs this round's screenshot and video of the scenario.
-  const unproven = expected.filter(id => !evidence.includes(`${id}.png`) || !evidence.includes(`${id}.webm`));
+  // A pass needs this round's screenshot and video of the scenario on that device.
+  const unproven = expected.filter(c => !evidence.includes(evidenceName(c.id, c.device, 'png')) || !evidence.includes(evidenceName(c.id, c.device, 'webm')));
   const passed = expected.length > 0 && gaps.length === 0 && failed.length === 0 && unproven.length === 0;
-  const totals = `${expected.length - gaps.length} of ${expected.length} scenarios passed${unproven.length ? `; no screenshot or video for ${unproven.join(', ')}` : ''}.`;
+  const unit = devices.length > 1 ? 'checks (scenario × device)' : 'scenarios';
+  const totals = `${expected.length - gaps.length} of ${expected.length} ${unit} passed${unproven.length ? `; no screenshot or video for ${unproven.map(c => c.key).join(', ')}` : ''}.`;
   writeFileSync(report, readFileSync(report, 'utf8').replace('# Blind QA\n', `# Blind QA\n\n${totals}\n`));
   emit({ ran: true, passed, report, problem: passed ? '' : 'failed' });
 }

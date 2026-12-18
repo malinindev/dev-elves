@@ -1,5 +1,6 @@
 // The delivery round's result, checked against GitHub rather than against what the agents said:
-// as many pull requests as the plan has slices; every one open with green CI on its head; a stack
+// as many pull requests as the plan has slices; every one open, carrying the task key (when the
+// task has one) in its branch and title, with green CI on its head; a stack
 // is chained (the bottom on the base branch, each next one on the layer below, every layer adding
 // commits and contained in the layer above); the top head is the validated commit; the checkout
 // is clean. Code that moved means it must be validated again.
@@ -10,13 +11,14 @@ import { emit, input } from 'archon:script';
 
 type Pr = { url: string; base: string; head: string };
 type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
-type Remote = { state: string; headRefOid: string; headRefName: string; baseRefName: string; statusCheckRollup: Check[] };
+type Remote = { state: string; title: string; headRefOid: string; headRefName: string; baseRefName: string; statusCheckRollup: Check[] };
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const baseBranch = process.env.BASE_BRANCH ?? '';
 const read = <T>(file: string, fallback: T): T => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as T) : fallback);
 const prs = read<Pr[]>(join(artifacts, 'ship', 'prs.json'), []);
 const slices = read<unknown[]>(join(artifacts, 'plan', 'slices.json'), []);
 const checked = input('checked');
+const taskKey = input('task_key').toLowerCase();
 const published = JSON.parse(input('published')) as { status: string; pr_urls: string[]; single_fallback: boolean; note: string };
 const babysat = JSON.parse(input('babysat') || 'null') as { status: string; residuals: string } | null;
 const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | null;
@@ -24,7 +26,7 @@ const notes = [published.note, babysat?.residuals ?? '', evidence?.error ?? ''];
 
 const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
 const remote = prs.map(pr => {
-  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
+  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,title,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
   return view.status === 0 ? (JSON.parse(view.stdout) as Remote) : null;
 });
 const layers = remote.every(r => r !== null) ? (remote as Remote[]) : [];
@@ -45,6 +47,10 @@ function deliveryProblem(moved: () => boolean): string {
   const fellBack = planned > 1 && prs.length === 1 && published.single_fallback && input('stack') !== 'always';
   if (prs.length !== planned && !fellBack) return `the plan has ${planned} pull requests, ${prs.length} were published`;
   if (!layers.length || layers.some(l => l.state !== 'OPEN')) return `a pull request is not open or cannot be read: ${prs.map(p => p.url).join(', ')}`;
+  for (const layer of taskKey ? layers : []) {
+    if (!layer.headRefName.toLowerCase().includes(taskKey)) return `branch ${layer.headRefName} does not carry the task key ${taskKey}`;
+    if (!layer.title.toLowerCase().includes(taskKey)) return `the pull request "${layer.title}" does not carry the task key ${taskKey} in its title`;
+  }
   if (layers[0].baseRefName !== baseBranch) return `the bottom pull request targets ${layers[0].baseRefName}, not ${baseBranch}`;
   for (let i = 1; i < layers.length; i += 1) {
     if (layers[i].baseRefName !== layers[i - 1].headRefName) return `layer ${i + 1} targets ${layers[i].baseRefName}, not the layer below (${layers[i - 1].headRefName})`;

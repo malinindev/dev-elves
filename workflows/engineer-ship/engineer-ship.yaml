@@ -10,6 +10,7 @@ provider: claude
 inputs:
   checked: { required: true, description: The commit validation accepted. }
   base: { required: true, description: The commit the run started on. }
+  task_key: { required: true, description: "The tracker key branch names and PR titles carry; empty when there is none." }
 
 returns: result
 
@@ -102,6 +103,7 @@ nodes:
     with:
       checked: $INPUTS.checked
       stack: $INPUTS.stack
+      task_key: $INPUTS.task_key
       published: $publish.output
       evidence: { from: $evidence.output, if_skipped: null }
       babysat: { from: $babysit.output, if_skipped: null }

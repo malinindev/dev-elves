@@ -86,19 +86,32 @@ async function startApp(app: App, guard: string): Promise<{ url: string } | { er
   return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${readFileSync(logFile, 'utf8').slice(-3000)}` };
 }
 
+/** Browser servers for the QA agent, one per device: `playwright` (desktop), `playwright-mobile`. */
+function browsers(mcp: string, config: string): Record<string, { command: string; args: string[] }> | string {
+  const devices = input('devices').split(',').map(d => d.trim()).filter(Boolean);
+  const unknown = devices.filter(d => d !== 'desktop' && d !== 'mobile');
+  if (devices.length === 0 || unknown.length) return `qa_devices must list desktop, mobile or both, not "${input('devices')}"`;
+  return Object.fromEntries(devices.map(d => (d === 'desktop'
+    ? ['playwright', { command: mcp, args: ['--config', config] }]
+    : ['playwright-mobile', { command: mcp, args: ['--config', config, '--mobile'] }])));
+}
+
 async function start() {
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
   const apps = configuredApps();
-  if (typeof apps === 'string') return emit({ apps: '', scenarios, problem: 'not-configured', error: apps });
-  if (apps.length === 0) return emit({ apps: '', scenarios, problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' });
-  if (!scenarios) return emit({ apps: '', scenarios, problem: 'no-scenarios', error: '' });
+  if (typeof apps === 'string') return emit({ apps: '', devices: '', scenarios, problem: 'not-configured', error: apps });
+  if (apps.length === 0) return emit({ apps: '', devices: '', scenarios, problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' });
+  if (!scenarios) return emit({ apps: '', devices: '', scenarios, problem: 'no-scenarios', error: '' });
 
   const mcp = Bun.which('playwright-mcp');
-  if (!mcp) return emit({ apps: '', scenarios, problem: 'tool-missing', error: 'playwright-mcp is not installed on this machine: run toolchain/setup.sh' });
+  if (!mcp) return emit({ apps: '', devices: '', scenarios, problem: 'tool-missing', error: 'playwright-mcp is not installed on this machine: run toolchain/setup.sh' });
+  const config = join(dir, 'playwright.json');
+  const servers = browsers(mcp, config);
+  if (typeof servers === 'string') return emit({ apps: '', devices: '', scenarios, problem: 'not-configured', error: servers });
   // Archon does not end processes a finished node left behind, so each app ends itself after two
   // hours even if the run is cancelled before the stop step.
   const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
-  if (!guard) return emit({ apps: '', scenarios, problem: 'tool-missing', error: 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh' });
+  if (!guard) return emit({ apps: '', devices: '', scenarios, problem: 'tool-missing', error: 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh' });
 
   // Each round's evidence stands alone: an earlier round's recordings move aside.
   const earlier = readdirSync(dir).filter(f => /\.(webm|mp4|png|yml)$/.test(f));
@@ -113,12 +126,11 @@ async function start() {
     const started = await startApp(app, guard);
     if ('error' in started) {
       stopApp();
-      return emit({ apps: '', scenarios, problem: 'app-failed', error: started.error });
+      return emit({ apps: '', devices: '', scenarios, problem: 'app-failed', error: started.error });
     }
     running.push(apps.length === 1 ? started.url : `${app.name}: ${started.url}`);
   }
 
-  const config = join(dir, 'playwright.json');
   writeFileSync(config, JSON.stringify({
     // A tester can use the clipboard; headless Chromium refuses it unless granted.
     browser: {
@@ -131,8 +143,8 @@ async function start() {
     outputDir: dir,
     imageResponses: 'omit',
   }));
-  writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: { playwright: { command: mcp, args: ['--config', config] } } }));
-  emit({ apps: running.join('\n'), scenarios, problem: '', error: '' });
+  writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: servers }));
+  emit({ apps: running.join('\n'), devices: Object.keys(servers).map(s => (s === 'playwright' ? 'desktop' : 'mobile')).join(','), scenarios, problem: '', error: '' });
 }
 
 await start();

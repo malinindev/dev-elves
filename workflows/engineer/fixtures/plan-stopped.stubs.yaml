@@ -1,5 +1,5 @@
 # The person stops at the plan: nothing is built.
-start: { base: abc123, has_spec: false, spec_approved: false }
+start: { base: abc123, has_spec: false, spec_approved: false, task_key: "" }
 research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
 plan__context: { size: small }
 plan__plan-small: { status: planned, reason: "" }

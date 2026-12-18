@@ -41,6 +41,13 @@ inputs:
     default: "/"
     section: QA
     description: The path QA waits for before it starts, relative to the app's URL.
+  qa_devices:
+    type: list
+    default: desktop
+    section: QA
+    description: >-
+      Devices blind QA checks every scenario on: desktop, mobile (an emulated phone with touch and
+      a mobile user agent), or both.
   qa_apps:
     default: ""
     section: QA
@@ -120,6 +127,7 @@ bindings:
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
+      qa_devices: { input: qa_devices }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -142,6 +150,7 @@ bindings:
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
+      qa_devices: { input: qa_devices }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -166,6 +175,7 @@ bindings:
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
+      qa_devices: { input: qa_devices }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -190,3 +200,4 @@ bindings:
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
+      qa_devices: { input: qa_devices }

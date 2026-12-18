@@ -48,8 +48,10 @@ Settings:
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
-  one. Say what else the app needs to work in a browser, such as a backend or emulators, and put
-  starting it in the command when the project has a command for that.
+  one. Say what else the app needs to work in a browser, such as a backend or emulators. When the
+  project starts that separately (for example with its dev command), do not start it in the QA
+  command: tell the user it must be running during a task, and that such tasks then run one at a
+  time, since they share it.
   - One app: `qa_start_command`, and `qa_ready_path` only when it does not answer at `/`.
   - Several apps: `qa_apps` instead, a YAML list in a block string:
 
@@ -65,6 +67,8 @@ Settings:
     ```
 
     QA starts the apps whose `paths` the change touches, or all of them when it touches none.
+- `qa_devices`: `desktop,mobile` when the project's docs require the mobile version to work (an
+  emulated phone checks every scenario too); otherwise leave it out, and QA checks the desktop.
 
 Checkout setup, in this shape (both keys are lists):
 

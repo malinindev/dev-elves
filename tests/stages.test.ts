@@ -177,19 +177,19 @@ describe('blind QA result', () => {
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
     for (const id of screenshots) writeFileSync(join(artifacts, 'qa', `${id}.png`), 'png');
     for (const id of videos) writeFileSync(join(artifacts, 'qa', `${id}.webm`), 'webm');
-    return runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
+    return runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', devices: 'desktop', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
   }
   test('passes when every scenario passed', () => {
-    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }])).toMatchObject({ passed: true });
+    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ passed: true });
   });
   test('a missing scenario is not a pass', () => {
-    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }])).toMatchObject({ passed: false });
+    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ passed: false });
   });
   test('a pass without a screenshot is not a pass', () => {
-    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }], undefined, ['AE1'])).toMatchObject({ passed: false });
+    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }], undefined, ['AE1'])).toMatchObject({ passed: false });
   });
   test('a pass without a video is not a pass', () => {
-    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }], undefined, ['AE1', 'AE2'], ['AE1'])).toMatchObject({ passed: false });
+    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }], undefined, ['AE1', 'AE2'], ['AE1'])).toMatchObject({ passed: false });
   });
   test('a scenario frozen at plan approval stays required after the scenario file loses it', () => {
     const artifacts = join(scratch(), 'artifacts');
@@ -198,11 +198,21 @@ describe('blind QA result', () => {
     writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(['AE1', 'AE2']));
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
     for (const file of ['AE1.png', 'AE1.webm']) writeFileSync(join(artifacts, 'qa', file), 'x');
-    const answer = JSON.stringify({ results: [{ id: 'AE1', status: 'pass', observed: '' }], summary: 's' });
-    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', answer }, { artifacts }).output).toMatchObject({ passed: false });
+    const answer = JSON.stringify({ results: [{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }], summary: 's' });
+    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', devices: 'desktop', answer }, { artifacts }).output).toMatchObject({ passed: false });
+  });
+  test('with a phone, every scenario needs a pass and evidence on both devices', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    for (const file of ['AE1.png', 'AE1.webm', 'AE1-mobile.png', 'AE1-mobile.webm']) writeFileSync(join(artifacts, 'qa', file), 'x');
+    const finish = (results: unknown[]) => runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', devices: 'desktop,mobile', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
+    const desktop = { id: 'AE1', device: 'desktop', status: 'pass', observed: '' };
+    expect(finish([desktop])).toMatchObject({ passed: false });
+    expect(finish([desktop, { ...desktop, device: 'mobile' }])).toMatchObject({ passed: true });
   });
   test('an extra failed result is not a pass', () => {
-    expect(finish([{ id: 'AE1', status: 'pass', observed: '' }, { id: 'AE2', status: 'pass', observed: '' }, { id: 'X', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
+    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }, { id: 'X', device: 'desktop', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
   });
 });
 
@@ -248,7 +258,7 @@ describe('delivery verified against GitHub', () => {
       for (let c = 0; c < layer.commits; c += 1) sh(work, 'commit', '-q', '--allow-empty', '-m', `${layer.branch} ${c}`);
       sh(work, 'push', '-q', 'origin', layer.branch);
       const url = `https://github.com/o/r/pull/${i + 1}`;
-      writeFileSync(join(gh, `${i + 1}.json`), JSON.stringify({ state: 'OPEN', headRefOid: sh(work, 'rev-parse', 'HEAD'), headRefName: layer.branch, baseRefName: base, statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }] }));
+      writeFileSync(join(gh, `${i + 1}.json`), JSON.stringify({ state: 'OPEN', title: `PDF-7: ${layer.branch}`, headRefOid: sh(work, 'rev-parse', 'HEAD'), headRefName: layer.branch, baseRefName: base, statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }] }));
       prs.push({ url, base, head: layer.branch });
       base = layer.branch;
     });
@@ -259,13 +269,14 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(artifacts, 'ship', 'prs.json'), JSON.stringify(prs));
     return { work, gh, artifacts, prs, head: sh(work, 'rev-parse', 'HEAD') };
   }
-  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head) {
+  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head, taskKey = '') {
     writeFileSync(join(s.artifacts, 'plan', 'slices.json'), JSON.stringify(Array.from({ length: slices }, (_, i) => ({ name: `s${i}`, units: [`U${i}`] }))));
     return runScript(
       'engineer-ship/scripts/result.ts',
       {
         checked,
         stack: 'auto',
+        task_key: taskKey,
         published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: fallback, note: '' }),
         babysat: JSON.stringify({ status: 'ready', residuals: '' }),
         evidence: 'null',
@@ -301,6 +312,10 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace(/"statusCheckRollup":\[.*\]/, '"statusCheckRollup":[]'));
     expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
   });
+  test('with a task key, every branch and title must carry it', () => {
+    expect(deliver(stack([{ branch: 'feature/pdf-7-split', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'ready' });
+    expect(deliver(stack([{ branch: 'archon/task-engineer-1', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'failed' });
+  });
   test('a layer with red CI fails', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     const file = join(s.gh, '1.json');
@@ -312,7 +327,7 @@ describe('delivery verified against GitHub', () => {
 describe('blind QA starts the apps the change touches', () => {
   const server = `node -e "require('http').createServer((q, r) => r.end('ok')).listen(process.env.PORT)"`;
   const apps = `- name: shop\n  paths: [apps/shop/]\n  start: ${server}\n- name: admin\n  paths: [apps/admin/]\n  start: ${server}\n`;
-  function qaStart(changed: string, qaApps: string) {
+  function qaStart(changed: string, qaApps: string, devices = 'desktop') {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const sh = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
@@ -329,7 +344,7 @@ describe('blind QA starts the apps the change touches', () => {
     mkdirSync(bin);
     writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
     const env = { PATH: `${bin}:${process.env.PATH}` };
-    const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, base }, { artifacts, cwd: dir, env }).output;
+    const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, devices, base }, { artifacts, cwd: dir, env }).output;
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
     return started;
   }
@@ -342,6 +357,10 @@ describe('blind QA starts the apps the change touches', () => {
   test('every app when the change is in shared code', () => {
     const started = qaStart('packages/ui/button.js', apps);
     expect(String(started?.apps).split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);
+  });
+  test('a phone gets its own browser', () => {
+    expect(qaStart('apps/shop/page.js', apps, 'desktop, mobile')).toMatchObject({ problem: '', devices: 'desktop,mobile' });
+    expect(qaStart('apps/shop/page.js', apps, 'tablet')).toMatchObject({ problem: 'not-configured' });
   });
   test('a malformed app list is a configuration problem', () => {
     expect(qaStart('apps/shop/page.js', '- name: shop\n  start: x\n')).toMatchObject({ problem: 'not-configured' });

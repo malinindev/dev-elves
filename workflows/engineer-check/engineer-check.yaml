@@ -13,6 +13,7 @@ inputs:
   task: { required: true, description: The task text. }
   base: { required: true, description: The commit the run started on. }
   ui: { required: true, description: "true when the change touches UI." }
+  task_key: { required: true, description: "The tracker key branch names and PR titles carry; empty when there is none." }
 
 returns: result
 
@@ -248,6 +249,7 @@ nodes:
           with:
             checked: $snapshot.output.sha
             base: $INPUTS.base
+            task_key: $INPUTS.task_key
 
         - id: round
           display: { label: "Next round" }

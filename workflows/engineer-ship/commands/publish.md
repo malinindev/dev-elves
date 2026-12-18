@@ -6,6 +6,20 @@ answers questions during this step.
   the stack first; an empty list means one pull request.
 - Already published: `$ARTIFACTS_DIR/ship/prs.json`, when it exists.
 - Blind QA report, when it exists: `$ARTIFACTS_DIR/qa/report.md`.
+- Task key: `$INPUTS.task_key` (empty when the task has none).
+
+## Branch names and titles, when the task key is set
+
+The project's tooling may read the key from them, such as its release automation.
+
+- Name every pull request branch by the project's branch-naming rule (its `AGENTS.md`,
+  `CONTRIBUTING.md` or docs), with the key in lower case. With no rule:
+  `<type>/<key in lower case>-<two or three words>`, such as `feature/pdf-123-split-line`. A stack
+  names each layer the same way, one per slice.
+- This checkout is on a branch Archon named. Before the first push, move the work to the new
+  name with `git switch -c <name>`, and push that branch.
+- Put the key in every pull request title the way the base branch's history does
+  (`git log --oneline -20 origin/$BASE_BRANCH`); with no pattern there, `<KEY>: <title>`.
 
 ## First publish (no `prs.json` yet)
 

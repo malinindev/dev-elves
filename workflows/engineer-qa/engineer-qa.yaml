@@ -22,16 +22,18 @@ nodes:
       command: $INPUTS.qa_start_command
       ready_path: $INPUTS.qa_ready_path
       apps: $INPUTS.qa_apps
+      devices: $INPUTS.qa_devices
       base: $INPUTS.base
     output_format:
       type: object
       additionalProperties: false
       properties:
         apps: { type: string }
+        devices: { type: string }
         scenarios: { type: string }
         problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed] }
         error: { type: string }
-      required: [apps, scenarios, problem, error]
+      required: [apps, devices, scenarios, problem, error]
 
   - id: qa
     display: { label: "Blind QA" }
@@ -47,6 +49,11 @@ nodes:
       - mcp__playwright__browser_annotate
       - mcp__playwright__browser_start_recording
       - mcp__playwright__browser_stop_recording
+      - mcp__playwright-mobile__browser_run_code_unsafe
+      - mcp__playwright-mobile__browser_file_upload
+      - mcp__playwright-mobile__browser_annotate
+      - mcp__playwright-mobile__browser_start_recording
+      - mcp__playwright-mobile__browser_stop_recording
     mcp: { path: .ew-qa-mcp.json, optional: true }
     idle_timeout: 600000
     output_format:
@@ -60,9 +67,10 @@ nodes:
             additionalProperties: false
             properties:
               id: { type: string }
+              device: { type: string, enum: [desktop, mobile] }
               status: { type: string, enum: [pass, fail, blocked] }
               observed: { type: string }
-            required: [id, status, observed]
+            required: [id, device, status, observed]
         summary: { type: string }
       required: [results, summary]
 
@@ -80,6 +88,7 @@ nodes:
     runtime: bun
     with:
       problem: { from: $start.output.problem, if_skipped: "" }
+      devices: { from: $start.output.devices, if_skipped: "" }
       error: { from: $start.output.error, if_skipped: "" }
       answer: { from: $qa.output, if_skipped: null }
     output_format:
