@@ -94,7 +94,12 @@ Keep the current run's ID; it changes when one stage starts the next.
      cause is fixed: start `engineer` again on the same item with `--adopt <runId>` added and
      `task` set to the user's note for the blocked unit. It keeps the approved plan, the
      checkout as it is and the units already done, and plans nothing again; a fix made outside
-     that branch (on the base branch) reaches it only when the note asks to merge it. Any other
+     that branch (on the base branch) reaches it only when the note asks to merge it. It also
+     keeps the settings copied into that checkout when it was made: compare
+     `.archon/packs/malinindev.engineering-workflows.yaml` there (the `working_path` of
+     `archon workflow get <runId> --json`) with `<repo>`'s, and pass each setting that differs
+     with `--input <name>=<value>`. A run that already opened pull
+     requests is not continued this way: the work goes on in those pull requests. Any other
      blocked run: after the cause is fixed, start the stage again on the same item. Stop
      following.
    - The run itself `failed` (no outcome): show the error from `archon workflow get <runId>`.

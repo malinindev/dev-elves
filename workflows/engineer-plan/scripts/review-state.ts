@@ -1,7 +1,7 @@
 // Where the plan's independent review stands, for the person at approval: the revmux review of
 // the plan and the checks of the planner's fixes after it, or none for a small plan. After their
-// request for changes, Codex's check of that change comes first, and a review that did not end
-// clean stays in view. A failed check never falls back to an earlier result. With approvals off,
+// request for changes, Codex's check of that change comes first, and what the review or an earlier
+// change left open stays in view. A failed check never falls back to an earlier result. With approvals off,
 // a review that did not end clean stops the run instead of reaching the code.
 import { emit } from 'archon:script';
 import { iteration, lastOutput, type NodeEntry, runsOf } from '../../.shared/outcomes.ts';
@@ -48,5 +48,7 @@ function changeState(rework: NodeEntry, before: State): State {
   return { reviewed: true, clean: false, open: true, line: `Codex found serious problems in your changes; ${after}: ${serious}${earlier}` };
 }
 
-const rework = runsOf('rework').filter(n => n.state === 'completed').at(-1);
-emit(rework ? changeState(rework, reviewState()) : reviewState());
+// Each request for changes builds on the state the person saw before it, so what an earlier change
+// left open stays open.
+const reworks = runsOf('rework').filter(n => n.state === 'completed');
+emit(reworks.reduce((before, rework) => changeState(rework, before), reviewState()));

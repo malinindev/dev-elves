@@ -50,8 +50,8 @@ Settings:
   and only the test files the task itself changed: the files from
   `git diff --name-only --diff-filter=d origin/$BASE_BRANCH...HEAD` (three dots: since the branch
   forked, so a test changed only on the base branch is not picked up) that are tests, passed to
-  the test runner; with none, skip the run. A failing `git diff` must fail the command, not run
-  nothing. Never a test
+  the test runner NUL-separated (`git diff -z` into `xargs -0 -r`); with none, skip the run. A
+  failing `git diff` must fail the command (`set -o pipefail`), not run nothing. Never a test
   run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
   shared module that is hundreds of slow tests, which time out under load and block the task
   for code it did not touch. The full suite is CI's, and delivery waits for CI.

@@ -24,7 +24,8 @@ const extracted = (lastOutput('extract') ?? lastOutput('extract-auto')) as Extra
  * units meet and the requirements check verifies.
  */
 function conditions() {
-  const text = input('decision') === 'approve' ? input('text').trim() : '';
+  // One line, so the person's text cannot end the section with a heading of its own.
+  const text = input('decision') === 'approve' ? input('text').trim().replace(/\s*\n\s*/g, ' ') : '';
   const seen = (lastOutput('state') ?? review) as { open: boolean; line: string } | null;
   const items = [text, seen?.open ? `Every serious finding the plan's review left open is settled in the code: ${seen.line}` : ''].filter(Boolean);
   if (items.length === 0) return;

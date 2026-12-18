@@ -117,6 +117,19 @@ describe('plan result', () => {
       expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
     }
   });
+  test('an approval text with headings of its own stays one condition inside the section', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# plan');
+    const review = JSON.stringify({ reviewed: true, clean: false, open: true, line: 'M1 remains' });
+    runScript(
+      'engineer-plan/scripts/result.ts',
+      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: 'Fix M1.\n\n## Notes\nAnd M2.', size: 'large', stack: 'never', review },
+      { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([])]) } },
+    );
+    const approved = readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8');
+    expect(approved).toContain('- AC1. Fix M1. ## Notes And M2.\n- AC2. Every serious finding');
+  });
   test('a plain approval of a clean plan adds no conditions', () => {
     const { artifacts } = run('small', 'auto');
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
@@ -238,6 +251,12 @@ describe('plan review state at approval', () => {
     expect(String(fixed?.line)).toContain('the planner fixed them');
     const unfixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'failed')]);
     expect(String(unfixed?.line)).toContain('fixing them failed');
+  });
+  test('what an earlier change left open stays open after a later clean change', () => {
+    const serious = { clean: false, findings: [{ severity: 'major', issue: 'U3 now runs before U2', fix: 'reorder' }] };
+    const state = line([reviewed, node('rework', 1, 'completed', {}), node('recheck', 1, 'completed', serious), node('repair', 1, 'failed'), node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', { clean: true, findings: [] })]);
+    expect(state).toMatchObject({ clean: false, open: true });
+    expect(String(state?.line)).toContain('U3 now runs before U2');
   });
   test('a clean check of a change keeps what the review left open in view', () => {
     const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
