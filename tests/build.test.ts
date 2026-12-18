@@ -159,6 +159,20 @@ describe('build loop state', () => {
 });
 
 describe('build loop edge cases', () => {
+  test('a state an earlier pack version wrote gets the fields units have now', () => {
+    const artifacts = setup();
+    // As the pack before v0.8.0 wrote it: no review fields on a unit that never ran.
+    const old = { id: 'U2', title: 'two', depends_on: ['U1'], status: 'pending', start_sha: null, rounds: 0, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '' };
+    writeJson(join(artifacts, 'build', 'state.json'), { units: [{ ...old, id: 'U1', depends_on: [], status: 'done' }, old], blocked: '', token: '', applied: [] });
+    const picked = pick(artifacts);
+    // Archon checks every field the pick's output_format requires.
+    const pickNode = readFileSync(join(import.meta.dir, '..', 'workflows', 'engineer-build', 'engineer-build.yaml'), 'utf8').split('- id: pick')[1] ?? '';
+    const required = /required: \[([^\]]+)\]/.exec(pickNode)?.[1].split(',').map(name => name.trim()) ?? [];
+    expect(required).toContain('review');
+    expect(Object.keys(picked ?? {}).sort()).toEqual(required.sort());
+    expect(picked).toMatchObject({ unit: 'U2', since: '', review: '', serious: '[]' });
+  });
+
   test('a dependency cycle blocks the build instead of looping', () => {
     const artifacts = setup([{ id: 'U1', title: 'a', depends_on: ['U2'] }, { id: 'U2', title: 'b', depends_on: ['U1'] }]);
     expect(pick(artifacts)).toMatchObject({ finished: true });
