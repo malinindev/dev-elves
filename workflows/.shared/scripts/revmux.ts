@@ -4,7 +4,7 @@
 // The pack's own profiles are laid on top.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
 
 type Finding = {
@@ -27,6 +27,7 @@ const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const root = join(artifacts, 'revmux');
 const tasksDir = join(root, 'tasks');
 const task = input('task');
+const SETUP_MS = 60 * 1000;
 const profile = input('profile');
 
 /** The review rules as of the start commit, with the pack's profiles on top, fresh for each round. */
@@ -34,18 +35,20 @@ function prepareConfig(): string {
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, 'config-'));
   const base = input('base');
-  const listed = spawnSync('git', ['ls-tree', '-d', base, '.revmux'], { encoding: 'utf8' });
+  const listed = spawnSync('git', ['ls-tree', '-d', base, '.revmux'], { encoding: 'utf8', timeout: SETUP_MS });
   if (listed.stdout.trim()) {
-    const archive = execFileSync('git', ['archive', '--format=tar', base, '.revmux']);
-    execFileSync('tar', ['-x', '-C', dir, '--strip-components=1'], { input: archive });
+    const archive = execFileSync('git', ['archive', '--format=tar', base, '.revmux'], { timeout: SETUP_MS });
+    execFileSync('tar', ['-x', '-C', dir, '--strip-components=1'], { input: archive, timeout: SETUP_MS });
   }
   cpSync(join(packDir(), '.shared', 'revmux'), dir, { recursive: true });
   return dir;
 }
 
 // The review node times out after an hour (`timeout:` in each workflow), which would fail the run.
-// The rounds stop themselves before that and report the review as incomplete instead.
+// The rounds stop themselves before that and report the review as incomplete instead. A retry
+// starts only with the time a review takes left; the setup of a round is quick and gets a limit.
 const deadline = Date.now() + 55 * 60 * 1000;
+const RETRY_MS = 10 * 60 * 1000;
 type Attempt = { dir: string; report: Report | null; error: string };
 
 /** One round. Any failure, of revmux or of writing its input, is returned as `error`, never thrown. */
@@ -56,6 +59,7 @@ function runRound(run: string, flags: string[] = []): Attempt {
     const created = JSON.parse(
       execFileSync('revmux', ['new', '--task', task, '--run', run, '--tasks-dir', tasksDir, '--config-dir', configDir], {
         encoding: 'utf8',
+        timeout: SETUP_MS,
       }),
     );
     dir = created.round_dir;
@@ -117,7 +121,8 @@ function toMarkdown(findings: Finding[]) {
 }
 
 // Rounds are numbered per task. A resumed run reviews in a new directory (revmux refuses to rerun
-// one), but only a review that wrote its findings counts against the review_rounds budget.
+// one), but only a review that completed and wrote its findings counts against the review_rounds
+// budget; an incomplete one writes `incomplete.md` instead.
 const taskDir = join(tasksDir, task);
 const entries = existsSync(taskDir) ? readdirSync(taskDir) : [];
 const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)).size;
@@ -127,17 +132,34 @@ const round = numbers(entries.filter(n => existsSync(join(taskDir, n, 'findings.
 // which groups verification by the reviewer that raised a finding: revmux names each directory
 // group's prompt file after its directories, and three deep ones exceed the file system's 255-byte
 // limit, which fails the same way on every attempt; reviewer names are short.
-let attempt = runRound(name);
-if (incomplete(attempt)) attempt = runRound(`${name}-retry`, ['--verify-group-by', 'source']);
+const first = runRound(name);
+let attempt = first;
+if (incomplete(first) && deadline - Date.now() >= RETRY_MS) attempt = runRound(`${name}-retry`, ['--verify-group-by', 'source']);
 const why = incomplete(attempt);
-
-const findings = attempt.report?.findings ?? [];
+// A retry that got no report keeps what the first attempt's reviewers found: a serious finding
+// from a review that did not complete still has to reach the person or the next fix.
+const reported = attempt.report ? attempt : first;
+const findings = reported.report?.findings ?? [];
 const blocking = findings.filter(f => f.severity === 'critical' || f.severity === 'major');
-mkdirSync(attempt.dir, { recursive: true });
-const reportPath = join(attempt.dir, 'findings.md');
+
+/** Writes the report into the round, or next to the rounds when the round cannot be written. */
+function writeReport(text: string): string {
+  const places = [join(attempt.dir, why ? 'incomplete.md' : 'findings.md'), join(root, `${task}-${basename(attempt.dir)}-${why ? 'incomplete' : 'findings'}.md`)];
+  for (const path of places) {
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+      return path;
+    } catch {
+      // The next place; with none left, the output still says the review did not complete.
+    }
+  }
+  return '';
+}
 const log = join(attempt.dir, 'stderr.log');
-const header = why ? `The review did not complete: ${why}.${existsSync(log) ? ` Its log: ${log}` : ''}\n\n` : '';
-writeFileSync(reportPath, header + toMarkdown(findings));
+const from = reported === attempt ? '' : ` The findings below are from the first attempt (${first.dir}).`;
+const header = why ? `The review did not complete: ${why}.${existsSync(log) ? ` Its log: ${log}` : ''}${from}\n\n` : '';
+const reportPath = writeReport(header + toMarkdown(findings));
 emit({
   complete: !why,
   clean: !why && blocking.length === 0,
