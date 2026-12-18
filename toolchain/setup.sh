@@ -2,7 +2,7 @@
 # Sets up engineering-workflows on this machine, or connects a product repository to it.
 #
 #   toolchain/setup.sh                   install or update everything on this machine
-#   toolchain/setup.sh project [<path>]  connect a product repository (default: current directory)
+#   toolchain/setup.sh project [<path>]  connect a product repository (/setup-repo runs this)
 #   toolchain/setup.sh check             report what is installed, change nothing
 #
 # Safe to rerun: each step does nothing when its tool is already at the pinned version.
@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACK_ID="malinindev/engineering-workflows/workflows"
 PACK_KEY="malinindev.engineering-workflows"
 BIN_DIR="${EW_BIN_DIR:-$HOME/.local/bin}"
-SKILLS=(discovery specify engineer feature)
+SKILLS=(setup-repo discovery specify engineer feature)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -130,7 +130,7 @@ link_skills() {
       ln -sfn "$ROOT/skills/$name" "$dir/$name"
     done
   done
-  say "Linked the launch skills: /discovery /specify /engineer /feature (Codex: \$discovery …)"
+  say "Linked the skills: /setup-repo /feature /discovery /specify /engineer (Codex: \$setup-repo …)"
 }
 
 report() {
@@ -159,17 +159,7 @@ connect_project() {
   archon project add "$repo" >/dev/null
   say "Registering the chain (Discovery -> Specification -> Engineering) for github.com/$slug"
   archon pack bindings "$PACK_KEY" --repo "github.com/$slug" --cwd "$repo" --apply
-  cat <<EOF
-
-Connected. Optional project settings go in $repo/.archon/packs/$PACK_KEY.yaml, committed:
-
-settings:
-  verify_command: <fast checks after each subtask, e.g. pnpm lint && pnpm test>
-  integration_command: <full checks before validation>
-  qa_start_command: <starts the app on \$PORT, for blind QA of UI changes>
-
-See README.md for every setting and the hooks.
-EOF
+  say "Connected $repo"
 }
 
 case "${1:-}" in
@@ -186,7 +176,7 @@ case "${1:-}" in
     link_skills
     say "Done"
     report
-    printf '\nNext: connect a product repository with  %s project <path>\n' "$0"
+    printf "\nNext: in a product repository, run /setup-repo in Claude Code (in Codex, \$setup-repo).\n"
     ;;
   *) die "usage: $0 [project [<path>] | check]" ;;
 esac

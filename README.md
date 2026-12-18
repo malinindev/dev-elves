@@ -57,25 +57,18 @@ flowchart TD
 
 Нужны: `git`, Node 22+, [`gh`](https://cli.github.com) 2.99+ с входом, [Claude Code](https://claude.com/claude-code) 2.1.334+ и [Codex CLI](https://github.com/openai/codex) с входом, `jq`, `timeout` (на macOS: `brew install coreutils`).
 
-**1. Один раз на машину.** Ставит Archon, Bun, revmux, Playwright MCP, Compound Engineering, пакет и скиллы:
+**1. Установка и обновление.** Одна команда в терминале. Ставит Archon, Bun, revmux, Playwright MCP, Compound Engineering, пакет и скиллы. Повторный запуск обновляет до последнего релиза:
 
 ```bash
-git clone https://github.com/malinindev/engineering-workflows ~/.engineering-workflows && ~/.engineering-workflows/toolchain/setup.sh
+curl -fsSL https://raw.githubusercontent.com/malinindev/engineering-workflows/main/install.sh | bash
 ```
 
-**2. Один раз на репозиторий продукта.** Регистрирует его в Archon и включает связки этапов. Замените путь на свой:
+**2. Настройка репозитория**, один раз: в Claude Code или Codex внутри репозитория продукта выполните `/setup-repo` (в Codex — `$setup-repo`). Скилл подключает репозиторий к Archon, находит в нём команды проверок и запуска приложения, показывает их и спрашивает, как сохранить:
 
-```bash
-~/.engineering-workflows/toolchain/setup.sh project ~/repos/my-product
-```
+- **только у себя** — работает сразу, в git ничего не попадает;
+- **PR для команды** — настройки появятся у всех после мержа.
 
-**Обновление** — тот же скрипт после `git pull`, он ставит только то, что изменилось:
-
-```bash
-git -C ~/.engineering-workflows pull && ~/.engineering-workflows/toolchain/setup.sh
-```
-
-Дальше — из Claude Code или Codex в репозитории продукта:
+Дальше — задачи, из Claude Code или Codex в репозитории продукта:
 
 | Команда | Что происходит |
 | --- | --- |
@@ -100,7 +93,7 @@ git -C ~/.engineering-workflows pull && ~/.engineering-workflows/toolchain/setup
 | [#14](https://github.com/malinindev/engineering-workflows-demo/pull/14) → [#15](https://github.com/malinindev/engineering-workflows-demo/pull/15) | Сложная задача с округлением. Три первых запуска честно остановились с `blocked`: проверка не пропускала код, который расходился с документом. После калибровки проверок четвёртый запуск сошёлся. Неверный приёмочный пример исправлен по согласованию с Codex и записан в отклонения. После пересборки стека код сдвинулся, и проверка прошла заново, прежде чем принять результат |
 | [#11](https://github.com/malinindev/engineering-workflows-demo/pull/11) → [#12](https://github.com/malinindev/engineering-workflows-demo/pull/12) | Стек после финальных доработок: план и выводы через навыки CE, сверка числа PR с планом и CI на каждом слое. Принято с первого круга, QA 6 из 6, к PR приложены видео и скриншот каждого сценария |
 
-Ещё проверено: `setup.sh` с нуля в пустом домашнем каталоге и подключение проекта, хуки на каждом событии, итог `blocked` при исчерпании кругов.
+Ещё проверено: установка одной командой с нуля в пустом домашнем каталоге, `/setup-repo` в новом репозитории, хуки на каждом событии, итог `blocked` при исчерпании кругов.
 
 ## Как это работает
 
@@ -164,7 +157,7 @@ unit only:
 
 ### Этапы и задача
 
-Задача — это **item** Archon с ключом, например `PPW-123`. Каждый этап — отдельный запуск на этом item. Итог этапа (бриф, спецификация) хранится в базе Archon как результат запуска. Следующий этап читает его оттуда (`result_of`) и стартует сам, по связке `run_ended`, которую `setup.sh project` регистрирует для репозитория.
+Задача — это **item** Archon с ключом, например `PPW-123`. Каждый этап — отдельный запуск на этом item. Итог этапа (бриф, спецификация) хранится в базе Archon как результат запуска. Следующий этап читает его оттуда (`result_of`) и стартует сам, по связке `run_ended`, которую `/setup-repo` регистрирует для репозитория.
 
 ```mermaid
 sequenceDiagram
@@ -289,7 +282,11 @@ QA-агент не видит код. У него нет инструменто�
 
 ## Настройки проекта
 
-Все настройки необязательны. Проект меняет их файлом `.archon/packs/malinindev.engineering-workflows.yaml` в git. Один запуск — флагом `--input имя=значение`.
+Файл `.archon/packs/malinindev.engineering-workflows.yaml` в репозитории продукта. `/setup-repo` создаёт его сам, дальше его можно править руками. Один запуск меняет настройки флагом `--input имя=значение`.
+
+Все настройки необязательны, но без `verify_command` код не проверяется командами самого проекта, а без `qa_start_command` задача с интерфейсом останавливается с `blocked`.
+
+В режиме «только у себя» файл не коммитится: он скрыт в `.git/info/exclude`, а `worktree.copyFiles` в локальном `.archon/config.yaml` копирует его в каждый запуск. Archon начинает запуск с базовой ветки на GitHub и незакоммиченный файл без этого не увидел бы.
 
 | Настройка | По умолчанию | Что делает |
 | --- | --- | --- |
@@ -401,7 +398,8 @@ archon workflow run malinindev/engineering-workflows:discovery --cwd . --item PP
 
 ```
 engineering-workflows/
-├── skills/                      скиллы запуска: /discovery /specify /engineer /feature
+├── install.sh                   установка и обновление одной командой
+├── skills/                      /setup-repo и скиллы запуска: /discovery /specify /engineer /feature
 │   └── _shared/                 общая процедура «запустить и вести до конца»
 ├── workflows/                   пакет Archon
 │   ├── archon-plugin.json       манифест: точки входа discovery, specify, engineer
@@ -420,7 +418,7 @@ engineering-workflows/
 ├── tests/                       unit-тесты скриптов пакета
 ├── toolchain/
 │   ├── versions.env             закреплённые версии
-│   ├── setup.sh                 установка и подключение проекта
+│   ├── setup.sh                 установка инструментов и подключение репозитория
 │   └── validate.sh              проверка репозитория без вызова моделей
 ├── .claude-plugin/marketplace.json  Compound Engineering, закреплённый по commit
 └── .github/workflows/validate.yml   validate.sh на каждый PR

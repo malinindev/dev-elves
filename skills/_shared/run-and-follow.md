@@ -5,13 +5,15 @@ here names the workflow and its inputs. Talk to the user in their language; keep
 
 ## 1. Check the machine and the project
 
-- `archon --version` prints 0.19.x. If `archon` is missing, tell the user to run
-  `toolchain/setup.sh` from the engineering-workflows checkout, and stop.
+- `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
+  engineering-workflows with the command from its README, and stop.
 - The current directory is inside the product repository. Use its root as `<repo>`
   (`git rev-parse --show-toplevel`).
-- The project is connected: `archon project list --json` lists `<repo>`. If not, run
-  `~/.engineering-workflows/toolchain/setup.sh project <repo>` (or the user's checkout of
-  engineering-workflows), which registers it and the chain bindings.
+- The repository is set up: `archon project list --json` lists `<repo>`. If not, tell the user
+  to run `/setup-repo` (in Codex, `$setup-repo`) first, and stop.
+- When `<repo>/.archon/packs/malinindev.engineering-workflows.yaml` is missing, say in one line
+  that the project's checks and blind QA will not run without settings, and that `/setup-repo`
+  finds them; then go on.
 
 ## 2. Pick the item
 
