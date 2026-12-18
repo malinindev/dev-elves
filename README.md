@@ -104,9 +104,9 @@ git -C ~/.engineering-workflows pull && ~/.engineering-workflows/toolchain/setup
 
 ## Как это работает
 
-### Как вызывается Compound Engineering
+### Как шаги вызывают навыки
 
-Скилл `/engineer` только запускает Archon и ведёт запуск: ждёт, показывает документы на согласование, передаёт ответы. Поэтому в [`skills/engineer/SKILL.md`](skills/engineer/SKILL.md) всего несколько строк, а общая процедура для всех четырёх скиллов лежит в [`skills/_shared/run-and-follow.md`](skills/_shared/run-and-follow.md). Работу делают шаги workflow, а навыки Compound Engineering вызываются из их промптов в папках `commands/`.
+Скилл `/engineer` только запускает Archon и ведёт запуск: ждёт, показывает документы на согласование, передаёт ответы. Поэтому в [`skills/engineer/SKILL.md`](skills/engineer/SKILL.md) всего несколько строк, а общая процедура для всех четырёх скиллов лежит в [`skills/_shared/run-and-follow.md`](skills/_shared/run-and-follow.md). Работу делают шаги workflow. Навыки плагинов Claude Code вызываются из промптов этих шагов в папках `commands/`. Сейчас подключён один плагин — Compound Engineering, но механизм для любого плагина одинаковый.
 
 Вот путь от команды до навыка на примере плана небольшой задачи:
 
@@ -153,6 +153,12 @@ Claude Code раскрывает эту команду в полную инст�
 Run the `compound-engineering:ce-work` skill in return-to-caller mode with a work statement for this
 unit only:
 ```
+
+**Как подключить другой плагин.**
+
+1. Добавить его в [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json), закрепив по commit, как Compound Engineering.
+2. Добавить его установку в `install_claude_plugins` в [`toolchain/setup.sh`](toolchain/setup.sh): сейчас там ставится только Compound Engineering.
+3. В нужном шаге указать `plugins: [<плагин>@engineering-workflows]` и `skills: [<плагин>:<навык>]`, а в его промпте вызвать навык: первой строкой `/<плагин>:<навык> …` или текстом.
 
 Другие инструменты подключаются иначе. `script: revmux` запускает скрипт, который вызывает revmux для ревью силами Claude и Codex. `provider: codex` отдаёт шаг Codex вместо Claude. Агенту слепого QA доступен только браузер через Playwright MCP. А в шаге `script: verdict` обязательные условия приёмки проверяет код, без модели.
 
