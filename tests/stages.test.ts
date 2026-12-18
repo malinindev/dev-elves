@@ -349,6 +349,31 @@ fi
     expect(output).toMatchObject({ complete: true, clean: true });
     expect(String(output?.report)).toContain('01-retry');
   });
+
+  test('a review revmux cannot even start reports itself incomplete with the reason, and fails nothing', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'revmux'), '#!/usr/bin/env bash\necho "error: tasks dir is not writable" >&2\nexit 2\n');
+    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
+    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
+    const { status, output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    expect(status).toBe(0);
+    expect(output).toMatchObject({ complete: false, clean: false });
+    expect(readFileSync(String(output?.report), 'utf8')).toContain('tasks dir is not writable');
+  });
+
+  test('a review whose tool fails names the error in its report', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'revmux'), fake.replace('else\n', 'else\n  echo "error: review failed: file name too long" >&2; exit 2\n'));
+    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
+    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
+    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    expect(output).toMatchObject({ complete: false });
+    expect(readFileSync(String(output?.report), 'utf8')).toContain('revmux exited with 2: error: review failed: file name too long');
+  });
 });
 
 describe('hooks', () => {

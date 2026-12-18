@@ -48,13 +48,17 @@ export function read(): State {
   const state = JSON.parse(readFileSync(file, 'utf8')) as Omit<State, 'carried'> & Partial<State>;
   return { ...state, carried: state.carried ?? [], units: state.units.map(unit => ({ ...unitStart(), ...unit })) };
 }
+const replace = (path: string, text: string) => {
+  writeFileSync(`${path}.tmp`, text);
+  renameSync(`${path}.tmp`, path);
+};
 export function write(state: State) {
   mkdirSync(join(artifacts, 'build'), { recursive: true });
-  writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2));
-  renameSync(`${file}.tmp`, file);
-  // The final check's code review reads the carried findings from here.
+  // The final check's code review reads the carried findings from here. Written before the state:
+  // an iteration the state does not have yet is applied again, and the list is written with it.
   const carried = state.carried.map(f => `### ${f.id} (${f.unit}): ${f.title}\n\n- Where: ${f.file}\n- Report: ${f.report}\n`);
-  writeFileSync(join(artifacts, 'build', 'carried.md'), carried.length ? carried.join('\n') : 'No findings carried from the build.\n');
+  replace(join(artifacts, 'build', 'carried.md'), carried.length ? carried.join('\n') : 'No findings carried from the build.\n');
+  replace(file, JSON.stringify(state, null, 2));
 }
 export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 

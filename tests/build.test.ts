@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
@@ -141,6 +141,38 @@ describe('build loop state', () => {
     record(artifacts, 'U1', { implemented: complete, fix_checked: check });
     expect(state(artifacts).units[0]).toMatchObject({ status: 'done' });
     expect(state(artifacts).carried.map(f => f.id)).toEqual(['adversarial-6', 'C2-1']);
+  });
+
+  test('a check of the fix after failed project checks keeps the carried report, numbers its own and shows it to the fix', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, reviewed: flawed });
+    pick(artifacts);
+    const failing = { ran: true, passed: false, log: '/c/verify.log' };
+    const docs = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }, { id: 'adversarial-1', status: 'fixed', evidence: 'ok' }], findings: [{ severity: 'major', issue: 'README names the old flag', fix: 'rename', file: 'README.md' }] };
+    record(artifacts, 'U1', { implemented: complete, checked: failing, fix_checked: docs });
+    const carriedReport = state(artifacts).carried[0]?.report ?? '';
+    // The fix of the checks also sees the documentation finding it could settle cheaply.
+    expect(pick(artifacts)?.review).toBe(carriedReport);
+    const code = { resolved: [], findings: [{ severity: 'critical', issue: 'The guard swallows errors', fix: 'rethrow', file: 'src/a.ts' }] };
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: true, log: '' }, fix_checked: code });
+    expect(readFileSync(carriedReport, 'utf8')).toContain('C2-1');
+    expect(JSON.parse(String(pick(artifacts)?.serious))).toEqual([{ id: 'C3-1', title: 'The guard swallows errors', file: 'src/a.ts' }]);
+  });
+
+  test('carried findings are written before the state, so an iteration interrupted between them is applied once', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    const docs = JSON.stringify([{ id: 'adversarial-6', title: 'Stale guide', file: 'docs/a.md' }]);
+    const results = { implemented: complete, reviewed: { complete: true, clean: false, report: '/r/findings.md', serious: docs } };
+    // The state cannot be written: the iteration stops after the carried list.
+    mkdirSync(join(artifacts, 'build', 'state.json.tmp'));
+    record(artifacts, 'U1', results);
+    expect(readFileSync(join(artifacts, 'build', 'carried.md'), 'utf8')).toContain('adversarial-6 (U1)');
+    expect(state(artifacts).carried).toEqual([]);
+    rmSync(join(artifacts, 'build', 'state.json.tmp'), { recursive: true });
+    record(artifacts, 'U1', results);
+    expect(state(artifacts).carried.map(f => f.id)).toEqual(['adversarial-6']);
   });
 
   test('failed project checks are a fix round, and the review of the same code still counts', () => {

@@ -81,6 +81,8 @@ nodes:
           command: consult
           provider: codex
           effort: high
+          # The consultant changes no file, so a failed attempt of any kind is safe to repeat.
+          retry: { max_attempts: 2, on_error: all }
           output_format:
             type: object
             additionalProperties: false
@@ -149,6 +151,8 @@ nodes:
           command: fix-check
           provider: codex
           effort: high
+          # The check changes no file, so a failed attempt of any kind is safe to repeat.
+          retry: { max_attempts: 2, on_error: all }
           with:
             subject: "unit $pick.output.unit ($pick.output.title) of the plan"
             findings: $pick.output.review
