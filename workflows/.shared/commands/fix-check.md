@@ -19,7 +19,8 @@ text it touches and around it, starting with `AGENTS.md`.
 
 1. For each serious finding, give a disposition by its `id`: `fixed` when the fix settles it (say
    how you checked), `justified` when the author kept it and you agree with the reason, `open`
-   otherwise.
+   otherwise. For `open`, say how you checked precisely enough for the author to repeat it before
+   the next check; in code, what you removed or changed and the command you ran.
 2. Report the problems the fix brought in or left in what it touched. Severity: `critical` when it
    cannot work, breaks something users rely on or loses data; `major` for a real gap to close
    before going on; `minor` when it is worth fixing but changes nothing. In a plan, `major` means

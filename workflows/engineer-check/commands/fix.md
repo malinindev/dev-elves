@@ -20,6 +20,11 @@ Rules for this run, on top of the skill's own:
   document says, or amend the document as below first.
 - A failing check or test that is a real defect is fixed in the code, never by weakening the test or
   the acceptance criterion.
+- Answer every finding in `summary`: the file and change that settle it, or why you kept it,
+  checked against the diff of your commits. A finding about the code is not settled by a test
+  alone, and a commit message names only what its diff contains. When a finding says a test cannot
+  catch the bug, break the guarded code, see the test fail for that reason, restore the code, and
+  say so in `summary`.
 - A failure in a test this task did not change, which the change does not cause (it fails the same
   way on the commit the run started from, $INPUTS.base, run the same way), is not this task's:
   never change that test, its timeouts, its expectations or its skips. Return `blocked` with the
