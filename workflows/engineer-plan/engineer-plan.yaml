@@ -152,17 +152,16 @@ nodes:
         - id: fix-snapshot
           display: { label: "Keep the reviewed version" }
           depends_on: [fix-round]
-          script: snapshot
+          script: keep-reviewed
           runtime: bun
           with:
-            document: doc.md
-            feedback: $fix-round.output.report
+            round: $fix-round.output.round
           output_format:
             type: object
             additionalProperties: false
             properties:
-              revision: { type: boolean }
-            required: [revision]
+              diff: { type: string }
+            required: [diff]
         - id: fix
           display: { label: "Revise the plan" }
           depends_on: [fix-snapshot]
@@ -184,7 +183,7 @@ nodes:
             findings: $fix-round.output.report
             serious: $fix-round.output.serious
             summary: $fix.output
-            diff: "`git diff --no-index doc.prev.md doc.md`, run in the folder that holds doc.md"
+            diff: $fix-snapshot.output.diff
           output_format: &fix-check
             type: object
             additionalProperties: false
@@ -210,28 +209,25 @@ nodes:
                     fix: { type: string }
                   required: [severity, issue, fix]
             required: [resolved, findings]
-        # Runs also when the fix or its check failed: that ends the loop and is never shown as clean.
         - id: fix-verdict
           display: { label: "Verdict on the fix" }
           depends_on: [fix-round, fix-check]
-          trigger_rule: all_done
           script: fix-verdict
           runtime: bun
           with:
             serious: $fix-round.output.serious
             round: $fix-round.output.round
-            check: { from: $fix-check.output, if_skipped: null }
+            check: $fix-check.output
           output_format:
             type: object
             additionalProperties: false
             properties:
-              checked: { type: boolean }
               clean: { type: boolean }
               done: { type: boolean }
               report: { type: string }
               serious: { type: string }
               round: { type: number }
-            required: [checked, clean, done, report, serious, round]
+            required: [clean, done, report, serious, round]
 
   - id: review-state
     display: { label: "Plan review state" }

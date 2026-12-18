@@ -45,7 +45,7 @@ and reviews its code, so a mistake those catch costs less there than here.
   verification would not catch the failure it is meant to catch.
 - **minor** — a real gap with contained impact, including a code-level mistake the build's checks
   catch on the unit's first run: a wrong import, path or name, a handler on the wrong event, a
-  missing test wrapper. Report it as a note for the implementer.
+  missing test wrapper.
 
 A point that needs a product or design decision the plan cannot make is a question, not a defect:
 report it as minor and say it is a question for the person. Wording, formatting and "consider

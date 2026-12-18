@@ -29,5 +29,5 @@ text it touches and around it, starting with `AGENTS.md`.
 3. When the fix changes an interface or contract, stored data or security, or rewrites most of
    what it touches, check beyond the diff: everything that depends on it in the plan and the code.
 
-Report nothing you did not check. Problems in text or code the fix did not touch are out of
-scope: a full review already covered them.
+Report nothing you did not check. Problems in text or code that the fix neither touched nor
+affects are out of scope: a full review already covered them.

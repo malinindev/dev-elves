@@ -85,11 +85,13 @@ function toMarkdown(findings: Finding[]) {
     .join('\n');
 }
 
-// Rounds are numbered per task. A resumed run reviews in a new round: revmux refuses to rerun one.
+// Rounds are numbered per task. A resumed run reviews in a new directory (revmux refuses to rerun
+// one), but only a review that wrote its findings counts against the review_rounds budget.
 const taskDir = join(tasksDir, task);
-const done = existsSync(taskDir) ? new Set(readdirSync(taskDir).map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)) : new Set();
-const round = done.size + 1;
-const name = String(round).padStart(2, '0');
+const entries = existsSync(taskDir) ? readdirSync(taskDir) : [];
+const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)).size;
+const name = String(numbers(entries) + 1).padStart(2, '0');
+const round = numbers(entries.filter(n => existsSync(join(taskDir, n, 'findings.md')))) + 1;
 // A round counts only when every reviewer reported and every finding was verified. One retry.
 let attempt = runRound(name, prepareConfig());
 const complete = (r: Report | null) =>

@@ -11,8 +11,12 @@ export type FixCheck = { resolved: Disposition[]; findings: Finding[] };
 
 /** Judges one check and writes its report, the findings the next fix works from, to `reportPath`. */
 export function judgeFix(given: Serious[], check: FixCheck, round: number, reportPath: string) {
-  const settled = new Set(check.resolved.filter(d => d.status !== 'open').map(d => d.id));
-  const open = given.filter(f => !settled.has(f.id));
+  // Settled only when the check settled it with evidence and never also called it open.
+  const settled = (id: string) => {
+    const said = check.resolved.filter(d => d.id === id);
+    return said.length > 0 && said.every(d => d.status !== 'open' && d.evidence.trim() !== '');
+  };
+  const open = given.filter(f => !settled(f.id));
   const found = check.findings.map((f, i) => ({ ...f, id: `C${round}-${i + 1}` }));
   const serious = [...open, ...found.filter(f => f.severity !== 'minor').map(f => ({ id: f.id, title: f.issue }))];
   const why = (id: string) => check.resolved.find(d => d.id === id)?.evidence || 'The check gave no disposition.';
