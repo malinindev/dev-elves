@@ -8,7 +8,7 @@ import { runScript, scratch, writeJson } from './helpers.ts';
  * A checkout that started at `base` and holds a unit's earlier work, an Archon CLI that names the
  * item and recorded the earlier run's start, and the earlier run.
  */
-function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false } = {}) {
+function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false, superseding = false } = {}) {
   const dir = scratch();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
@@ -21,14 +21,24 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   // `workflow runs --item-of` names the item; `workflow get` gives Archon's record of a run. A
-  // chained earlier run adopted the first one and started on its work.
-  const first = recorded ? `{"checkout_baseline":{"commit":"${base}"},"metadata":{"inputs":{"task":"Fix the sidebar"}}}` : '{}';
+  // chained earlier run adopted the first one and started on its work. A first run that superseded
+  // another started on a fresh checkout: the one it replaced is no part of the chain.
+  const first = JSON.stringify(
+    recorded
+      ? {
+          checkout_baseline: { commit: base },
+          metadata: { inputs: { task: 'Fix the sidebar' }, ...(superseding ? { continuation: { mode: 'supersede' } } : {}) },
+          ...(superseding ? { adopted_from_run_id: 'replaced-run' } : {}),
+        }
+      : {},
+  );
   const earlier = chained
-    ? `{"adopted_from_run_id":"first-run","checkout_baseline":{"commit":"${work}"},"metadata":{"inputs":{"task":"An earlier note"}}}`
+    ? JSON.stringify({ adopted_from_run_id: 'first-run', checkout_baseline: { commit: work }, metadata: { inputs: { task: 'An earlier note' }, continuation: { mode: 'adopt' } } })
     : first;
+  const replaced = JSON.stringify({ checkout_baseline: { commit: work }, metadata: { inputs: { task: 'Another task' } } });
   writeFileSync(
     join(bin, 'archon'),
-    `#!/bin/sh\nif [ "$2" = get ] && [ "$3" = first-run ]; then echo '${first}'; elif [ "$2" = get ]; then echo '${earlier}'; else echo '{"item":{"key":"PPW-373"}}'; fi\n`,
+    `#!/bin/sh\nif [ "$2" = get ] && [ "$3" = first-run ]; then echo '${first}'; elif [ "$2" = get ] && [ "$3" = replaced-run ]; then echo '${replaced}'; elif [ "$2" = get ]; then echo '${earlier}'; else echo '{"item":{"key":"PPW-373"}}'; fi\n`,
     { mode: 0o755 },
   );
   mkdirSync(join(dir, 'claude'));
@@ -87,6 +97,13 @@ describe('a run that goes on from an earlier one', () => {
 
   test('a run that adopted another started on its work: the base is the first run\'s', () => {
     const { base, start } = earlierRun({ chained: true });
+    const output = start('go on').output;
+    expect(output).toMatchObject({ base, adopted: true });
+    expect(output.task).toStartWith('Fix the sidebar\n\n');
+  });
+
+  test('a chain ends at a run that superseded another: that run started on a fresh checkout', () => {
+    const { base, start } = earlierRun({ chained: true, superseding: true });
     const output = start('go on').output;
     expect(output).toMatchObject({ base, adopted: true });
     expect(output.task).toStartWith('Fix the sidebar\n\n');

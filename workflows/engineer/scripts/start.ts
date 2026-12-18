@@ -19,20 +19,25 @@ const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const adopted = process.env.ADOPTED_RUN_DIR ?? '';
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
-type RunRecord = { adopted_from_run_id?: string; checkout_baseline?: { commit?: string }; metadata?: { inputs?: { task?: string } } };
+type RunRecord = {
+  adopted_from_run_id?: string;
+  checkout_baseline?: { commit?: string };
+  metadata?: { inputs?: { task?: string }; continuation?: { mode?: string } };
+};
 
 /**
  * Archon's record of the first run of the adopted chain (`archon workflow get`; the script API reads
  * no other run's record): a run that adopted another started on that run's work, with a note for a
  * task. Its start commit is the base, never taken from artifacts or git refs, which agents could
- * rewrite: hooks and review rules are read from it.
+ * rewrite: hooks and review rules are read from it. A `--supersedes` run records its predecessor
+ * the same way but started on a fresh checkout, so the chain ends there.
  */
 function firstRun(): { base: string; task: string } {
   let id = basename(adopted);
   for (let hops = 0; hops < 20; hops += 1) {
     const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
     const run = (answer.status === 0 ? JSON.parse(answer.stdout) : null) as RunRecord | null;
-    if (run?.adopted_from_run_id) {
+    if (run?.adopted_from_run_id && (run.metadata?.continuation?.mode ?? 'adopt') === 'adopt') {
       id = run.adopted_from_run_id;
       continue;
     }
