@@ -193,8 +193,8 @@ nodes:
         summary: { type: string }
       required: [units, scenarios, slices, summary]
 
-  # Approvals on: a person approves the plan. Changes they ask for are made and reviewed again
-  # before they are asked again.
+  # Approvals on: a person approves the plan. A request for changes is made, Codex checks that
+  # change (not the whole plan again, so the rounds converge), and the person sees what changed.
   - id: plan-approval
     display: { label: "Plan approval" }
     depends_on: [review-state, extract-auto]
@@ -204,34 +204,83 @@ nodes:
       max_iterations: 10
       until_bash: 'd=$approve.output.decision; [ "$d" = approve ] || [ "$d" = stop ]'
       nodes:
+        - id: snapshot
+          display: { label: "Keep the version you saw" }
+          script: snapshot
+          runtime: bun
+          with:
+            document: doc.md
+            feedback: $LOOP_PREV.approve.output.text
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              revision: { type: boolean }
+            required: [revision]
         - id: rework
           display: { label: "Apply the requested changes" }
-          when: "$LOOP_PREV.approve.output.decision == 'reject'"
+          depends_on: [snapshot]
+          when: "$snapshot.output.revision == 'true'"
           command: revise
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-architect', opus]
           effort: high
           with:
-            source: "the person's request for changes"
+            source: "the person's request for changes; change only what it touches"
             findings: $LOOP_PREV.approve.output.text
         - id: recheck
-          display: { label: "Review the changes" }
+          display: { label: "Check of the changes (Codex)" }
           depends_on: [rework]
-          script: revmux
-          runtime: bun
-          timeout: 3600000
+          command: recheck
+          provider: codex
+          effort: high
           with:
-            task: plan
-            profile: ew-plan
-            base: $INPUTS.base
-            scope: "Review the technical plan in context/doc.md after a person's requested changes. The code it plans to change is in this checkout."
-            goal: "Check that the requested changes were made without breaking the rest of the plan."
-            context_files: doc.md
-          output_format: *review-result
+            request: $LOOP_PREV.approve.output.text
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              clean: { type: boolean }
+              findings:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    severity: { type: string, enum: [blocker, major, minor] }
+                    issue: { type: string }
+                    fix: { type: string }
+                  required: [severity, issue, fix]
+            required: [clean, findings]
+        - id: repair
+          display: { label: "Fix what the check found" }
+          depends_on: [recheck]
+          when: "$recheck.output.clean == 'false'"
+          command: revise
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-architect', opus]
+          effort: high
+          with:
+            source: "the check of the person's requested changes"
+            findings: $recheck.output.findings
+        # Runs every round, also when the check failed: the state line then says so.
+        - id: changes
+          display: { label: "What changed" }
+          depends_on: [rework, recheck, repair]
+          trigger_rule: all_done
+          script: changes
+          runtime: bun
+          with:
+            document: doc.md
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              line: { type: string }
+            required: [line]
         - id: extract
           display: { label: "Execution data" }
-          depends_on: [rework, recheck]
-          trigger_rule: all_done
+          depends_on: [changes]
           command: extract
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-assistant', sonnet]
@@ -249,12 +298,13 @@ nodes:
             attention: |
               The technical plan is ready for your approval (file doc.md of this run: the
               specification with the plan added).
+              $changes.output.line
               $extract.output.summary
               $state.output.line
             form: select
             options:
               - { id: approve, label: Approve, does: Implementation starts. }
-              - { id: reject, label: Request changes, does: The planner revises the plan using your text; it is reviewed again. }
+              - { id: reject, label: Request changes, does: "The planner makes your changes; Codex checks that change, and you see what changed." }
               - { id: stop, label: Stop, does: The run ends without code. }
 
   - id: decision

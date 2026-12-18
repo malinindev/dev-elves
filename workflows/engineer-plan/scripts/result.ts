@@ -47,6 +47,9 @@ if (planned.status !== 'planned') {
   emit({ status: 'blocked', reason: review.line, units: 0, stack: false, digest: '' });
 } else if (input('decision') === 'stop') {
   emit({ status: 'stopped', reason: `Stopped by a person. ${input('text')}`.trim(), units: 0, stack: false, digest: '' });
+} else if (input('decision') === 'reject') {
+  // The approval loop ran out of rounds on a request for changes: nobody approved this plan.
+  emit({ status: 'blocked', reason: `The plan was not approved; the last answer asked for changes: ${input('text')}`, units: 0, stack: false, digest: '' });
 } else if (!extracted || extracted.units.length === 0) {
   refuse('the approved plan has no implementation units');
 } else if (new Set(extracted.units.map(u => u.id)).size !== extracted.units.length) {

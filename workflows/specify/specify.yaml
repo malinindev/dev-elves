@@ -120,13 +120,27 @@ nodes:
             task: $INPUTS.task
             reason: $INPUTS.reason
             feedback: $LOOP_PREV.review.output.text
+        - id: changes
+          display: { label: "What changed" }
+          depends_on: [draft]
+          script: changes
+          runtime: bun
+          with:
+            document: spec.md
+          output_format: &changes
+            type: object
+            additionalProperties: false
+            properties:
+              line: { type: string }
+            required: [line]
         - id: message
           display: { label: "Approval message" }
-          depends_on: [draft]
+          depends_on: [changes]
           script: review-message
           runtime: bun
           with:
             ready: The specification is ready for your approval (file spec.md of this run).
+            changes: $changes.output.line
             summary: $draft.output.summary
             question: $draft.output.question
             notes: $draft.output.notes
@@ -144,7 +158,7 @@ nodes:
             form: select
             options:
               - { id: approve, label: Approve, does: The specification is final and goes on to Engineering when this is a chain. }
-              - { id: reject, label: Request changes, does: "The writer revises it using your text, including your answer to the open question, and it is reviewed again." }
+              - { id: reject, label: Request changes, does: "The writer makes your changes, including your answer to the open question; Codex checks that change, and you see what changed." }
               - { id: stop, label: Stop, does: The run ends without a specification. }
 
   - id: decision

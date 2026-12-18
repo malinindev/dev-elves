@@ -1,0 +1,22 @@
+# A round after the person asked for a change (a dry run plays one round): only that change is
+# made and checked by Codex, the full review does not run again, and the version is approved.
+start: { base: abc123, has_brief: true, has_spec: false }
+route: { enough: true }
+draft__snapshot: { revision: true }
+draft__revise: "stub: R2 rounds to cents"
+draft__recheck: { findings: [] }
+draft__findings: { findings: [] }
+draft__finalize: { summary: "stub", question: "", notes: "" }
+changes: { line: "Changed since the version you saw: R2; the diff is in spec.diff of this run." }
+review: { decision: approve, text: "" }
+message: { text: "stub: ready for approval" }
+decision: { decision: approve, text: "" }
+on-spec-approved: { status: skipped }
+finish: { outcome: ready, document: "# Spec", approved: true, summary: "stub" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: ready
+  reached: [draft__revise, draft__recheck, draft__finalize, review, finish]
+  inputs:
+    task: Cash-friendly split

@@ -12,7 +12,15 @@ function nodes(): NodeEntry[] {
   return (JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')) as { nodes: NodeEntry[] }).nodes;
 }
 
-const iteration = (n: NodeEntry) => n.loop_group_path?.at(-1)?.iteration ?? 0;
+export const iteration = (n: NodeEntry) => n.loop_group_path?.at(-1)?.iteration ?? 0;
+
+const named = (n: NodeEntry, suffix: string) =>
+  n.node_id === suffix || n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`);
+
+/** Every recorded run of a node whose id ends with `suffix`, in any state, by loop iteration. */
+export function runsOf(suffix: string): NodeEntry[] {
+  return nodes().filter(n => named(n, suffix)).sort((a, b) => iteration(a) - iteration(b));
+}
 
 /**
  * The output of the latest completed run of a node: one whose id ends with `suffix` (inside a
