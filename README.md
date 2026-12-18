@@ -93,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/malinindev/engineering-workflows/ma
 | [#14](https://github.com/malinindev/engineering-workflows-demo/pull/14) → [#15](https://github.com/malinindev/engineering-workflows-demo/pull/15) | Сложная задача с округлением. Три первых запуска честно остановились с `blocked`: проверка не пропускала код, который расходился с документом. После калибровки проверок четвёртый запуск сошёлся. Неверный приёмочный пример исправлен по согласованию с Codex и записан в отклонения. После пересборки стека код сдвинулся, и проверка прошла заново, прежде чем принять результат |
 | [#11](https://github.com/malinindev/engineering-workflows-demo/pull/11) → [#12](https://github.com/malinindev/engineering-workflows-demo/pull/12) | Стек после финальных доработок: план и выводы через навыки CE, сверка числа PR с планом и CI на каждом слое. Принято с первого круга, QA 6 из 6, к PR приложены видео и скриншот каждого сценария |
 
-Ещё проверено: установка одной командой с нуля в пустом домашнем каталоге, `/setup-repo` в новом репозитории, хуки на каждом событии, итог `blocked` при исчерпании кругов.
+Ещё проверено: установка одной командой с нуля в пустом домашнем каталоге, `/setup-repo` в обоих режимах на [engineering-workflows-sandbox](https://github.com/malinindev/engineering-workflows-sandbox), хуки на каждом событии, итог `blocked` при исчерпании кругов.
 
 ## Как это работает
 
