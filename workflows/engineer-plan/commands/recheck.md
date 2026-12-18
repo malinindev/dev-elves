@@ -23,6 +23,9 @@ consequences, not the untouched text:
    or the order of units, check the whole plan and the code for its consequences.
 
 Severity: `blocker` means the plan cannot work as changed; `major` means a real gap a person
-would want closed before approving; `minor` is worth fixing but changes nothing. Report nothing
-you did not check. `clean` is true when nothing is `blocker` or `major`. An empty list is a valid
+would want closed before approving, one whose fix changes the plan's structure (units, their
+order, delivery slices, interfaces, requirements) or leaves a requirement with no check at all;
+`minor` is worth fixing but changes nothing, including a code-level mistake the build's linter,
+types or tests catch on the unit's first run and how strong a planned test's assertions are.
+Report nothing you did not check. `clean` is true when nothing is `blocker` or `major`. An empty list is a valid
 answer.

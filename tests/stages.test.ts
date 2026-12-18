@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { outcomes, PACK, runScript, scratch } from './helpers.ts';
 
@@ -154,14 +154,39 @@ describe('plan review state at approval', () => {
     output,
     loop_group_path: [{ groupId: 'plan__plan-approval', iteration }],
   });
-  const reviewed = { node_id: 'plan__plan-review.review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '', round: 2, last: false }, loop_group_path: [{ groupId: 'plan__plan-review', iteration: 1 }] };
+  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '', serious: '[]', round: 1, last: false } };
+  const flawed = { ...reviewed, output: { ...reviewed.output, clean: false, blocking: 2, report: '/r/01/findings.md', serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]' } };
+  const verdict = (iteration: number, state: string, output?: unknown) => ({
+    node_id: 'plan__review-fixes.fix-verdict',
+    state,
+    output,
+    loop_group_path: [{ groupId: 'plan__review-fixes', iteration }],
+  });
   function line(nodes: unknown[]) {
     const dir = scratch();
     return runScript('engineer-plan/scripts/review-state.ts', {}, { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, nodes) } }).output;
   }
 
   test('before any request for changes, the plan review', () => {
-    expect(line([reviewed])).toMatchObject({ clean: true, line: 'Independent review (revmux, Claude and Codex): clean after round 2.' });
+    expect(line([reviewed])).toMatchObject({ clean: true, line: 'Independent review (revmux, Claude and Codex): clean.' });
+  });
+  test('minor notes of a clean review reach the person, with their questions', () => {
+    const noted = { ...reviewed, output: { ...reviewed.output, minor: 2, report: '/r/01/findings.md' } };
+    expect(line([noted])).toMatchObject({ clean: true, line: expect.stringContaining('2 minor notes, read them for questions to you: /r/01/findings.md') });
+  });
+  test('review findings the planner fixed and Codex checked clean', () => {
+    const checked = verdict(1, 'completed', { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', minor: 1, round: 2 });
+    const state = line([flawed, checked]);
+    expect(state?.clean).toBe(true);
+    expect(String(state?.line)).toContain('the planner fixed them and Codex checked the fix');
+    expect(String(state?.line)).toContain('The last check left 1 minor notes: /p/fix-check-2.md');
+  });
+  test('what stays open after the last round is named', () => {
+    const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
+    expect(line([flawed, verdict(1, 'completed', { clean: false, done: false, report: '', serious: '[]', round: 2 }), open])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
+  });
+  test('an incomplete review is never clean', () => {
+    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, line: expect.stringContaining('did not complete') });
   });
   test('after a request, the check of that change', () => {
     const check = { clean: true, findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
@@ -176,6 +201,82 @@ describe('plan review state at approval', () => {
     expect(String(fixed?.line)).toContain('the planner fixed them');
     const unfixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'failed')]);
     expect(String(unfixed?.line)).toContain('fixing them failed');
+  });
+  test('a clean check of a change keeps what the review left open in view', () => {
+    const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
+    const state = line([flawed, open, node('rework', 1, 'completed', {}), node('recheck', 1, 'completed', { clean: true, findings: [] })]);
+    expect(state?.clean).toBe(false);
+    expect(String(state?.line)).toContain('Codex checked your changes: nothing serious. Before your changes:');
+    expect(String(state?.line)).toContain('C3-1: U4 drops the index');
+  });
+});
+
+describe('the verdict on a check of the planner\'s fix', () => {
+  const given = JSON.stringify([{ id: 'grounding-1', title: 'U3 reads a missing table' }, { id: 'adversarial-2', title: 'No rollback' }]);
+  function verdict(check: unknown, round = 2, rounds = '3') {
+    const artifacts = join(scratch(), 'artifacts');
+    const inputs = { serious: given, round: String(round), check: JSON.stringify(check), review_rounds: rounds };
+    return { artifacts, output: runScript('engineer-plan/scripts/fix-verdict.ts', inputs, { artifacts }).output };
+  }
+
+  test('clean only when every serious finding is settled and nothing serious is new', () => {
+    const settled = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'U3 creates it' }, { id: 'adversarial-2', status: 'justified', evidence: 'feature flag' }], findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
+    expect(verdict(settled).output).toMatchObject({ clean: true, done: true, serious: '[]', minor: 1, round: 2 });
+  });
+  test('a finding the check skipped stays open, and new serious findings get IDs for the next round', () => {
+    const partial = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }], findings: [{ severity: 'major', issue: 'U5 now runs first', fix: 'reorder' }] };
+    const { output } = verdict(partial);
+    expect(output).toMatchObject({ clean: false, done: false });
+    expect(JSON.parse(String(output?.serious))).toEqual([{ id: 'adversarial-2', title: 'No rollback' }, { id: 'C2-1', title: 'U5 now runs first' }]);
+    const report = readFileSync(String(output?.report), 'utf8');
+    expect(report).toContain('OPEN adversarial-2');
+    expect(report).toContain('MAJOR C2-1: U5 now runs first');
+  });
+  test('the last round of the budget ends the loop, clean or not', () => {
+    expect(verdict({ resolved: [], findings: [] }, 3).output).toMatchObject({ clean: false, done: true });
+  });
+  test('a finding the check also called open, or settled without evidence, stays open', () => {
+    const torn = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }, { id: 'grounding-1', status: 'open', evidence: 'U3 still reads it' }, { id: 'adversarial-2', status: 'justified', evidence: ' ' }], findings: [] };
+    const { output } = verdict(torn);
+    expect(JSON.parse(String(output?.serious))).toEqual(JSON.parse(given));
+    expect(readFileSync(String(output?.report), 'utf8')).toContain('Still open after the fix. U3 still reads it');
+  });
+});
+
+describe('the plan before a fix', () => {
+  test('is kept once per round, so a resumed round still shows the whole fix', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), 'reviewed');
+    const first = runScript('engineer-plan/scripts/keep-reviewed.ts', { round: '2' }, { artifacts }).output;
+    writeFileSync(join(artifacts, 'doc.md'), 'fixed');
+    const again = runScript('engineer-plan/scripts/keep-reviewed.ts', { round: '2' }, { artifacts }).output;
+    expect(again).toEqual(first);
+    expect(readFileSync(join(artifacts, 'plan', 'before-fix-2.md'), 'utf8')).toBe('reviewed');
+    expect(String(first?.diff)).toContain(`'${join(artifacts, 'plan', 'before-fix-2.md')}' '${join(artifacts, 'doc.md')}'`);
+  });
+});
+
+describe('revmux review rounds', () => {
+  // A stand-in for the revmux CLI: `new` makes the round's directory, a run reports no findings.
+  const fake = `#!/usr/bin/env bash
+if [ "$1" = new ]; then
+  round="$7/$3/$5"; mkdir -p "$round/input"
+  printf '{"round_dir":"%s","input_dir":"%s/input","scope":"%s/input/scope.md"}' "$round" "$round" "$round"
+else
+  echo '{"sources":{"expected":1,"reported":1,"degraded":[]},"findings":[]}'
+fi
+`;
+  test('a review a resumed run interrupted takes a directory but no round of the budget', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'revmux'), fake);
+    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
+    mkdirSync(join(artifacts, 'revmux', 'tasks', 'plan', '01'), { recursive: true });
+    const inputs = { task: 'plan', profile: 'ew-plan', base: 'HEAD', scope: 'the plan', goal: '', context_files: '', review_rounds: '2' };
+    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    expect(output).toMatchObject({ complete: true, clean: true, round: 1, last: false });
+    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'plan', '02', 'findings.md'))).toBe(true);
   });
 });
 

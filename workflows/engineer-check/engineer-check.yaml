@@ -118,9 +118,10 @@ nodes:
               blocking: { type: number }
               minor: { type: number }
               report: { type: string }
+              serious: { type: string }
               round: { type: number }
               last: { type: boolean }
-            required: [complete, clean, blocking, minor, report, round, last]
+            required: [complete, clean, blocking, minor, report, serious, round, last]
 
         - id: requirements
           display: { label: "Requirements (Codex)" }
@@ -209,7 +210,7 @@ nodes:
           when: "$consolidate.output.contradictions == 'true'"
           command: judge
           mcp: { path: .ew-mcp.json, optional: true }
-          model: ['@ew-judge', claude-fable-5-1]
+          model: ['@ew-judge', fable]
           effort: high
           output_format:
             type: object

@@ -24,7 +24,7 @@ const state = (artifacts: string) => JSON.parse(readFileSync(join(artifacts, 'bu
 const pick = (artifacts: string) => runScript('engineer-build/scripts/pick.ts', {}, { artifacts, cwd: join(artifacts, '..') }).output;
 const complete = JSON.stringify({ status: 'complete', summary: '', blocker: '', spec_conflict: '' });
 function record(artifacts: string, unit: string, results: Record<string, unknown>) {
-  const inputs: Record<string, string> = { unit, review_rounds: '3', implemented: 'null', consulted: 'null', checked: 'null', reviewed: 'null' };
+  const inputs: Record<string, string> = { unit, review_rounds: '3', implemented: 'null', consulted: 'null', checked: 'null', reviewed: 'null', fix_checked: 'null' };
   for (const [name, value] of Object.entries(results)) inputs[name] = typeof value === 'string' ? value : JSON.stringify(value);
   return runScript('engineer-build/scripts/record.ts', inputs, { artifacts }).output;
 }
@@ -39,12 +39,58 @@ describe('build loop state', () => {
     expect(pick(artifacts)).toMatchObject({ finished: true });
   });
 
-  test('review findings send the unit back for a fix round with the report', () => {
+  const serious = JSON.stringify([{ id: 'grounding-1', title: 'Null check missing' }, { id: 'adversarial-1', title: 'Race on save' }]);
+  const flawed = { complete: true, clean: false, report: '/r/findings.md', serious };
+
+  test('review findings send the unit back for a fix round, and the fix gets a check, not a full review', () => {
+    const artifacts = setup();
+    expect(pick(artifacts)).toMatchObject({ since: '' });
+    record(artifacts, 'U1', { implemented: complete, reviewed: flawed });
+    const next = pick(artifacts);
+    expect(next).toMatchObject({ unit: 'U1', mode: 'fix', round: 2, review: '/r/findings.md', serious });
+    expect(String(next?.since)).toMatch(/^[0-9a-f]{40}$/);
+    expect(String(next?.findings)).toContain('/r/findings.md');
+  });
+
+  test('a check that settles every serious finding ends the unit', () => {
     const artifacts = setup();
     pick(artifacts);
-    record(artifacts, 'U1', { implemented: complete, reviewed: { complete: true, clean: false, report: '/r/findings.md' } });
-    expect(pick(artifacts)).toMatchObject({ unit: 'U1', mode: 'fix', round: 2 });
-    expect(state(artifacts).units[0].findings).toContain('/r/findings.md');
+    record(artifacts, 'U1', { implemented: complete, reviewed: flawed });
+    pick(artifacts);
+    const settled = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'guard added' }, { id: 'adversarial-1', status: 'justified', evidence: 'saves are serialized' }], findings: [] };
+    expect(record(artifacts, 'U1', { implemented: complete, fix_checked: settled })).toMatchObject({ done: 1 });
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'done', review: '' });
+  });
+
+  test('a check that leaves a finding open or finds a new one is another round from its own report', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, reviewed: flawed });
+    pick(artifacts);
+    const partial = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }], findings: [{ severity: 'critical', issue: 'The guard swallows errors', fix: 'rethrow' }] };
+    record(artifacts, 'U1', { implemented: complete, fix_checked: partial });
+    const next = pick(artifacts);
+    expect(next).toMatchObject({ mode: 'fix', round: 3 });
+    expect(JSON.parse(String(next?.serious))).toEqual([{ id: 'adversarial-1', title: 'Race on save' }, { id: 'C2-1', title: 'The guard swallows errors' }]);
+    expect(readFileSync(String(next?.review), 'utf8')).toContain('CRITICAL C2-1');
+  });
+
+  test('failing project checks after a fix keep the review findings', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, reviewed: flawed });
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: '/c/verify.log' } });
+    const next = String(pick(artifacts)?.findings);
+    expect(next).toContain('/c/verify.log');
+    expect(next).toContain('/r/findings.md');
+  });
+
+  test('an incomplete review is no base for a check: the next review is a full one', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, reviewed: { complete: false, clean: false, report: '/r/partial.md', serious: '[]' } });
+    expect(pick(artifacts)).toMatchObject({ mode: 'fix', since: '' });
   });
 
   test('failed project checks are a fix round and skip review', () => {

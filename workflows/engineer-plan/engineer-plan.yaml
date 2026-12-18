@@ -3,7 +3,7 @@ description: |
   Building block of Engineering; not for a standalone run. Plans the change with ce-plan into
   $ARTIFACTS_DIR/doc.md (the same document as the specification), sized by the research: Sonnet
   for small, Opus for medium, Fable for large. Medium and large plans get an independent revmux
-  review. A person approves the plan when approve_plan is on. Writes the execution data the
+  review, then fixes, each checked by Codex. A person approves the plan when approve_plan is on. Writes the execution data the
   build and QA read.
 
 provider: claude
@@ -65,7 +65,7 @@ nodes:
     when: "$context.output.size == 'large'"
     command: plan
     mcp: { path: .ew-mcp.json, optional: true }
-    model: ['@ew-architect-large', claude-fable-5-1]
+    model: ['@ew-architect-large', fable]
     effort: high
     plugins: [compound-engineering@engineering-workflows]
     skills: [compound-engineering:ce-plan, compound-engineering:ce-doc-review]
@@ -85,57 +85,154 @@ nodes:
       large: { from: $plan-large.output, if_skipped: null }
     output_format: *planned
 
-  # Independent review of medium and large plans: revmux with the pack's plan profile
-  # (Claude lenses and a Codex peer), then a revision, until clean or out of rounds.
+  # Independent review of medium and large plans, once: revmux with the pack's plan profile
+  # (Claude lenses and a Codex peer). A blind second full review would find new things elsewhere
+  # instead of confirming the fixes, so the rounds after it check the fixes only.
   - id: plan-review
-    display: { label: "Plan review rounds" }
+    display: { label: "Plan review (revmux)" }
     depends_on: [planned]
     when: "$planned.output.status == 'planned' && $context.output.size != 'small'"
+    script: revmux
+    runtime: bun
+    timeout: 3600000
+    with:
+      task: plan
+      profile: ew-plan
+      base: $INPUTS.base
+      scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
+      goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document."
+      context_files: doc.md
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        complete: { type: boolean }
+        clean: { type: boolean }
+        blocking: { type: number }
+        minor: { type: number }
+        report: { type: string }
+        serious: { type: string }
+        round: { type: number }
+        last: { type: boolean }
+      required: [complete, clean, blocking, minor, report, serious, round, last]
+
+  # The planner fixes the findings and Codex checks that fix, until the check is clean or the
+  # review_rounds budget (the review above is round 1) runs out. An incomplete review is not
+  # fixed blind: its state goes to the person, or stops the run with approvals off.
+  - id: review-fixes
+    display: { label: "Fixes and their checks (Codex)" }
+    depends_on: [plan-review]
+    when: "$plan-review.output.complete == 'true' && $plan-review.output.clean == 'false' && $plan-review.output.last == 'false'"
     loop_group:
       max_iterations: 10
-      until_bash: 'c=$review.output.clean; l=$review.output.last; [ "$c" = true ] || [ "$l" = true ]'
+      until_bash: 'd=$fix-verdict.output.done; [ "$d" = true ]'
       nodes:
-        - id: review
-          display: { label: "Review" }
-          script: revmux
+        - id: fix-round
+          display: { label: "What to fix" }
           runtime: bun
-          timeout: 3600000
+          script: |
+            const take = process.env.INPUTS_PREV_REPORT ? 'PREV' : 'FIRST';
+            const value = name => process.env[`INPUTS_${take}_${name}`] ?? '';
+            console.log(JSON.stringify({ report: value('REPORT'), serious: value('SERIOUS'), round: Number(value('ROUND')) + 1 }));
           with:
-            task: plan
-            profile: ew-plan
-            base: $INPUTS.base
-            scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
-            goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document."
-            context_files: doc.md
-          output_format: &review-result
+            first_report: $plan-review.output.report
+            first_serious: $plan-review.output.serious
+            first_round: $plan-review.output.round
+            prev_report: $LOOP_PREV.fix-verdict.output.report
+            prev_serious: $LOOP_PREV.fix-verdict.output.serious
+            prev_round: $LOOP_PREV.fix-verdict.output.round
+          output_format:
             type: object
             additionalProperties: false
             properties:
-              complete: { type: boolean }
-              clean: { type: boolean }
-              blocking: { type: number }
-              minor: { type: number }
               report: { type: string }
+              serious: { type: string }
               round: { type: number }
-              last: { type: boolean }
-            required: [complete, clean, blocking, minor, report, round, last]
-        - id: revise
+            required: [report, serious, round]
+        - id: fix-snapshot
+          display: { label: "Keep the reviewed version" }
+          depends_on: [fix-round]
+          script: keep-reviewed
+          runtime: bun
+          with:
+            round: $fix-round.output.round
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              diff: { type: string }
+            required: [diff]
+        - id: fix
           display: { label: "Revise the plan" }
-          depends_on: [review]
-          # The last allowed round's findings are not revised blind: they stand for the person
-          # approving the plan, or stop the run when approvals are off.
-          when: "$review.output.clean == 'false' && $review.output.last == 'false'"
+          depends_on: [fix-snapshot]
           command: revise
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-architect', opus]
           effort: high
           with:
-            source: "the independent review report"
-            findings: $review.output.report
+            source: "the findings of the plan's review, or of the check of your previous fix"
+            findings: $fix-round.output.report
+        - id: fix-check
+          display: { label: "Check of the fix (Codex)" }
+          depends_on: [fix]
+          command: fix-check
+          provider: codex
+          effort: high
+          with:
+            subject: "the technical plan, revised after its review"
+            findings: $fix-round.output.report
+            serious: $fix-round.output.serious
+            summary: $fix.output
+            diff: $fix-snapshot.output.diff
+          output_format: &fix-check
+            type: object
+            additionalProperties: false
+            properties:
+              resolved:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    status: { type: string, enum: [fixed, justified, open] }
+                    evidence: { type: string }
+                  required: [id, status, evidence]
+              findings:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    severity: { type: string, enum: [critical, major, minor] }
+                    issue: { type: string }
+                    fix: { type: string }
+                  required: [severity, issue, fix]
+            required: [resolved, findings]
+        - id: fix-verdict
+          display: { label: "Verdict on the fix" }
+          depends_on: [fix-round, fix-check]
+          script: fix-verdict
+          runtime: bun
+          with:
+            serious: $fix-round.output.serious
+            round: $fix-round.output.round
+            check: $fix-check.output
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              clean: { type: boolean }
+              done: { type: boolean }
+              report: { type: string }
+              serious: { type: string }
+              minor: { type: number }
+              round: { type: number }
+            required: [clean, done, report, serious, minor, round]
 
   - id: review-state
     display: { label: "Plan review state" }
-    depends_on: [planned, plan-review]
+    depends_on: [planned, plan-review, review-fixes]
     trigger_rule: none_failed_min_one_success
     when: "$planned.output.status == 'planned'"
     script: review-state

@@ -2,7 +2,7 @@ name: engineer-build
 description: |
   Building block of Engineering; not for a standalone run. Implements the approved plan one unit
   at a time: ce-work for the unit, the project's checks, a revmux review of the unit's commits,
-  and fix rounds until the review is clean, before the next unit starts. A stuck implementer gets
+  then fix rounds, each checked by Codex, until clean, before the next unit starts. A stuck implementer gets
   an independent Codex decision, recorded in the plan when it changes a requirement. Then
   ce-simplify-code over the whole change.
 
@@ -48,9 +48,12 @@ nodes:
               mode: { type: string, enum: [implement, fix, retry] }
               round: { type: number }
               start: { type: string }
+              since: { type: string }
               findings: { type: string }
+              review: { type: string }
+              serious: { type: string }
               guidance: { type: string }
-            required: [finished, unit, title, mode, round, start, findings, guidance]
+            required: [finished, unit, title, mode, round, start, since, findings, review, serious, guidance]
 
         - id: implement
           display: { label: "Implement the unit" }
@@ -107,10 +110,13 @@ nodes:
               log: { type: string }
             required: [ran, passed, log]
 
+        # The unit's first review is a full revmux review of all its commits. A blind second one
+        # would find new things elsewhere instead of confirming the fixes: after a fix, Codex
+        # checks the fix only, against the findings it had to settle.
         - id: review
-          display: { label: "Review" }
+          display: { label: "Review (revmux)" }
           depends_on: [verify]
-          when: "$verify.output.passed == 'true'"
+          when: "$verify.output.passed == 'true' && $pick.output.since == ''"
           script: revmux
           runtime: bun
           timeout: 3600000
@@ -130,13 +136,53 @@ nodes:
               blocking: { type: number }
               minor: { type: number }
               report: { type: string }
+              serious: { type: string }
               round: { type: number }
               last: { type: boolean }
-            required: [complete, clean, blocking, minor, report, round, last]
+            required: [complete, clean, blocking, minor, report, serious, round, last]
+
+        - id: fix-check
+          display: { label: "Check of the fix (Codex)" }
+          depends_on: [verify]
+          when: "$verify.output.passed == 'true' && $pick.output.since != ''"
+          command: fix-check
+          provider: codex
+          effort: high
+          with:
+            subject: "unit $pick.output.unit ($pick.output.title) of the plan"
+            findings: $pick.output.review
+            serious: $pick.output.serious
+            summary: $implement.output.summary
+            diff: "`git diff $pick.output.since HEAD` in the checkout"
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              resolved:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    status: { type: string, enum: [fixed, justified, open] }
+                    evidence: { type: string }
+                  required: [id, status, evidence]
+              findings:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    severity: { type: string, enum: [critical, major, minor] }
+                    issue: { type: string }
+                    fix: { type: string }
+                  required: [severity, issue, fix]
+            required: [resolved, findings]
 
         - id: record
           display: { label: "Record the round" }
-          depends_on: [pick, implement, consult, verify, review]
+          depends_on: [pick, implement, consult, verify, review, fix-check]
           trigger_rule: none_failed_min_one_success
           script: record
           runtime: bun
@@ -146,6 +192,7 @@ nodes:
             consulted: { from: $consult.output, if_skipped: null }
             checked: { from: $verify.output, if_skipped: null }
             reviewed: { from: $review.output, if_skipped: null }
+            fix_checked: { from: $fix-check.output, if_skipped: null }
           output_format: &build-status
             type: object
             additionalProperties: false

@@ -1,6 +1,9 @@
 /compound-engineering:ce-plan Pipeline mode. This is the Engineering stage of an automated
-pipeline: nobody answers questions during this step, so never ask; decide, write each assumption
-down, and run the document review non-interactively.
+pipeline: nobody answers questions during this step, so never ask; decide and write each
+assumption down. Document review: run it non-interactively for a small plan. For a medium or
+large plan, explicitly skip ce-doc-review: the pipeline reviews the plan against the code with
+Claude and Codex right after this step, so the skip is not a gap and no reason to return
+`blocked`.
 
 Task: $INPUTS.task
 

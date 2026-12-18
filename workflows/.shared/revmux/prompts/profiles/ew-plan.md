@@ -34,14 +34,23 @@ Any of these may read `none provided`; calibrate to what you were given.
 
 ## Severity bar
 
-Severity is what goes wrong if the plan is executed as written.
+Severity is what goes wrong if the plan is executed as written, and whether fixing it later
+changes the plan itself. The build checks every unit with the project's linter, types and tests
+and reviews its code, so a mistake those catch costs less there than here.
 
 - **critical** — the plan cannot work, breaks something users rely on, or loses data.
-- **major** — a unit is missing or in the wrong order, a requirement is not covered, a risk has no
-  mitigation, or the verification would not catch the failure it is meant to catch.
-- **minor** — a real gap with contained impact.
+- **major** — fixing it changes the plan's structure: a unit is missing, must be split or merged,
+  or is in the wrong order; the delivery slices or an interface between units change; a
+  requirement or acceptance example is not covered or is wrong; a risk has no mitigation; or a
+  requirement or acceptance example has no check at all that would catch its failure.
+- **minor** — a real gap with contained impact, including a code-level mistake the build's checks
+  catch on the unit's first run: a wrong import, path or name, a handler on the wrong event, a
+  missing test wrapper. So is how strong a planned test's assertions are: the build reviews the
+  tests themselves.
 
-Wording, formatting and "consider maybe" notes are not findings.
+A point that needs a product or design decision the plan cannot make is a question, not a defect:
+report it as minor and say it is a question for the person. Wording, formatting and "consider
+maybe" notes are not findings.
 
 ## Reporting
 

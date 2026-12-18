@@ -11,7 +11,7 @@ if (!unit && !state.blocked && waiting.length > 0) {
   write(state);
 }
 if (!unit) {
-  emit({ finished: true, unit: '', title: '', mode: 'implement', round: 0, start: '', findings: '', guidance: '' });
+  emit({ finished: true, unit: '', title: '', mode: 'implement', round: 0, start: '', since: '', findings: '', review: '', serious: '[]', guidance: '' });
 } else {
   if (!unit.start_sha) unit.start_sha = head();
   if (!state.token || state.applied.includes(state.token)) state.token = `${unit.id}-${Date.now()}`;
@@ -23,7 +23,12 @@ if (!unit) {
     mode: unit.mode,
     round: unit.rounds + unit.checks + 1,
     start: unit.start_sha,
-    findings: unit.findings,
+    // Empty until a review completed: the next review is then a full one, else a check of the fix.
+    since: unit.reviewed_sha ?? '',
+    // Everything the fix works from: failed checks and the open review findings.
+    findings: [unit.findings, unit.review && `Review findings to fix: ${unit.review}`].filter(Boolean).join('\n\n'),
+    review: unit.review,
+    serious: JSON.stringify(unit.serious ?? []),
     guidance: unit.guidance,
   });
 }
