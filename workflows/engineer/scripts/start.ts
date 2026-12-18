@@ -1,12 +1,16 @@
 // Records the commit the run started on and lays out the specification as the document the plan
 // is written into. A specification from a run that did not end well is not used. An item keyed
-// by a tracker issue (PDF-123) gives the task key that branch names and PR titles carry.
+// by a tracker issue (PDF-123) gives the task key that branch names and PR titles carry. Gives the
+// agent steps their MCP servers.
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, item } from 'archon:script';
+import { writeStepMcp } from '../../.shared/mcp.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
+const skipped = await writeStepMcp();
+if (skipped.length) console.error(`MCP servers left out: ${skipped.join(', ')}`);
 const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 type Spec = { outcome?: string; document?: string; approved?: boolean } | null;

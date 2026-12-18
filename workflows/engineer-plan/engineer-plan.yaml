@@ -37,6 +37,7 @@ nodes:
     depends_on: [context]
     when: "$context.output.size == 'small'"
     command: plan
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-planner', sonnet]
     plugins: [compound-engineering@engineering-workflows]
     skills: [compound-engineering:ce-plan, compound-engineering:ce-doc-review]
@@ -52,6 +53,7 @@ nodes:
     depends_on: [context]
     when: "$context.output.size == 'medium'"
     command: plan
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-architect', opus]
     effort: high
     plugins: [compound-engineering@engineering-workflows]
@@ -62,6 +64,7 @@ nodes:
     depends_on: [context]
     when: "$context.output.size == 'large'"
     command: plan
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-architect-large', claude-fable-5-1]
     effort: high
     plugins: [compound-engineering@engineering-workflows]
@@ -123,6 +126,7 @@ nodes:
           # approving the plan, or stop the run when approvals are off.
           when: "$review.output.clean == 'false' && $review.output.last == 'false'"
           command: revise
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-architect', opus]
           effort: high
           with:
@@ -151,6 +155,7 @@ nodes:
     depends_on: [review-state]
     when: "$review-state.output.clean == 'true' && $INPUTS.approve_plan == 'false'"
     command: extract
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     output_format: &extracted
       type: object
@@ -203,6 +208,7 @@ nodes:
           display: { label: "Apply the requested changes" }
           when: "$LOOP_PREV.approve.output.decision == 'reject'"
           command: revise
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-architect', opus]
           effort: high
           with:
@@ -227,6 +233,7 @@ nodes:
           depends_on: [rework, recheck]
           trigger_rule: all_done
           command: extract
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-assistant', sonnet]
           output_format: *extracted
         - id: state

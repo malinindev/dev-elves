@@ -18,6 +18,7 @@ nodes:
   - id: publish
     display: { label: "Open or update pull requests" }
     command: publish
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     plugins: [compound-engineering@engineering-workflows]
     skills: [compound-engineering:ce-commit-push-pr, compound-engineering:ce-noslop]
@@ -49,6 +50,7 @@ nodes:
     display: { label: "CI and bot reviews" }
     depends_on: [evidence]
     command: babysit
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     plugins: [compound-engineering@engineering-workflows]
     skills:
@@ -84,6 +86,7 @@ nodes:
     depends_on: [once]
     when: "$once.output.first == 'true'"
     command: compound
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     plugins: [compound-engineering@engineering-workflows]
     skills: [compound-engineering:ce-compound]

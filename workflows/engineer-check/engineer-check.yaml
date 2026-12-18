@@ -45,6 +45,7 @@ nodes:
           display: { label: "Fix findings" }
           when: "$LOOP_PREV.round.output.next == 'fix'"
           command: fix
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-work, compound-engineering:ce-debug, compound-engineering:ce-simplify-code]
@@ -152,6 +153,7 @@ nodes:
           depends_on: [snapshot]
           when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
           command: tests
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-assistant', sonnet]
           output_format:
             type: object
@@ -182,6 +184,7 @@ nodes:
           depends_on: [integrate, snapshot, code-review, requirements, tests, qa]
           trigger_rule: all_done
           command: consolidate
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-assistant', sonnet]
           with:
             code_review: { from: $code-review.output, if_skipped: "not run" }
@@ -205,6 +208,7 @@ nodes:
           depends_on: [consolidate]
           when: "$consolidate.output.contradictions == 'true'"
           command: judge
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-judge', claude-fable-5-1]
           effort: high
           output_format:
@@ -278,6 +282,7 @@ nodes:
     context: fresh
     depends_on: [rounds]
     command: report
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     output_format:
       type: object

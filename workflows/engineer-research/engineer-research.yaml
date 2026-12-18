@@ -15,6 +15,7 @@ nodes:
   - id: research
     display: { label: "Codebase research" }
     command: research
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     mutates_checkout: false
     output_format:

@@ -34,7 +34,7 @@ product should do and why, at the level a product manager approves. It does not 
      options.
 4. Look at analytics only when the task explicitly asks for it, with the analytics tools this
    step has. If it asks and you have none, do not guess numbers: set `question` to ask the person
-   for the data or for an analytics connection (`.archon/mcp/analytics.json` in the project).
+   for the data, or to connect the analytics MCP server in Claude Code on this machine.
 5. Write the brief, with section headings in the brief's language:
    - A feature: `# <title>`, then Task (what the product will do, for whom), Today (how it works
      now), Solution (what changes, screen by screen or step by step), Scope (in and out),

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { outcomes, runScript, scratch } from './helpers.ts';
+import { outcomes, PACK, runScript, scratch } from './helpers.ts';
 
 describe('approval decision', () => {
   const answer = (iteration: number, decision: string) => ({
@@ -380,19 +380,45 @@ describe('approval message', () => {
   });
 });
 
-describe('research tools of the writing steps', () => {
-  test('a browser, plus the analytics servers of the project', () => {
-    const dir = scratch();
-    mkdirSync(join(dir, '.archon', 'mcp'), { recursive: true });
-    writeFileSync(join(dir, '.archon', 'mcp', 'analytics.json'), JSON.stringify({ mcpServers: { amplitude: { url: 'https://mcp.example' } } }));
-    const bin = join(dir, 'bin');
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
-    execFileSync('git', ['init', '-q'], { cwd: dir });
-    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
-    runScript('discovery/scripts/start.ts', {}, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { PATH: `${bin}:${process.env.PATH}` } });
-    const servers = JSON.parse(readFileSync(join(dir, '.ew-research-mcp.json'), 'utf8')).mcpServers;
-    expect(Object.keys(servers).sort()).toEqual(['amplitude', 'playwright']);
-    expect(servers.playwright.args).toContain('--headless');
+describe('MCP servers of the agent steps', () => {
+  test('the machine servers that answer now, and a browser; never a secret on disk', async () => {
+    const up = Bun.serve({ port: 0, fetch: () => new Response('{}') });
+    const down = Bun.serve({ port: 0, fetch: () => new Response('no', { status: 403 }) });
+    try {
+      const dir = scratch();
+      const config = join(dir, 'claude');
+      const plugin = (name: string, servers: unknown) => {
+        mkdirSync(join(config, 'skills', name, '.claude-plugin'), { recursive: true });
+        writeFileSync(join(config, 'skills', name, '.claude-plugin', 'plugin.json'), JSON.stringify({ name }));
+        writeFileSync(join(config, 'skills', name, '.mcp.json'), JSON.stringify({ mcpServers: servers }));
+      };
+      plugin('Linear', { linear: { type: 'http', url: '${HUB_URL}/linear', headers: { Authorization: 'Bearer ${HUB_TOKEN}' } } });
+      plugin('Slack', { slack: { type: 'http', url: `http://localhost:${down.port}/slack` } });
+      plugin('Local', { tool: { command: 'npx', args: ['some-mcp'] } });
+      const bin = join(dir, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+      const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: config, HUB_URL: `http://localhost:${up.port}`, HUB_TOKEN: 'secret-token' };
+      const run = Bun.spawn(['bun', '--no-env-file', `--preload=${join(PACK, '..', 'tests', 'archon-script.preload.ts')}`, join(PACK, 'discovery/scripts/start.ts')], {
+        cwd: dir,
+        env: { ...env, HOME: process.env.HOME ?? '', ARTIFACTS_DIR: join(dir, 'artifacts') },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const stderr = await new Response(run.stderr).text();
+      await run.exited;
+      const written = readFileSync(join(dir, '.ew-mcp.json'), 'utf8');
+      const servers = JSON.parse(written).mcpServers;
+      expect(Object.keys(servers).sort()).toEqual(['playwright', 'plugin:Linear:linear']);
+      expect(servers['plugin:Linear:linear'].url).toBe(`http://localhost:${up.port}/linear`);
+      expect(written).not.toContain('secret-token');
+      expect(stderr).toContain('plugin:Slack:slack (does not answer)');
+      expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).not.toContain('.ew-mcp.json');
+    } finally {
+      up.stop(true);
+      down.stop(true);
+    }
   });
 });

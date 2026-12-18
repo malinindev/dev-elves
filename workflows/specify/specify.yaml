@@ -57,6 +57,7 @@ nodes:
     depends_on: [start]
     when: "$start.output.has_brief == 'false' && $start.output.has_spec == 'false'"
     command: sufficiency
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     output_format:
       type: object

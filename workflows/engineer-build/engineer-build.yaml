@@ -57,6 +57,7 @@ nodes:
           depends_on: [pick]
           when: "$pick.output.finished == 'false'"
           command: implement
+          mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-work, compound-engineering:ce-simplify-code, compound-engineering:ce-debug]
@@ -167,6 +168,7 @@ nodes:
     depends_on: [status]
     when: "$status.output.blocked == ''"
     command: simplify
+    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-builder', sonnet]
     plugins: [compound-engineering@engineering-workflows]
     skills: [compound-engineering:ce-simplify-code]

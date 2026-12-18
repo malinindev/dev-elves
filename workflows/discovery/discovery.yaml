@@ -57,7 +57,7 @@ nodes:
           effort: high
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-ideate]
-          mcp: { path: .ew-research-mcp.json, optional: true }
+          mcp: { path: .ew-mcp.json, optional: true }
           with:
             feedback: $LOOP_PREV.ask.output.text
           output_format: &draft-result
@@ -92,7 +92,7 @@ nodes:
           effort: high
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-ideate]
-          mcp: { path: .ew-research-mcp.json, optional: true }
+          mcp: { path: .ew-mcp.json, optional: true }
           with:
             feedback: $LOOP_PREV.review.output.text
           output_format: *draft-result

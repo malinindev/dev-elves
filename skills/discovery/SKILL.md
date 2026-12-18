@@ -15,4 +15,4 @@ Follow `references/run-and-follow.md` with:
 - inputs: `task` = the user's problem or idea, complete.
 - add `--input approve_brief=false` only when the user asks to skip the approval.
 - look at analytics only when the user asks for it; then say so in the task text ("look at the
-  analytics"). The project provides the connection in `.archon/mcp/analytics.json`.
+  analytics"). The steps use the analytics MCP server set up in Claude Code on the machine.
