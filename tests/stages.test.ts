@@ -315,10 +315,11 @@ describe('the plan before a fix', () => {
 });
 
 describe('revmux review rounds', () => {
-  // A stand-in for the revmux CLI: `new` makes the round's directory, a run reports no findings.
+  // A stand-in for the revmux CLI: `new` lays a round out as revmux does (the round's directory,
+  // and `task.md` beside the rounds), a run reports no findings.
   const fake = `#!/usr/bin/env bash
 if [ "$1" = new ]; then
-  round="$7/$3/$5"; mkdir -p "$round/input"
+  round="$7/$3/$5"; mkdir -p "$round/input"; [ -e "$7/$3/task.md" ] || echo "---" > "$7/$3/task.md"
   printf '{"round_dir":"%s","input_dir":"%s/input","scope":"%s/input/scope.md"}' "$round" "$round" "$round"
 else
   echo '{"sources":{"expected":1,"reported":1,"degraded":[]},"findings":[]}'
@@ -348,6 +349,15 @@ fi
     writeFileSync(join(artifacts, 'revmux', 'tasks', 'plan', '02-retry', 'incomplete.md'), 'The review did not complete');
     expect(review(plan).output).toMatchObject({ complete: true, clean: true, round: 1, last: false });
     expect(existsSync(join(artifacts, 'revmux', 'tasks', 'plan', '03', 'findings.md'))).toBe(true);
+  });
+
+  test('each review of a task is a round of its own, beside the task file revmux keeps', () => {
+    const { artifacts, review } = checkout(fake);
+    expect(review(unit).output).toMatchObject({ complete: true, round: 1 });
+    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'build', 'task.md'))).toBe(true);
+    expect(review(unit).output).toMatchObject({ complete: true, round: 2 });
+    expect(review(unit).output).toMatchObject({ complete: true, round: 3, last: true });
+    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'build', '03', 'findings.md'))).toBe(true);
   });
 
   test('the retry groups verification by reviewer, which a failure on long directory names cannot repeat', () => {
