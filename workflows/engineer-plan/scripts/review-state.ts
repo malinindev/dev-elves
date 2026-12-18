@@ -17,7 +17,8 @@ function reviewState(): State {
   const review = lastOutput('plan-review');
   if (!review) return { reviewed: false, clean: true, open: false, line: "Small plan: no separate review beyond ce-plan's own document review." };
   const name = 'Independent review (revmux, Claude and Codex)';
-  if (review.complete === false) return { reviewed: true, clean: false, open: false, line: `${name} did not complete: ${review.report}` };
+  // Reviewers that did finish may still have found serious problems.
+  if (review.complete === false) return { reviewed: true, clean: false, open: Number(review.blocking) > 0, line: `${name} did not complete: ${review.report}` };
   if (review.clean === true) {
     const notes = Number(review.minor) > 0 ? `nothing serious; ${review.minor} minor notes, read them for questions to you: ${review.report}` : 'clean.';
     return { reviewed: true, clean: true, open: false, line: `${name}: ${notes}` };

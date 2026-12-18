@@ -28,7 +28,10 @@ branch's history uses.
 
 ## First publish (no `prs.json` yet)
 
-Run the `compound-engineering:ce-commit-push-pr` skill with `mode:pipeline babysit:off`, and:
+An earlier attempt may have opened pull requests before it failed: `gh pr list --head <branch>
+--state open` for each branch you would push. Push to those that exist instead of opening them
+again, and list them in `prs.json`. For the rest, run the `compound-engineering:ce-commit-push-pr`
+skill with `mode:pipeline babysit:off`, and:
 
 - One pull request: open it against `$BASE_BRANCH`; pass `--base $BASE_BRANCH` to `gh pr create`.
 - A stack: ask for stack mode explicitly, "ship this branch as a stack of pull requests, one per

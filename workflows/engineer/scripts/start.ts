@@ -6,9 +6,10 @@
 // A run started with `--adopt <run>` goes on from that run's approved plan instead: Archon hands
 // over its branch, and this script copies its plan, research and build state. Units that were
 // done stay done; a blocked unit starts again with fresh budgets, a full review and the person's
-// note. With no blocked unit (the run stopped in the final checks), the note goes to their fixes.
+// note. With no blocked unit (the run stopped in the final checks), the last unit opens again with
+// the note, and a check of the changes it makes.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import type { State } from '../../.shared/build-state.ts';
@@ -19,14 +20,24 @@ const adopted = process.env.ADOPTED_RUN_DIR ?? '';
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 /**
- * The commit the adopted run started on, as Archon recorded it (`archon workflow get`; the script
- * API reads no other run's record). Never from the run's artifacts or git refs, which its agents
- * could rewrite: hooks and review rules are read from that commit.
+ * The commit the first run of the adopted chain started on, as Archon recorded it (`archon workflow
+ * get`; the script API reads no other run's record). A run that adopted another started on that
+ * run's work, so the chain is followed back. Never from artifacts or git refs, which agents could
+ * rewrite: hooks and review rules are read from that commit.
  */
 function adoptedBase(): string {
-  const answer = spawnSync('archon', ['workflow', 'get', basename(adopted), '--json'], { encoding: 'utf8' });
-  const commit = answer.status === 0 ? JSON.parse(answer.stdout)?.checkout_baseline?.commit : undefined;
-  return typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit) ? commit : '';
+  let id = basename(adopted);
+  for (let hops = 0; hops < 20; hops += 1) {
+    const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
+    const run = answer.status === 0 ? JSON.parse(answer.stdout) : null;
+    if (typeof run?.adopted_from_run_id === 'string' && run.adopted_from_run_id) {
+      id = run.adopted_from_run_id;
+      continue;
+    }
+    const commit = run?.checkout_baseline?.commit;
+    return typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit) ? commit : '';
+  }
+  return '';
 }
 
 /** Why the adopted run cannot be continued, or '' when it can. */
@@ -49,21 +60,23 @@ function adopt() {
   }
   const note = input('task').trim();
   const file = join(artifacts, 'build', 'state.json');
-  const state = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as State) : null;
-  if (note && !state?.units.some(u => u.status === 'blocked')) {
-    // Read by the final checks' fixes as the oldest earlier findings.
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    writeFileSync(join(artifacts, 'check', 'findings-0.md'), `A person continued this run after it stopped, with this note: ${note}\n`);
+  if (!existsSync(file)) return;
+  const state = JSON.parse(readFileSync(file, 'utf8')) as State;
+  const fresh = { status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'retry', findings: '', review: '', serious: [] };
+  const finished = state.units.every(u => u.status === 'done');
+  for (const unit of state.units.filter(u => u.status === 'blocked')) {
+    const why = `The earlier run stopped here: ${state.blocked}. A person continued it${note ? ` with this note: ${note}` : ''}.`;
+    const work = unit.start_sha ? ` The unit's earlier work since ${unit.start_sha} is in the checkout: go on from it.` : '';
+    Object.assign(unit, fresh, { guidance: why + work, reviewed_sha: null });
   }
-  if (state) {
-    for (const unit of state.units.filter(u => u.status === 'blocked')) {
-      const why = `The earlier run stopped here: ${state.blocked}. A person continued it${note ? ` with this note: ${note}` : ''}.`;
-      const work = unit.start_sha ? ` The unit's earlier work since ${unit.start_sha} is in the checkout: go on from it.` : '';
-      Object.assign(unit, { status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'retry', findings: '', guidance: why + work, reviewed_sha: null, review: '', serious: [] });
-    }
-    state.blocked = '';
-    writeFileSync(file, JSON.stringify(state, null, 2));
+  const last = state.units.at(-1);
+  if (note && finished && last) {
+    // The run stopped in the final checks. What the note asks for is done as more of the last
+    // unit, and only those changes are checked.
+    Object.assign(last, fresh, { guidance: `The run stopped in its final checks after every unit was done. A person continued it with this note: ${note}`, reviewed_sha: git('rev-parse', 'HEAD') });
   }
+  state.blocked = '';
+  writeFileSync(file, JSON.stringify(state, null, 2));
 }
 
 const skipped = await writeStepMcp();

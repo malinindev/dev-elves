@@ -237,6 +237,8 @@ describe('plan review state at approval', () => {
   });
   test('an incomplete review is never clean', () => {
     expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, open: false, line: expect.stringContaining('did not complete') });
+    // What the reviewers that finished found is still open.
+    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false, clean: false, blocking: 1 } }])).toMatchObject({ clean: false, open: true });
   });
   test('after a request, the check of that change', () => {
     const check = { clean: true, findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };

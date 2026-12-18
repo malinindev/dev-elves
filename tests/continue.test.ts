@@ -8,7 +8,7 @@ import { runScript, scratch, writeJson } from './helpers.ts';
  * A checkout that started at `base` and holds a unit's earlier work, an Archon CLI that names the
  * item and recorded the earlier run's start, and the earlier run.
  */
-function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true } = {}) {
+function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false } = {}) {
   const dir = scratch();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
@@ -20,16 +20,22 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
   git('update-ref', 'refs/remotes/origin/main', work);
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  // `workflow runs --item-of` names the item; `workflow get` gives Archon's record of the earlier run.
-  const record = recorded ? `{"checkout_baseline":{"commit":"${base}"}}` : '{}';
-  writeFileSync(join(bin, 'archon'), `#!/bin/sh\nif [ "$2" = get ]; then echo '${record}'; else echo '{"item":{"key":"PPW-373"}}'; fi\n`, { mode: 0o755 });
+  // `workflow runs --item-of` names the item; `workflow get` gives Archon's record of a run. A
+  // chained earlier run adopted the first one and started on its work.
+  const first = recorded ? `{"checkout_baseline":{"commit":"${base}"}}` : '{}';
+  const earlier = chained ? `{"adopted_from_run_id":"first-run","checkout_baseline":{"commit":"${work}"}}` : first;
+  writeFileSync(
+    join(bin, 'archon'),
+    `#!/bin/sh\nif [ "$2" = get ] && [ "$3" = first-run ]; then echo '${first}'; elif [ "$2" = get ]; then echo '${earlier}'; else echo '{"item":{"key":"PPW-373"}}'; fi\n`,
+    { mode: 0o755 },
+  );
   mkdirSync(join(dir, 'claude'));
   const old = join(dir, 'old-run');
   writeFileSync(join(dir, 'doc.md'), '');
   writeJson(join(old, 'build', 'state.json'), {
     units: [
       { id: 'U1', title: 'one', depends_on: [], status: blocked ? 'blocked' : 'done', start_sha: base, rounds: 1, checks: 3, consults: 0, mode: 'fix', findings: 'Read the log', guidance: '', reviewed_sha: work, review: '/r/findings.md', serious: [{ id: 'C2-1', title: 'open' }] },
-      { id: 'U2', title: 'two', depends_on: ['U1'], status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '' },
+      { id: 'U2', title: 'two', depends_on: ['U1'], status: blocked ? 'pending' : 'done', rounds: 1, checks: 0, consults: 0, mode: 'fix', findings: '', guidance: '' },
     ],
     blocked: blocked ? 'U1: still failing project checks after 3 rounds.' : '',
     token: 'U1-1',
@@ -61,13 +67,22 @@ describe('a run that goes on from an earlier one', () => {
     expect(state.units[0].guidance).toContain('still failing project checks');
     expect(state.units[0].guidance).toContain('fixed on main');
     expect(state.units[0].guidance).toContain(base);
-    expect(state.units[1]).toMatchObject({ status: 'pending', mode: 'implement' });
+    expect(state.units[1]).toMatchObject({ status: 'pending', mode: 'fix' });
   });
 
-  test('a run stopped in the final checks passes the note to their fixes', () => {
+  test('a run stopped in the final checks reopens its last unit with the note, checked from here', () => {
     const { artifacts, start } = earlierRun({ blocked: false });
     expect(start('Merge origin/main: the flaky test is fixed there.').output).toMatchObject({ adopted: true });
-    expect(readFileSync(join(artifacts, 'check', 'findings-0.md'), 'utf8')).toContain('Merge origin/main');
+    const state = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8'));
+    expect(state.units[0]).toMatchObject({ status: 'done' });
+    expect(state.units[1]).toMatchObject({ status: 'pending', mode: 'retry', rounds: 0, serious: [] });
+    expect(state.units[1].guidance).toContain('Merge origin/main');
+    expect(state.units[1].reviewed_sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test('a run that adopted another started on its work: the base is the first run\'s', () => {
+    const { base, start } = earlierRun({ chained: true });
+    expect(start('go on').output).toMatchObject({ base, adopted: true });
   });
 
   test('is refused without Archon\'s record of where the earlier run started', () => {
