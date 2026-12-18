@@ -324,92 +324,89 @@ else
   echo '{"sources":{"expected":1,"reported":1,"degraded":[]},"findings":[]}'
 fi
 `;
-  test('a review a resumed run interrupted takes a directory but no round of the budget', () => {
+  const unit = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
+  const plan = { task: 'plan', profile: 'ew-plan', base: 'HEAD', scope: 'the plan', goal: '', context_files: '', review_rounds: '2' };
+  /** A checkout (the artifacts directory, a git repository) and a revmux on PATH running `script`. */
+  function checkout(script: string) {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
+    execFileSync('git', ['init', '-q'], { cwd: artifacts });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: artifacts });
     mkdirSync(join(dir, 'bin'));
-    writeFileSync(join(dir, 'bin', 'revmux'), fake);
+    writeFileSync(join(dir, 'bin', 'revmux'), script);
     chmodSync(join(dir, 'bin', 'revmux'), 0o755);
+    const review = (inputs: Record<string, string>) =>
+      runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    return { artifacts, review };
+  }
+  const read = (path: unknown) => readFileSync(String(path), 'utf8');
+
+  test('a review a resumed run interrupted, or one that did not complete, takes a directory but no round of the budget', () => {
+    const { artifacts, review } = checkout(fake);
     mkdirSync(join(artifacts, 'revmux', 'tasks', 'plan', '01'), { recursive: true });
-    // An earlier review that did not complete takes no round either.
     mkdirSync(join(artifacts, 'revmux', 'tasks', 'plan', '02-retry'), { recursive: true });
     writeFileSync(join(artifacts, 'revmux', 'tasks', 'plan', '02-retry', 'incomplete.md'), 'The review did not complete');
-    const inputs = { task: 'plan', profile: 'ew-plan', base: 'HEAD', scope: 'the plan', goal: '', context_files: '', review_rounds: '2' };
-    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
-    expect(output).toMatchObject({ complete: true, clean: true, round: 1, last: false });
+    expect(review(plan).output).toMatchObject({ complete: true, clean: true, round: 1, last: false });
     expect(existsSync(join(artifacts, 'revmux', 'tasks', 'plan', '03', 'findings.md'))).toBe(true);
   });
 
   test('the retry groups verification by reviewer, which a failure on long directory names cannot repeat', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    mkdirSync(join(dir, 'bin'));
     // Fails as revmux did on three deep directories, unless verification is grouped by source.
-    writeFileSync(join(dir, 'bin', 'revmux'), fake.replace('else\n', 'elif [[ " $* " != *" --verify-group-by source "* ]]; then\n  echo "file name too long" >&2; exit 2\nelse\n'));
-    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
-    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
-    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    const { review } = checkout(fake.replace('else\n', 'elif [[ " $* " != *" --verify-group-by source "* ]]; then\n  echo "file name too long" >&2; exit 2\nelse\n'));
+    const { output } = review(unit);
     expect(output).toMatchObject({ complete: true, clean: true });
     expect(String(output?.report)).toContain('01-retry');
   });
 
   test('a review revmux cannot even start reports itself incomplete with the reason, and fails nothing', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    mkdirSync(join(dir, 'bin'));
-    writeFileSync(join(dir, 'bin', 'revmux'), '#!/usr/bin/env bash\necho "error: tasks dir is not writable" >&2\nexit 2\n');
-    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
-    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
-    const { status, output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    const { review } = checkout('#!/usr/bin/env bash\necho "error: tasks dir is not writable" >&2\nexit 2\n');
+    const { status, output } = review(unit);
     expect(status).toBe(0);
     expect(output).toMatchObject({ complete: false, clean: false });
-    expect(readFileSync(String(output?.report), 'utf8')).toContain('tasks dir is not writable');
-  });
-
-  test('a retry that gets no report keeps the serious findings of the first attempt', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    mkdirSync(join(dir, 'bin'));
-    // The first attempt: one reviewer degraded, the other found a major problem. The retry fails.
-    const partial = '{"sources":{"expected":2,"reported":1,"degraded":["bugs"]},"findings":[{"id":"adversarial-1","file":"src/a.ts","severity":"major","title":"Lost write"}]}';
-    writeFileSync(join(dir, 'bin', 'revmux'), fake.replace('else\n', `elif [[ " $* " == *" --verify-group-by source "* ]]; then\n  exit 2\nelse\n  echo '${partial}'; exit 1\n`));
-    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
-    const inputs = { task: 'plan', profile: 'ew-plan', base: 'HEAD', scope: 'the plan', goal: '', context_files: '', review_rounds: '2' };
-    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
-    expect(output).toMatchObject({ complete: false, blocking: 1, serious: JSON.stringify([{ id: 'adversarial-1', title: 'Lost write', file: 'src/a.ts' }]) });
-    const report = readFileSync(String(output?.report), 'utf8');
-    expect(report).toContain('from the first attempt');
-    expect(report).toContain('MAJOR adversarial-1');
-    expect(String(output?.report)).toMatch(/01-retry\/incomplete\.md$/);
-  });
-
-  test('a review whose round cannot be written still reports, next to the rounds', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    mkdirSync(join(dir, 'bin'));
-    writeFileSync(join(dir, 'bin', 'revmux'), fake);
-    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
-    // The tasks directory is a file, so no round can be made in it.
-    mkdirSync(join(artifacts, 'revmux'), { recursive: true });
-    writeFileSync(join(artifacts, 'revmux', 'tasks'), '');
-    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
-    const { status, output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
-    expect(status).toBe(0);
-    expect(output).toMatchObject({ complete: false });
-    expect(String(output?.report)).toBe(join(artifacts, 'revmux', 'build-01-retry-incomplete.md'));
-    expect(readFileSync(String(output?.report), 'utf8')).toContain('The review did not complete');
+    expect(read(output?.report)).toContain('tasks dir is not writable');
   });
 
   test('a review whose tool fails names the error in its report', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    mkdirSync(join(dir, 'bin'));
-    writeFileSync(join(dir, 'bin', 'revmux'), fake.replace('else\n', 'else\n  echo "error: review failed: file name too long" >&2; exit 2\n'));
-    chmodSync(join(dir, 'bin', 'revmux'), 0o755);
-    const inputs = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
-    const { output } = runScript('.shared/scripts/revmux.ts', inputs, { artifacts, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    const { review } = checkout(fake.replace('else\n', 'else\n  echo "error: review failed: file name too long" >&2; exit 2\n'));
+    const { output } = review(unit);
     expect(output).toMatchObject({ complete: false });
-    expect(readFileSync(String(output?.report), 'utf8')).toContain('revmux exited with 2: error: review failed: file name too long');
+    expect(read(output?.report)).toContain('revmux exited with 2: error: review failed: file name too long');
+  });
+
+  test('when neither attempt completes, the serious findings of both are reported', () => {
+    // The first attempt: one reviewer degraded, the other found a major problem. The retry: the
+    // other way round, with nothing found.
+    const partial = '{"sources":{"expected":2,"reported":1,"degraded":["bugs"]},"findings":[{"id":"adversarial-1","file":"src/a.ts","severity":"major","title":"Lost write"}]}';
+    const empty = '{"sources":{"expected":2,"reported":1,"degraded":["adversarial"]},"findings":[]}';
+    const { review } = checkout(fake.replace('else\n', `elif [[ " $* " == *" --verify-group-by source "* ]]; then\n  echo '${empty}'\nelse\n  echo '${partial}'; exit 1\n`));
+    const { output } = review(plan);
+    expect(output).toMatchObject({ complete: false, blocking: 1, serious: JSON.stringify([{ id: 'first-adversarial-1', title: 'Lost write', file: 'src/a.ts' }]) });
+    expect(read(output?.report)).toContain('MAJOR first-adversarial-1');
+    expect(String(output?.report)).toMatch(/01-retry\/incomplete\.md$/);
+  });
+
+  test('a listing of the review rules that fails stops the review instead of reviewing without them', () => {
+    const { output } = checkout(fake).review({ ...unit, base: 'no-such-commit' });
+    expect(output).toMatchObject({ complete: false });
+    expect(read(output?.report)).toContain('git ls-tree no-such-commit failed');
+  });
+
+  test('a review whose report cannot be written in its round does not count, and reports next to the rounds', () => {
+    // The run leaves a directory where the report goes.
+    const { artifacts, review } = checkout(fake.replace('else\n', 'else\n  mkdir -p "$6/$2/$4/findings.md"\n'));
+    const { output } = review(unit);
+    expect(output).toMatchObject({ complete: false, report: join(artifacts, 'revmux', 'build-01-incomplete.md') });
+    expect(read(output?.report)).toContain('its report could not be written');
+  });
+
+  test('a task directory that cannot be read is an incomplete review, not a failed node', () => {
+    const { artifacts, review } = checkout(fake);
+    mkdirSync(join(artifacts, 'revmux', 'tasks'), { recursive: true });
+    writeFileSync(join(artifacts, 'revmux', 'tasks', 'build'), '');
+    const { status, output } = review(unit);
+    expect(status).toBe(0);
+    expect(output).toMatchObject({ complete: false, clean: false });
+    expect(read(output?.report)).toContain('The review did not complete');
   });
 });
 

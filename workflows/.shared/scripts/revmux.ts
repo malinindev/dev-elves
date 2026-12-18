@@ -36,6 +36,8 @@ function prepareConfig(): string {
   const dir = mkdtempSync(join(root, 'config-'));
   const base = input('base');
   const listed = spawnSync('git', ['ls-tree', '-d', base, '.revmux'], { encoding: 'utf8', timeout: SETUP_MS });
+  // Only a listing that ran says whether the project has rules; a failed one must not mean "none".
+  if (listed.error || listed.status !== 0) throw new Error(`git ls-tree ${base} failed: ${listed.error?.message ?? listed.stderr.trim()}`);
   if (listed.stdout.trim()) {
     const archive = execFileSync('git', ['archive', '--format=tar', base, '.revmux'], { timeout: SETUP_MS });
     execFileSync('tar', ['-x', '-C', dir, '--strip-components=1'], { input: archive, timeout: SETUP_MS });
@@ -120,55 +122,93 @@ function toMarkdown(findings: Finding[]) {
     .join('\n');
 }
 
-// Rounds are numbered per task. A resumed run reviews in a new directory (revmux refuses to rerun
-// one), but only a review that completed and wrote its findings counts against the review_rounds
-// budget; an incomplete one writes `incomplete.md` instead.
-const taskDir = join(tasksDir, task);
-const entries = existsSync(taskDir) ? readdirSync(taskDir) : [];
-const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)).size;
-const name = String(numbers(entries) + 1).padStart(2, '0');
-const round = numbers(entries.filter(n => existsSync(join(taskDir, n, 'findings.md')))) + 1;
-// A round counts only when every reviewer reported and every finding was verified. One retry,
-// which groups verification by the reviewer that raised a finding: revmux names each directory
-// group's prompt file after its directories, and three deep ones exceed the file system's 255-byte
-// limit, which fails the same way on every attempt; reviewer names are short.
-const first = runRound(name);
-let attempt = first;
-if (incomplete(first) && deadline - Date.now() >= RETRY_MS) attempt = runRound(`${name}-retry`, ['--verify-group-by', 'source']);
-const why = incomplete(attempt);
-// A retry that got no report keeps what the first attempt's reviewers found: a serious finding
-// from a review that did not complete still has to reach the person or the next fix.
-const reported = attempt.report ? attempt : first;
-const findings = reported.report?.findings ?? [];
-const blocking = findings.filter(f => f.severity === 'critical' || f.severity === 'major');
-
-/** Writes the report into the round, or next to the rounds when the round cannot be written. */
-function writeReport(text: string): string {
-  const places = [join(attempt.dir, why ? 'incomplete.md' : 'findings.md'), join(root, `${task}-${basename(attempt.dir)}-${why ? 'incomplete' : 'findings'}.md`)];
-  for (const path of places) {
-    try {
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text);
-      return path;
-    } catch {
-      // The next place; with none left, the output still says the review did not complete.
-    }
+/** Writes a file and returns why it could not, or an empty string. */
+function tryWrite(path: string, text: string): string {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
-  return '';
 }
-const log = join(attempt.dir, 'stderr.log');
-const from = reported === attempt ? '' : ` The findings below are from the first attempt (${first.dir}).`;
-const header = why ? `The review did not complete: ${why}.${existsSync(log) ? ` Its log: ${log}` : ''}${from}\n\n` : '';
-const reportPath = writeReport(header + toMarkdown(findings));
-emit({
-  complete: !why,
-  clean: !why && blocking.length === 0,
-  blocking: blocking.length,
-  minor: findings.length - blocking.length,
-  report: reportPath,
-  // The critical and major findings by ID: a later check of the fix must settle each of them.
-  serious: JSON.stringify(blocking.map(f => ({ id: f.id, title: f.title, file: f.file ?? '' }))),
-  round,
-  // The last round the review_rounds setting allows: a loop stops revising after it.
-  last: round >= (Number(input('review_rounds')) || 3),
-});
+
+type Output = {
+  complete: boolean;
+  clean: boolean;
+  blocking: number;
+  minor: number;
+  report: string;
+  serious: string;
+  round: number;
+  last: boolean;
+};
+
+function review(): Output {
+  // Rounds are numbered per task. A resumed run reviews in a new directory (revmux refuses to
+  // rerun one), but only a review that completed and wrote its findings in its round counts
+  // against the review_rounds budget; an incomplete one writes `incomplete.md` instead.
+  const taskDir = join(tasksDir, task);
+  const entries = existsSync(taskDir) ? readdirSync(taskDir) : [];
+  const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1]).filter(Boolean)).size;
+  const name = String(numbers(entries) + 1).padStart(2, '0');
+  const round = numbers(entries.filter(n => existsSync(join(taskDir, n, 'findings.md')))) + 1;
+  // A round counts only when every reviewer reported and every finding was verified. One retry,
+  // which groups verification by the reviewer that raised a finding: revmux names each directory
+  // group's prompt file after its directories, and three deep ones exceed the file system's
+  // 255-byte limit, which fails the same way on every attempt; reviewer names are short.
+  const first = runRound(name);
+  let attempt = first;
+  if (incomplete(first) && deadline - Date.now() >= RETRY_MS) attempt = runRound(`${name}-retry`, ['--verify-group-by', 'source']);
+  let why = incomplete(attempt);
+  // When neither attempt completed, both report what their reviewers found: a serious finding of
+  // an incomplete review still has to reach the person or the next fix.
+  const earlier = why && attempt !== first ? (first.report?.findings ?? []).map(f => ({ ...f, id: `first-${f.id}` })) : [];
+  const findings = [...(attempt.report?.findings ?? []), ...earlier];
+  const blocking = findings.filter(f => f.severity === 'critical' || f.severity === 'major');
+  const log = join(attempt.dir, 'stderr.log');
+  const text = (reason: string) => {
+    if (!reason) return toMarkdown(findings);
+    const where = existsSync(log) ? ` Its log: ${log}` : '';
+    const marked = earlier.length > 0 ? ` Findings marked \`first-\` are from the first attempt (${first.dir}).` : '';
+    return `The review did not complete: ${reason}.${where}${marked}\n\n${toMarkdown(findings)}`;
+  };
+  let report = join(attempt.dir, why ? 'incomplete.md' : 'findings.md');
+  let failed = tryWrite(report, text(why));
+  if (failed) {
+    // Only a report in its round counts as a review: written anywhere else, it is an incomplete one.
+    why = [why, `its report could not be written to ${report} (${failed})`].filter(Boolean).join('; ');
+    report = join(root, `${task}-${basename(attempt.dir)}-incomplete.md`);
+    failed = tryWrite(report, text(why));
+  }
+  if (failed) {
+    console.error(`The review did not complete: ${why}. Its report could not be written to ${report} either (${failed}).`);
+    report = '';
+  }
+  return {
+    complete: !why,
+    clean: !why && blocking.length === 0,
+    blocking: blocking.length,
+    minor: findings.length - blocking.length,
+    report,
+    // The critical and major findings by ID: a later check of the fix must settle each of them.
+    serious: JSON.stringify(blocking.map(f => ({ id: f.id, title: f.title, file: f.file ?? '' }))),
+    round,
+    // The last round the review_rounds setting allows: a loop stops revising after it.
+    last: round >= (Number(input('review_rounds')) || 3),
+  };
+}
+
+// Anything that goes wrong is an incomplete review, never a failed node: a failed node fails the
+// loop it is in, and with it the run.
+let output: Output;
+try {
+  output = review();
+} catch (error) {
+  const why = error instanceof Error ? error.message : String(error);
+  const report = join(root, `${task}-incomplete-${Date.now()}.md`);
+  const failed = tryWrite(report, `The review did not complete: ${why}.\n`);
+  if (failed) console.error(`The review did not complete: ${why}. Its report could not be written to ${report} (${failed}).`);
+  output = { complete: false, clean: false, blocking: 0, minor: 0, report: failed ? '' : report, serious: '[]', round: 1, last: false };
+}
+emit(output);
