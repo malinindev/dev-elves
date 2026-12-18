@@ -106,9 +106,9 @@ git -C ~/.engineering-workflows pull && ~/.engineering-workflows/toolchain/setup
 
 ### Как шаги вызывают навыки
 
-Скилл `/engineer` только запускает Archon и ведёт запуск: ждёт, показывает документы на согласование, передаёт ответы. Поэтому в [`skills/engineer/SKILL.md`](skills/engineer/SKILL.md) всего несколько строк, а общая процедура для всех четырёх скиллов лежит в [`skills/_shared/run-and-follow.md`](skills/_shared/run-and-follow.md). Работу делают шаги workflow. Навыки плагинов Claude Code вызываются из промптов этих шагов в папках `commands/`. Сейчас подключён один плагин — Compound Engineering, но механизм для любого плагина одинаковый.
+Все четыре скилла (`/feature`, `/discovery`, `/specify`, `/engineer`) только запускают Archon и ведут запуск: ждут, показывают документы на согласование, передают ответы. Поэтому в каждом `SKILL.md` всего несколько строк: какой workflow запустить и с какими входами. Общая процедура для всех лежит в [`skills/_shared/run-and-follow.md`](skills/_shared/run-and-follow.md). Работу делают шаги workflow. Навыки плагинов Claude Code вызываются из промптов этих шагов в папках `commands/`. Сейчас подключён один плагин — Compound Engineering, но механизм для любого плагина одинаковый.
 
-Вот путь от команды до навыка на примере плана небольшой задачи:
+Путь от команды до навыка на примере `/engineer` и плана небольшой задачи. У остальных скиллов он такой же, отличаются только workflow и шаги:
 
 ```mermaid
 flowchart TD
