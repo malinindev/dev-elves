@@ -52,6 +52,20 @@ inputs:
       checks; no tests beyond verify_command's. Never a test suite, a browser one above all: it
       runs on every pull request of a stack and every round, hours on one machine. A test the
       task breaks without changing it is CI's to catch. Empty: verify_command runs instead.
+      Each command fails on what it finds: a tool that exits 0 with findings is wrapped so it
+      does not (/setup-repo).
+  publish_gates:
+    type: list
+    default: ""
+    section: Checks
+    description: >-
+      The gates on the way to a push that /setup-repo found and folded into integration_command,
+      so the final check catches what they would refuse: git-pre-commit, git-pre-push, and each
+      hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
+      codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's compact JSON for a hook
+      with no command). A run refuses
+      to start when the repository has a gate this list does not name, and names the id. A push a
+      gate refuses anyway is fixed and published again.
 
   qa_start_command:
     default: ""
@@ -78,6 +92,27 @@ inputs:
       For a repository with several apps, instead of qa_start_command: a YAML list, one entry per
       app, `{name, paths, start, ready}`. QA starts the apps whose `paths` the change touches, or
       every app when it touches none of them; `start` listens on $PORT, `ready` defaults to `/`.
+  qa_login:
+    default: ""
+    section: QA
+    description: >-
+      How the blind tester signs in, as text it reads: the steps and the accounts, with a second
+      account for sharing scenarios, such as `Sign in at /login with $QA_EMAIL and $QA_PASSWORD.
+      Sharing: $QA_EMAIL_2 and $QA_PASSWORD_2.` Each $NAME is a variable of the run's environment
+      (the repository's or ~/.archon/.env): the tester types its name and never sees its value.
+      Empty: QA tests as a guest.
+  qa_fixtures:
+    default: ""
+    section: QA
+    description: >-
+      Folders of the repository, comma-separated, with the files the tester may add through the
+      app's file chooser, such as the test PDFs of the e2e suite. Empty: it adds no files.
+  qa_seed_command:
+    default: ""
+    section: QA
+    description: >-
+      Makes the data the scenarios need (shared folders, another account's documents), run in the
+      checkout before each blind QA round, before the apps start. Empty: none.
 
   stack:
     type: enum
@@ -165,6 +200,10 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      qa_login: { input: qa_login }
+      qa_fixtures: { input: qa_fixtures }
+      qa_seed_command: { input: qa_seed_command }
+      publish_gates: { input: publish_gates }
       doc_language: { input: doc_language }
       title_language: { input: title_language }
   engineer-after-specify:
@@ -190,6 +229,10 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      qa_login: { input: qa_login }
+      qa_fixtures: { input: qa_fixtures }
+      qa_seed_command: { input: qa_seed_command }
+      publish_gates: { input: publish_gates }
       doc_language: { input: doc_language }
       title_language: { input: title_language }
   specify-for-engineer:
@@ -217,6 +260,10 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      qa_login: { input: qa_login }
+      qa_fixtures: { input: qa_fixtures }
+      qa_seed_command: { input: qa_seed_command }
+      publish_gates: { input: publish_gates }
       doc_language: { input: doc_language }
       title_language: { input: title_language }
   discovery-for-specify:
@@ -244,5 +291,9 @@ bindings:
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
+      qa_login: { input: qa_login }
+      qa_fixtures: { input: qa_fixtures }
+      qa_seed_command: { input: qa_seed_command }
+      publish_gates: { input: publish_gates }
       doc_language: { input: doc_language }
       title_language: { input: title_language }

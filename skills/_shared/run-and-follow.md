@@ -87,6 +87,12 @@ Keep the current run's ID; it changes when one stage starts the next.
    - `pr-with-remarks`: the same, and say how many open remarks the run left: they are in the
      "Open remarks" section of each pull request's description and in the report. Stop following.
    - `stopped`: say so. Stop following.
+   - `not-published`: a gate of the repository on the push (a git hook, a Claude Code or Codex
+     hook) still refused after the run's fixes of what it found, or a fix left the code as the
+     gate had refused it. Show the reason, the number of fixes and the findings from the result's
+     `summary`, and say the code is on the local branches of the run's checkout. It goes on like
+     a `failed` run below, with `--adopt`: code the gate refused is fixed first, and a note in
+     `task` adds to that fix. Stop following.
    - `failed`: show the reason from the result's `summary`. An Engineering run that has a plan and
      opened no pull request goes on from that plan once the cause is fixed: start `engineer` again
      on the same item with `--adopt <runId>` added and `task` set to the user's note for the work

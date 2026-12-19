@@ -6,9 +6,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
+import { SCENARIO_FILES } from '../../.shared/saved-validation.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
-type Scenario = { id: string; title: string; steps: string };
+type Scenario = { id: string; title: string; steps: string; files?: { name: string; content: string }[] };
 type Slice = { name: string; units: string[] };
 type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[] };
 
@@ -61,6 +62,8 @@ function approved(plan: Extracted) {
   writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
   writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(plan.scenarios.map(s => s.id)));
   writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
+  const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
+  if (files.length) writeFileSync(join(artifacts, SCENARIO_FILES), JSON.stringify(files, null, 2));
   emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { outcomes, PACK, runScript, scratch } from './helpers.ts';
 
@@ -42,6 +42,12 @@ describe('plan result', () => {
     expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toContain('AE1');
     expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'units.json'), 'utf8'))).toHaveLength(2);
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
+  });
+  test('a scenario carries the text files it adds, which QA makes into files', () => {
+    const scenarios = [{ id: 'AE2', title: 'bad line', steps: 'Import bad-line.csv. See an error.', files: [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }] }];
+    const { artifacts } = run('small', 'auto', plan([], undefined, scenarios));
+    expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toBe('## AE2: bad line\n\nImport bad-line.csv. See an error.\n');
+    expect(JSON.parse(readFileSync(join(artifacts, 'qa', 'scenario-files.json'), 'utf8'))).toEqual([{ scenario: 'AE2', name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }]);
   });
   test('a large plan ships as a stack', () => {
     expect(run('large', 'auto').result).toMatchObject({ stack: true });
@@ -497,6 +503,90 @@ describe('blind QA result', () => {
   test('an extra failed result is not a pass', () => {
     expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }, { id: 'X', device: 'desktop', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
   });
+  test('a round with every scenario blocked is no QA result: the environment failed', () => {
+    const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account' });
+    const output = finish([blocked('AE1'), blocked('AE2')], undefined, [], []);
+    expect(output).toMatchObject({ ran: false, passed: false, problem: 'environment' });
+    expect(readFileSync(String(output?.report), 'utf8')).toContain('QA could not carry out any scenario in this environment');
+    expect(finish([blocked('AE1'), { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+    // An answer with no check at all, or only checks of no expected scenario, judged nothing either.
+    expect(finish([], undefined, [], [])).toMatchObject({ ran: false, problem: 'environment' });
+    expect(finish([{ id: 'X', device: 'desktop', status: 'fail', observed: '' }], undefined, [], [])).toMatchObject({ ran: false, problem: 'environment' });
+  });
+});
+
+describe('blind QA start', () => {
+  function start(inputs: Record<string, string>, env: Record<string, string> = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles: unknown[] = []) {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    if (scenarioFiles.length) writeFileSync(join(artifacts, 'qa', 'scenario-files.json'), JSON.stringify(scenarioFiles));
+    mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
+    writeFileSync(join(dir, 'fixtures', 'pdf', 'one.pdf'), 'pdf');
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+    const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
+    const all = { command: server, ready_path: '/', apps: '', devices: 'desktop', login: '', fixtures: '', seed: '', base, ...inputs };
+    const result = runScript('engineer-qa/scripts/start.ts', all, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, ...env } });
+    const stop = () => runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir });
+    if (result.output?.problem) stop();
+    return { ...result, dir, artifacts, stop };
+  }
+  test('the tester signs in by names whose values only the browser gets, and has copies of the fixture files', () => {
+    const seeded = join(scratch(), 'seeded');
+    const result = start({ login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo "as $QA_EMAIL"` }, { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
+    const files = join(result.artifacts, 'qa', 'files');
+    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
+    expect(readFileSync(join(files, 'repo', 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
+    expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
+    expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('as <secret QA_EMAIL>\n');
+    // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
+    const configDir = readFileSync(join(result.artifacts, 'qa-runtime', 'browser-config'), 'utf8').trim();
+    expect(configDir.startsWith(result.artifacts)).toBe(false);
+    const config = join(configDir, 'playwright.json');
+    expect(JSON.parse(readFileSync(config, 'utf8')).secrets).toEqual({ QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
+    expect(statSync(config).mode & 0o777).toBe(0o600);
+    expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
+    // The browser starts in the copies' folder, its only root, so the files it may upload are the copies.
+    const browser = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
+    expect(browser.args.slice(3)).toEqual([files, join(result.dir, 'bin', 'playwright-mcp'), '--config', config, '--ignore-roots']);
+    result.stop();
+    expect(existsSync(configDir)).toBe(false);
+  });
+  test('the stop step removes only a browser config folder of its own', () => {
+    const result = start({});
+    const elsewhere = scratch();
+    writeFileSync(join(elsewhere, 'keep'), 'x');
+    writeFileSync(join(result.artifacts, 'qa-runtime', 'browser-config'), elsewhere);
+    result.stop();
+    expect(existsSync(join(elsewhere, 'keep'))).toBe(true);
+  });
+  test('the files the scenarios add are files the tester may add, exactly as given, a name never a path', () => {
+    const contents = ['item,amount\nPizza;24', '', '## Notes: not a scenario\n```\n'];
+    const listed = [
+      { scenario: 'AE2', name: 'bad-line.csv', content: contents[0] },
+      { scenario: 'AE2', name: '.csv', content: contents[1] },
+      { scenario: 'AE5', name: 'notes.md', content: contents[2] },
+      { scenario: 'AE5', name: 'notes.md', content: 'second of the same name' },
+      { scenario: 'AE5', name: '../../escape.md', content: 'x' },
+    ];
+    const result = start({}, {}, '## AE2: bad line\n\nsteps\n', listed);
+    const files = join(result.artifacts, 'qa', 'files', 'scenarios');
+    const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', '.csv'), join(files, 'AE5', 'notes.md')];
+    expect(String(result.output?.fixtures).split('\n')).toEqual([...staged, '(left out: a second "notes.md" of AE5)', '(left out: "../../escape.md" of AE5, which is not a file name)']);
+    expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);
+    result.stop();
+  });
+  test('a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment\'s fault', () => {
+    expect(start({ login: 'Use $QA_EMAIL.' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('QA_EMAIL') });
+    expect(start({ fixtures: 'nowhere' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('nowhere') });
+    expect(start({ seed: 'echo no database >&2; exit 3' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('no database') });
+  });
 });
 
 /** A home whose login profile puts a folder of its own first on PATH. */
@@ -584,6 +674,22 @@ describe('delivery verified against GitHub', () => {
     ).output;
   }
 
+  test('QA recordings are attached only when that QA round tested the published code', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const qa = join(s.artifacts, 'qa');
+    mkdirSync(qa);
+    writeFileSync(join(qa, 'scenarios.md'), '## S1: upload\n');
+    writeFileSync(join(qa, 'S1.png'), 'first');
+    writeFileSync(join(qa, 'tested-tree'), execFileSync('git', ['rev-parse', 'a^{tree}'], { cwd: s.work, encoding: 'utf8' }).trim());
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: s.work, encoding: 'utf8' }).trim();
+    const evidence = () => runScript('engineer-ship/scripts/evidence.ts', {}, { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}` } }).output;
+    expect(evidence()).toEqual({ attached: 1, error: '' });
+    writeFileSync(join(s.work, 'fix.txt'), 'fixed after QA');
+    git('add', 'fix.txt');
+    git('commit', '-q', '-m', 'fix');
+    writeFileSync(join(qa, 'S1.png'), 'second');
+    expect(evidence()).toEqual({ attached: 0, error: 'The blind QA recordings are of earlier code than the code published, so none were attached.' });
+  });
   test('a chained stack with green CI is ready', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]), 2)).toMatchObject({ status: 'ready', moved: false });
   });
@@ -623,6 +729,31 @@ describe('delivery verified against GitHub', () => {
     ).output;
     expect(output).toMatchObject({ status: 'failed' });
     expect(readFileSync(file, 'utf8')).toContain('"isDraft":true');
+  });
+  test('a push a gate refused is reported with the gate\'s output, kept under a name of its own', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    writeFileSync(join(s.artifacts, 'plan', 'slices.json'), '[]');
+    writeFileSync(join(s.artifacts, 'ship', 'refusal.md'), 'src/a.ts:3 comment retells the code');
+    const output = runScript(
+      'engineer-ship/scripts/result.ts',
+      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
+      { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
+    ).output;
+    const problem = String(output?.problem);
+    expect(output?.status).toBe('refused');
+    expect(problem).toMatch(/ship\/refusal-\d+\.md$/);
+    expect(readFileSync(problem, 'utf8')).toBe('src/a.ts:3 comment retells the code');
+    expect(existsSync(join(s.artifacts, 'ship', 'refusal.md'))).toBe(false);
+    // The refused code is on record before anything else can stop the run.
+    const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: s.work, encoding: 'utf8' }).trim();
+    expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'refused.json'), 'utf8'))).toEqual([{ tree, refusal: problem }]);
+  });
+  test('a push a gate refused after the pull requests were published is refused too, with the pull requests kept', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    writeFileSync(join(s.artifacts, 'ship', 'refusal.md'), 'CHANGELOG.md is not updated');
+    const output = deliver(s, 0, false, s.head, '', { status: 'failed', residuals: 'the gate refused the fix of a bot comment' });
+    expect(output).toMatchObject({ status: 'refused', pr_urls: s.prs.map(p => p.url) });
+    expect(readFileSync(String(output?.problem), 'utf8')).toBe('CHANGELOG.md is not updated');
   });
   test('a pull request GitHub shows closed fails the delivery', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);

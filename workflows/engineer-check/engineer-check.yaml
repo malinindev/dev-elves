@@ -5,8 +5,9 @@ description: |
   project's checks, a Codex requirements check and blind QA, and a verdict with gates in code.
   Accepted, it is delivered: pull requests, CI and bot reviews. What validation or CI finds is
   fixed, the fix's commits go through revmux's "fix until clean" loop, and the change is validated
-  again. What the limits leave open becomes an open remark of the pull requests; nothing waits
-  for a person. Ends with the report.
+  again. A push a gate of the repository refuses is fixed the same way and published again.
+  What the limits leave open becomes an open remark of the pull requests; nothing waits for a
+  person. Ends with the report.
 
 provider: claude
 
@@ -56,7 +57,7 @@ nodes:
               findings: { type: string }
               fix_moves: { type: string }
               fixes_left: { type: boolean }
-              retries_left: { type: boolean }
+              retried: { type: string }
               integration: { type: string }
               task: { type: string }
               profile: { type: string, enum: [comprehensive, final] }
@@ -68,7 +69,7 @@ nodes:
               code: { type: string }
               checks: { type: string }
               note: { type: string }
-            required: [finished, phase, findings, fix_moves, fixes_left, retries_left, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
+            required: [finished, phase, findings, fix_moves, fixes_left, retried, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
 
         - id: fix-findings
           display: { label: "Fix findings" }
@@ -240,6 +241,9 @@ nodes:
             qa_apps: $INPUTS.qa_apps
             qa_devices: $INPUTS.qa_devices
             qa_ready_path: $INPUTS.qa_ready_path
+            qa_login: $INPUTS.qa_login
+            qa_fixtures: $INPUTS.qa_fixtures
+            qa_seed_command: $INPUTS.qa_seed_command
           output_format:
             type: object
             additionalProperties: false
@@ -299,7 +303,7 @@ nodes:
             snapshot: $snapshot.output
             ui: $context.output.ui
             fixes_left: $next.output.fixes_left
-            retries_left: $next.output.retries_left
+            retried: $next.output.retried
             requirements: { from: $requirements.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
           output_format:
@@ -309,7 +313,8 @@ nodes:
               decision: { type: string, enum: [accept, fix, revalidate, stop] }
               findings: { type: string }
               summary: { type: string }
-            required: [decision, findings, summary]
+              fingerprint: { type: string }
+            required: [decision, findings, summary, fingerprint]
 
         - id: ship
           depends_on: [verdict]
@@ -376,10 +381,17 @@ nodes:
     script: |
       import { readFileSync } from 'node:fs';
       const nodes = JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')).nodes;
-      // QA a validation took from an earlier one counts too: its hook may not have run yet.
-      const ran = nodes.some(n => n.state === 'completed' && (
-        (n.node_id.endsWith('qa__finish') && n.output?.ran === true) ||
-        (n.node_id.endsWith('.reuse') && n.output?.hit === true && JSON.parse(n.output.saved).qa?.ran === true)));
+      // The last validation decides: QA it ran, or QA it took from an earlier validation, whose
+      // hook may not have run yet. An earlier validation's QA judged code that changed since.
+      const round = n => n.loop_group_path?.at(-1)?.iteration ?? 0;
+      const done = nodes.filter(n => n.state === 'completed');
+      const last = Math.max(-1, ...done.filter(n => n.node_id.endsWith('.integrate')).map(round));
+      const inLast = suffix => done.find(n => round(n) === last && n.node_id.endsWith(suffix));
+      const reused = inLast('.reuse');
+      // QA counts only for code that passed the checks in a clean checkout, as the verdict judges it.
+      const judged = inLast('.integrate')?.output?.passed === true && inLast('.snapshot')?.output?.clean === true;
+      const ran = judged && (inLast('qa__finish')?.output?.ran === true ||
+        (reused?.output?.hit === true && JSON.parse(reused.output.saved).qa?.ran === true));
       console.log(JSON.stringify({ ran }));
     output_format:
       type: object
@@ -414,7 +426,7 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [pr-ready, pr-with-remarks, failed] }
+        status: { type: string, enum: [pr-ready, pr-with-remarks, not-published, failed] }
         pr_urls: { type: array, items: { type: string } }
         remarks: { type: number }
         reason: { type: string }

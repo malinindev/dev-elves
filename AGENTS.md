@@ -17,7 +17,9 @@ when behaviour changes.
   commit.
 - Engineering never waits for a person. What a run cannot settle within its limits becomes an open
   remark of its pull requests (`workflows/.shared/remarks.ts`); a run fails only when it has
-  nothing to publish. Reviews follow revmux's own loop rules (`review-loop.ts`), not ours.
+  nothing to publish. A gate of the repository that refuses the push is fixed like any finding;
+  a run that it still refuses ends `not-published`, never by getting around the gate. Reviews
+  follow revmux's own loop rules (`review-loop.ts`), not ours.
 
 ## Layout rules
 

@@ -20,17 +20,18 @@ verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 1, total: 1 }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: false }
-next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retried: "", integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
 place: { moved: false, status: nothing, findings: "" }
 integrate: { ran: true, passed: true, log: "/i.log" }
 snapshot: { sha: abc999, clean: true, problems: "" }
 reuse: { hit: false, saved: "", note: "", fingerprint: "f1" }
 requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
-verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated." }
+verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated.", fingerprint: "f1" }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 0, error: "" }
 ship__once: { first: true }
 ship__compound: { changed: false, files: [] }
+ship__refused: { refused: false }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
 ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
 apply: { finished: true }

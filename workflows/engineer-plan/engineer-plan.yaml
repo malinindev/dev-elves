@@ -340,7 +340,16 @@ nodes:
               id: { type: string }
               title: { type: string }
               steps: { type: string }
-            required: [id, title, steps]
+              files:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    name: { type: string }
+                    content: { type: string }
+                  required: [name, content]
+            required: [id, title, steps, files]
         slices:
           type: array
           items:

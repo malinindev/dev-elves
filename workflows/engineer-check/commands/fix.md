@@ -54,7 +54,10 @@ Rules for this run, on top of the skill's own:
   proposed wording. When Codex agrees, change the requirement in `$ARTIFACTS_DIR/doc.md` and, for
   an acceptance example, the same scenario in `$ARTIFACTS_DIR/qa/scenarios.md`, marking each
   `(changed at implementation: <why>, agreed with Codex)`, and add a line to
-  `$ARTIFACTS_DIR/deviations.md`. A change may make an example truthful; it may never just make a
+  `$ARTIFACTS_DIR/deviations.md`. A scenario blocked for want of a text file it adds (a CSV with a
+  bad line) gets that file in `$ARTIFACTS_DIR/qa/scenario-files.json`, an entry
+  `{"scenario": "<ID>", "name": "<file name>", "content": "<exact contents>"}`, and its steps
+  choose it by that name. A change may make an example truthful; it may never just make a
   failing check pass. Return `blocked` only when Codex says no change of the code or the document
   can settle it: nobody waits for a person, and the finding becomes an open remark of the pull
   requests.

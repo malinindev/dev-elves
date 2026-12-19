@@ -19,7 +19,7 @@ fix: "stub: grounding-1 fixed"
 fix-check: { resolved: [{ id: grounding-1, status: fixed, evidence: "U2 creates the table" }], findings: [] }
 fix-verdict: { clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", minor: 0, round: 2 }
 plan__review-state: { clean: true, line: "The plan review found problems; the planner fixed them and Codex checked the fix.", notes: [] }
-plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, title: "report shows", steps: "Open the report." }], slices: [], summary: "stub" }
+plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, title: "report shows", steps: "Open the report.", files: [] }], slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
 build__init: { units: 1 }
@@ -29,21 +29,22 @@ verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 1, total: 1 }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: true }
-next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retried: "", integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
 place: { moved: false, status: nothing, findings: "" }
 integrate: { ran: true, passed: true, log: "/i.log" }
 snapshot: { sha: abc999, clean: true, problems: "" }
 reuse: { hit: false, saved: "", note: "", fingerprint: "f1" }
 requirements: { items: [{ id: R1, status: met, evidence: "x" }, { id: R2, status: unclear, evidence: "no test" }], unrequested: [], deviations: [] }
-qa__start: { apps: "web: http://localhost:3000", devices: desktop, scenarios: "## AE1", problem: "", error: "" }
+qa__start: { apps: "web: http://localhost:3000", devices: desktop, scenarios: "## AE1", login: "", fixtures: "", problem: "", error: "" }
 qa__qa: { results: [{ id: AE1, device: desktop, status: pass, observed: "the report shows" }], summary: "passed" }
 qa__stop: { status: skipped }
 qa__finish: { ran: true, passed: true, report: "/qa.md", problem: "" }
-verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated, with open remarks." }
+verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated, with open remarks.", fingerprint: "f1" }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 1, error: "" }
 ship__once: { first: true }
 ship__compound: { changed: true, files: [docs/solutions/report.md] }
+ship__refused: { refused: false }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
 ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
 apply: { finished: true }

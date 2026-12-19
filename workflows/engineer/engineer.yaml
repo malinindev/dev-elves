@@ -21,6 +21,7 @@ display:
     pr-ready: { label: "PR ready", story: "The change is validated and its pull requests are ready for review" }
     pr-with-remarks: { label: "PR with open remarks", story: "The pull requests are published; their descriptions list what the run could not settle" }
     needs-spec: { label: "needs a spec", story: "The feature needs a specification first, so Specification runs" }
+    not-published: { label: "not published", story: "A gate of the repository kept refusing the push after the run fixed what it found; the code is on local branches and the result names the findings" }
     failed: { label: "failed", story: "The run could not plan or publish the change; the result says why" }
     stopped: { label: "stopped by you", story: "A person stopped Engineering" }
 
@@ -136,7 +137,7 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        outcome: { type: string, enum: [pr-ready, pr-with-remarks, needs-spec, failed, stopped] }
+        outcome: { type: string, enum: [pr-ready, pr-with-remarks, needs-spec, not-published, failed, stopped] }
         pr_urls: { type: array, items: { type: string } }
         document: { type: string }
         summary: { type: string }

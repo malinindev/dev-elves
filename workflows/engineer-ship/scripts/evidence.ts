@@ -1,5 +1,6 @@
 // Attaches the latest QA round's video and screenshot of each acceptance scenario, on each device,
-// to the bottom pull request. Each file is attached once per content: a later QA round's new
+// to the bottom pull request, when that round tested the code being published: a round of earlier
+// code is no evidence of this one. Each file is attached once per content: a later QA round's new
 // recording is attached too. Only regular files are read, and a failed upload is reported, not ignored.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,9 +13,12 @@ const registry = join(artifacts, 'ship', 'attached.json');
 const attached = existsSync(registry) ? (JSON.parse(readFileSync(registry, 'utf8')) as string[]) : [];
 const prsFile = join(artifacts, 'ship', 'prs.json');
 // No list: the delivery check fails the publication, and nothing is attached here.
-const prs = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { url: string }[]) : [];
+const prs = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { url: string; head?: string }[]) : [];
 const qa = join(artifacts, 'qa');
 
+const tested = existsSync(join(qa, 'tested-tree')) ? readFileSync(join(qa, 'tested-tree'), 'utf8').trim() : '';
+// The top branch holds the whole published stack.
+const current = spawnSync('git', ['rev-parse', `${prs.at(-1)?.head ?? 'HEAD'}^{tree}`], { encoding: 'utf8' }).stdout.trim();
 const scenarios = existsSync(join(qa, 'scenarios.md')) ? [...readFileSync(join(qa, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim()) : [];
 const wanted = new Set(scenarios.flatMap(id => [`${id}.webm`, `${id}.png`, `${id}-mobile.webm`, `${id}-mobile.png`]));
 const files = (existsSync(qa) ? readdirSync(qa) : [])
@@ -24,7 +28,9 @@ const files = (existsSync(qa) ? readdirSync(qa) : [])
   .map(f => ({ file: f, digest: createHash('sha256').update(readFileSync(f)).digest('hex') }))
   .filter(f => !attached.includes(f.digest));
 
-if (files.length === 0 || prs.length === 0) {
+if (files.length && tested !== current) {
+  emit({ attached: 0, error: 'The blind QA recordings are of earlier code than the code published, so none were attached.' });
+} else if (files.length === 0 || prs.length === 0) {
   emit({ attached: 0, error: '' });
 } else {
   // gh attaches at most 50 files per command.

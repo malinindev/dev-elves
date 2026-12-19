@@ -58,6 +58,20 @@ Push the new commits: `git push --force-with-lease` for one pull request, `gh st
 stack (validation may have moved fixes into earlier commits, which rewrites them). Do not open new
 pull requests. When you edit a description, keep its `## Open remarks` section as it is.
 
+## A gate refuses the push
+
+The repository may check what is pushed before it leaves: a git `pre-push` or `pre-commit` hook,
+or a hook of Claude Code or Codex that stops a push command. When one refuses:
+
+- Never get around it: no `--no-verify`, no setting or variable that turns it off, and no second
+  push of the same commits, even when the gate lets a repeated push through.
+- Do not fix what it found here: the run fixes it, reviews the fix and publishes again.
+- Write its whole output, as it gave it, to `$ARTIFACTS_DIR/ship/refusal.md`, push nothing more,
+  and return `status: refused`, naming the gate in `note`. Write no `prs.json`, even when some
+  pull requests were opened before the refusal: the next publish finds them as a first publish
+  does and pushes to them. Leave the checkout on the branch that holds all the commits (the top
+  of the stack), as it was before you pushed: the fix starts from there.
+
 ## Always
 
 Check each pull request with `gh pr view <url> --json baseRefName,headRefName,headRefOid,isDraft`:
@@ -65,5 +79,5 @@ the base is right, the head is the commit you pushed, and it is not a draft. The
 array of `{ "url", "base", "head" }` (`base` and `head` are branch names), bottom first, and leave
 the checkout on the top pull request's branch.
 
-Return `status` (`published` or `failed`), `pr_urls` (bottom first), `single_fallback` (true only
+Return `status` (`published`, `refused` as above, or `failed`), `pr_urls` (bottom first), `single_fallback` (true only
 in the case above) and `note` (empty when nothing to say).

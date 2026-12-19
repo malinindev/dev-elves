@@ -2,8 +2,15 @@
 // that would fail an hour in on a missing login or a broken check command does not start, and says
 // exactly what to fix. Every tool is called the way the run calls it: the check commands and
 // `claude` through `bash -c`, not a login shell, which could put another `claude` first on PATH.
-import { execFile, spawn } from 'node:child_process';
+// It also finds the gates a push passes (git hooks, Claude Code and Codex hooks), which the
+// settings must name once /setup-repo folded their checks into integration_command, and checks
+// that blind QA can sign in and has its files.
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
+import { fixtureFiles, loginSecrets } from '../../.shared/qa-env.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
 // started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
@@ -86,6 +93,65 @@ export async function machineProblems(): Promise<string[]> {
   return problems;
 }
 
+type Hook = { matcher?: string; hooks?: Record<string, unknown>[] };
+/** Whether a hook entry runs before the agent's shell tool (`Bash` in Claude Code and Codex). */
+const onShell = (entry: Hook) => {
+  if (!entry.matcher || entry.matcher === '*') return true;
+  try {
+    return new RegExp(entry.matcher).test('Bash');
+  } catch {
+    return entry.matcher === 'Bash';
+  }
+};
+
+type Gate = { id: string; where: string };
+/**
+ * The gates a push from this checkout passes, each with where it is set. A git hook is named by
+ * its kind (`git-pre-push`); a hook of Claude Code or Codex by its kind and its command, as the
+ * first 8 characters of the command's SHA-256 (`claude-pretooluse:1a2b3c4d`), so a second hook of
+ * the same kind, or a changed command, is a gate the settings do not cover yet.
+ */
+export function publishGates(root = '.'): Gate[] {
+  const gates: Gate[] = [];
+  const hooks = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  for (const hook of ['pre-commit', 'pre-push']) {
+    const file = resolve(root, hooks, hook);
+    if (hooks && existsSync(file) && (statSync(file).mode & 0o111) !== 0) gates.push({ id: `git-${hook}`, where: file });
+  }
+  const configs = [['claude-pretooluse', '.claude/settings.json'], ['claude-pretooluse', '.claude/settings.local.json'], ['codex-pretooluse', '.codex/hooks.json']];
+  for (const [kind, file] of configs) {
+    const path = resolve(root, file);
+    const entries = existsSync(path) ? json<{ hooks?: { PreToolUse?: Hook[] } }>(readFileSync(path, 'utf8'), {}).hooks?.PreToolUse ?? [] : [];
+    // A hook that runs no command (one that calls a URL, say) is named by all it is set with, and
+    // shown by its type alone: its settings may hold a token.
+    for (const hook of entries.filter(onShell).flatMap(entry => entry.hooks ?? [])) {
+      const command = typeof hook.command === 'string' ? hook.command : '';
+      const id = createHash('sha256').update(command || JSON.stringify(hook)).digest('hex').slice(0, 8);
+      gates.push({ id: `${kind}:${id}`, where: `${file}, PreToolUse: ${command || `a ${String(hook.type ?? 'command-less')} hook`}` });
+    }
+  }
+  return gates;
+}
+
+/** The gates publish_gates does not name, one line each. */
+export function unlistedGates(listed: string, root = '.'): string[] {
+  const named = listed.split(/[,\s]+/).filter(Boolean);
+  return publishGates(root)
+    .filter(gate => !named.includes(gate.id))
+    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into integration_command, so the final check catches what it would refuse at the push.`);
+}
+
+/** What blind QA lacks to sign in and add files, one line each; nothing when QA is not set up. */
+export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): string[] {
+  if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
+  const problems: string[] = [];
+  const { missing } = loginSecrets(input('qa_login'), env);
+  if (missing.length) problems.push(`qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
+  const folders = input('qa_fixtures').trim();
+  problems.push(...fixtureFiles(folders, root).problems.map(problem => `qa_fixtures: ${problem}`));
+  return problems;
+}
+
 /** The check commands that fail, each with its output. */
 export async function failingChecks(commands: string[]): Promise<string[]> {
   const results = await Promise.all(commands.map(trial));
@@ -94,14 +160,16 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 
 if (import.meta.main) {
   const commands = [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
-  const problems = await machineProblems();
+  const problems = [...(await machineProblems()), ...qaProblems()];
+  const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {
     const failing = await failingChecks(commands);
     // A continued run's checkout holds the earlier run's work, which may be why it stopped: a check
-    // that fails there is the run's to fix, so it is named and the run goes on.
-    if (process.env.ADOPTED_RUN_DIR) failing.forEach(f => console.error(`Warning: ${f.replace('on the commit the run starts from', 'on the work the run goes on from')}`));
-    else problems.push(...failing);
+    // that fails there is the run's to fix, and a gate it meets is fixed at the push, so both are
+    // named and the run goes on.
+    if (process.env.ADOPTED_RUN_DIR) [...failing, ...gates].forEach(f => console.error(`Warning: ${f.replace('on the commit the run starts from', 'on the work the run goes on from')}`));
+    else problems.push(...failing, ...gates);
   }
   // The PATH the run's shell steps see, which is the one that found or missed each tool above.
   if (problems.length) problems.push(`PATH of the run: ${(await probe('bash', ['-c', 'printf %s "$PATH"'])).stdout}`);

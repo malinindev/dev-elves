@@ -31,14 +31,23 @@ Two files hold the setup:
 ## 2. Already set up?
 
 When the settings file exists, show its `settings:` and the `worktree:` part of
-`.archon/config.yaml`. When `doc_language` or `title_language` is missing, ask for them as in
-step 4 and add them to the file where it is: a file tracked by git then needs a commit, so say
-so. When `verify_command` or `integration_command` runs a test suite, or a check over the whole
-repository that the tool could scope to the change (see step 3), say so and offer the targeted
-version: an existing command keeps running as it is until the user takes it. When `review_bots` is missing, find the bots as in step 3 and offer
-the line. Since 0.10.0 the plan has no approval and `approve_plan` does nothing: remove that line
-when the file has it (say so). Otherwise change nothing unless the user asks, say the repository is
-ready, and stop here.
+`.archon/config.yaml`, then check it against step 3 and offer what is missing or out of date, one
+line each; an existing setting keeps working as it is until the user takes the offer:
+
+- `doc_language` or `title_language` missing: ask for them as in step 4.
+- `verify_command` or `integration_command` runs a test suite, or a check over the whole
+  repository that the tool could scope to the change: offer the targeted version.
+- A check command whose tool exits 0 on findings (see "Checks fail on what they find"): offer
+  the wrapped version.
+- A gate on the push that `publish_gates` does not name, or whose check `integration_command`
+  does not run (see "Gates on the push"): offer both.
+- A web UI whose QA settings lack `qa_login`, `qa_fixtures` or `qa_seed_command` though the
+  project's e2e suite has accounts, files or seed data: offer them (see "What blind QA needs").
+- `review_bots` missing: find the bots as in step 3 and offer the line.
+- `approve_plan`: since 0.10.0 the plan has no approval and it does nothing; remove the line.
+
+Write what the user takes into the file where it is: a file tracked by git then needs a commit,
+so say so. With nothing to offer, say the repository is ready and stop here.
 
 ## 3. Find what the project needs
 
@@ -74,6 +83,28 @@ the pull request whose commit broke it.
   over the whole repository (a dead-code check of exports, say) stays as it is only when it takes
   a few minutes at most. No tests beyond those of `verify_command`. Leave it out when there is
   nothing more; `verify_command` then runs instead.
+- **Checks fail on what they find.** For each tool a check command runs, find out from its
+  documentation (`--help`, its README, the project's docs about it) whether it exits non-zero
+  when it finds something. A tool that exits 0 either way counts as passed whatever it found, so
+  wrap it: keep its output in a file, print it into the log, and fail on what it reports, such
+  as `R=$(mktemp) && trap 'rm -f "$R"' EXIT && pnpm -s check-rules > "$R" && cat "$R" && jq -se 'length > 0 and all(.[]; .violations == [] and .failures == [])' "$R" > /dev/null`.
+  Compare with the empty list, not a length, and read the whole output (`-s`): the wrapper must
+  also fail when the tool printed nothing, broken output, output without the field, or several
+  reports of which only the last is clean.
+- **Gates on the push.** Find what checks a push before it leaves, and read each one's script:
+  git `pre-commit` and `pre-push` hooks (`git rev-parse --git-path hooks`, or the tool that installs
+  them: husky, lefthook, pre-commit), and `PreToolUse` hooks on the shell tool in
+  `.claude/settings.json`, `.claude/settings.local.json` and `.codex/hooks.json`. A gate the run
+  first meets at the push refuses it after hours of work, so put each gate's check into
+  `integration_command`, scoped to the change as the gate scopes it (wrapped as above when its
+  tool exits 0 on findings), and name every hook in `publish_gates`, comma-separated, also one
+  whose script turned out to stop nothing: `git-pre-commit`, `git-pre-push`, and for each hook
+  command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
+  id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
+  (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`); for a hook with
+  no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. A run refuses
+  to start while the repository has a hook this list does not name, and its message gives the id.
+  Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
@@ -96,6 +127,21 @@ the pull request whose commit broke it.
     ```
 
     QA starts the apps whose `paths` the change touches, or all of them when it touches none.
+- **What blind QA needs**, from the project's e2e suite (its config, fixtures, global setup and
+  docs) and its docs for testers:
+  - `qa_login`: how a tester signs in, as text the tester reads, with the accounts the e2e suite
+    uses, and a second account when scenarios share data between people. Write each secret as
+    `$NAME` of an environment variable, never its value: `Sign in at /login with $QA_EMAIL and
+    $QA_PASSWORD. Sharing: $QA_EMAIL_2 and $QA_PASSWORD_2.` Tell the user to put the values in
+    `<repo>/.archon/.env` (kept out of git: add it to `.git/info/exclude` unless ignored) or
+    `~/.archon/.env`; a run refuses to start while one is unset. When the project shows no way to
+    sign in but the app has one, ask the user which variables hold a tester's account (names
+    only, never the values). Leave it out for an app with no sign-in.
+  - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such
+    as the e2e suite's test PDFs, comma-separated, inside the repository. QA gives the tester
+    copies of the first 200 files, without hidden files and symbolic links.
+  - `qa_seed_command`: the command that makes the data the scenarios need (accounts, shared
+    folders), when the e2e suite has one; it runs before each QA round, for at most 5 minutes.
 - `qa_devices`: `desktop,mobile` when the project's docs require the mobile version to work (an
   emulated phone checks every scenario too); otherwise leave it out, and QA checks the desktop.
 - `review_bots`: the bots that review pull requests here, which delivery asks to review each
@@ -140,10 +186,12 @@ Leave out what you cannot find. Never invent a script the project does not have.
 ## 4. Ask the languages and how to save
 
 Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
-files, and the full test suites stay in CI. For each setting left out, say what that means:
-without `verify_command`, only the implementer checks its own work; without a way to start the
-app, blind QA does not run and a UI change's pull requests say so in their open remarks; without
-`review_bots`, no bot is asked to review.
+files, and the full test suites stay in CI; name each check you wrapped because its tool exits 0
+on findings, and each gate on the push folded into `integration_command`. For each setting left
+out, say what that means: without `verify_command`, only the implementer checks its own work;
+without a way to start the app, blind QA does not run and a UI change's pull requests say so in
+their open remarks; without `qa_login`, QA tests as a guest; without `review_bots`, no bot is
+asked to review.
 
 Ask, in one message, unless the user already said:
 

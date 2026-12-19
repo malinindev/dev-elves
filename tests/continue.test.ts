@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeTools, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -154,6 +154,42 @@ describe('a run that goes on from an earlier one', () => {
     run.start('');
     expect(run.check()).toMatchObject({ phase: 'validate', outcome: '', reason: '', fixes: 2 });
 
+    const gated = earlierRun();
+    newBuild(gated, 'done');
+    writeJson(join(gated.old, 'check', 'state.json'), { phase: 'done', outcome: 'not-published', reason: 'gate', fixes: 3, gate_fixes: 2, token: 't', applied: ['t'] });
+    gated.start('');
+    expect(gated.check()).toMatchObject({ phase: 'validate', outcome: '', fixes: 3, gate_fixes: 0 });
+
+    // Code a gate refused, handed over as it was, is fixed before it is pushed again.
+    const unchanged = earlierRun();
+    newBuild(unchanged, 'done');
+    const refusal = join(unchanged.old, 'ship', 'refusal-1.md');
+    mkdirSync(join(unchanged.old, 'ship'), { recursive: true });
+    writeFileSync(refusal, 'src/a.ts:3 comment retells the code');
+    const refusedTree = unchanged.git('rev-parse', 'HEAD^{tree}');
+    writeJson(join(unchanged.old, 'ship', 'refused.json'), [{ tree: refusedTree, refusal }]);
+    // Stopped after delivery recorded the refusal and before the check did: its state still validates.
+    writeJson(join(unchanged.old, 'check', 'state.json'), { phase: 'validate', fixes: 3, gate_fixes: 2, token: 't', applied: [] });
+    unchanged.start('Also rename the helper.');
+    const check = unchanged.check();
+    expect(check).toMatchObject({ phase: 'fix', fix_origin: 'gate', gate_fixes: 1, fixes: 3 });
+    const findings = readFileSync(check.findings, 'utf8');
+    expect(findings).toContain(`It is in ${join(unchanged.artifacts, 'ship', 'refusal-1.md')}`);
+    expect(findings).toContain('Also rename the helper.');
+
+    // Stopped after the publisher saved the gate's output and before delivery recorded it.
+    const pending = earlierRun();
+    newBuild(pending, 'done');
+    mkdirSync(join(pending.old, 'ship'), { recursive: true });
+    writeFileSync(join(pending.old, 'ship', 'refusal.md'), 'src/b.ts:1 retells the code');
+    writeJson(join(pending.old, 'check', 'state.json'), { phase: 'validate', fixes: 1, retried: 'f1', token: 't', applied: [] });
+    pending.start('');
+    const recorded = JSON.parse(readFileSync(join(pending.artifacts, 'ship', 'refused.json'), 'utf8')) as { tree: string; refusal: string }[];
+    expect(recorded).toEqual([{ tree: pending.git('rev-parse', 'HEAD^{tree}'), refusal: expect.stringMatching(/ship\/refusal-\d+\.md$/) }]);
+    expect(readFileSync(recorded[0].refusal, 'utf8')).toBe('src/b.ts:1 retells the code');
+    expect(existsSync(join(pending.artifacts, 'ship', 'refusal.md'))).toBe(false);
+    expect(pending.check()).toMatchObject({ phase: 'fix', fix_origin: 'gate', gate_fixes: 1, retried: '' });
+
     const reviewing = earlierRun();
     newBuild(reviewing, 'done');
     const loop = { key: 'check-fixes-1', scope: 'whole change', start: reviewing.base, goal: 'g', phase: 'review', round: 1, report: '', list: '', previous: '', code: null, profile: 'final', confirming: false, checks: '', before: '', fix_failures: 0, note: '' };
@@ -301,7 +337,7 @@ describe('a run that goes on from an earlier one', () => {
 describe('the final check of a run from an earlier pack', () => {
   // The node outcomes of a final check that ran two rounds: the second fixed what the first found
   // and stopped after its fix, before placing it.
-  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean; qaProblem?: string; noQa?: boolean } = {}) {
+  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean; qaProblem?: string; qaReport?: string; noQa?: boolean } = {}) {
     const node = (id: string, output: unknown, round: number, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
     writeJson(join(run.old, 'check', 'findings-1.md'), 'R1 not met');
     const nodes = [
@@ -311,7 +347,7 @@ describe('the final check of a run from an earlier pack', () => {
       node('code-review', { complete: true, clean: false, blocking: 1, report: '/r.md' }, 1),
       ...(options.noRequirements ? [] : [node('requirements', { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] }, 1)]),
       { node_id: 'check__context', state: 'completed', output: { ui: true }, loop_group_path: [] },
-      ...(options.noQa ? [] : options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: !options.qaProblem, passed: !options.qaProblem, report: '/qa.md', problem: options.qaProblem ?? '' }, 1)]),
+      ...(options.noQa ? [] : options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: !options.qaProblem, passed: !options.qaProblem, report: options.qaReport ?? '/qa.md', problem: options.qaProblem ?? '' }, 1)]),
       node('round', { next: 'fix', findings: '/elsewhere/check/findings-1.md', round: 1 }, 1),
       node('fix', { status: 'complete', summary: 'fixed', blocker: '', moves: [{ commit: run.work, into: run.base }] }, 2),
       ...(options.placed ? [node('place', { moved: true, status: 'placed', findings: '' }, 2)] : []),
@@ -409,13 +445,40 @@ describe('the final check of a run from an earlier pack', () => {
   });
 
   test('a round of a UI change whose blind QA could not run on the machine, or had no QA, is not kept', () => {
-    for (const option of [{ qaProblem: 'tool-missing' }, { qaProblem: 'app-failed' }, { noQa: true }]) {
+    for (const option of [{ qaProblem: 'tool-missing' }, { qaProblem: 'app-failed' }, { qaProblem: 'environment' }, { noQa: true }]) {
       const run = earlierRun();
       oldBuild(run, false);
       stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint), ...option });
       run.start('');
       expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
     }
+  });
+
+  test('a round whose every QA check was blocked, which an earlier pack called failed QA, is not kept', () => {
+    const kept = (lines: string) => {
+      const run = earlierRun();
+      oldBuild(run, false);
+      const report = join(run.old, 'qa', 'report.md');
+      mkdirSync(join(run.old, 'qa'), { recursive: true });
+      writeFileSync(report, `# Blind QA\n\n0 of 2 scenarios passed.\n\n${lines}\n`);
+      stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint), qaProblem: 'failed', qaReport: report });
+      run.start('');
+      return existsSync(join(run.artifacts, 'check', 'saved.json'));
+    };
+    expect(kept('- **AE1 (desktop): BLOCKED**. The upload was refused.\n- **AE2 (desktop): BLOCKED**. Same.')).toBe(false);
+    expect(kept('- **AE1 (desktop): FAIL**. The total is wrong.\n- **AE2 (desktop): BLOCKED**. Needs AE1.')).toBe(true);
+  });
+
+  test('a validation a 0.10 run saved whose every QA check was blocked is not taken', () => {
+    const run = earlierRun();
+    newBuild(run, 'done');
+    const report = join(run.old, 'qa', 'report.md');
+    mkdirSync(join(run.old, 'qa'), { recursive: true });
+    writeFileSync(report, '# Blind QA\n\n- **AE1 (desktop): BLOCKED**. Upload refused.\n');
+    writeJson(join(run.old, 'check', 'saved.json'), { fingerprint: 'f', run: 'old', round: 1, outputs: { requirements: { items: [] }, qa: { ran: true, passed: false, report, problem: 'failed' } } });
+    writeJson(join(run.old, 'check', 'state.json'), { phase: 'done', outcome: 'failed', reason: 'push refused', fixes: 3, token: 't', applied: ['t'] });
+    run.start('');
+    expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
   });
 
   test('a round whose blind QA started and did not finish is not kept', () => {
@@ -480,8 +543,9 @@ describe('the preflight of a run', () => {
     fakeTools(bin, broken);
     mkdirSync(join(dir, 'claude'));
     const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
-    return (verify: string, extra: Record<string, string> = {}) =>
-      runScript('engineer/scripts/preflight.ts', { verify_command: verify, integration_command: '' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
+    const run = (verify: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
+      runScript('engineer/scripts/preflight.ts', { verify_command: verify, integration_command: '', ...inputs }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
+    return Object.assign(run, { dir });
   }
 
   test('a machine that is not ready refuses the run in its first minute, naming each problem', () => {
@@ -507,6 +571,56 @@ describe('the preflight of a run', () => {
     const broken = preflight('pnpm-that-does-not-exist lint');
     expect(broken.output).toBeNull();
     expect(broken.stderr).toContain('The check command fails on the commit the run starts from: `pnpm-that-does-not-exist lint`');
+  });
+
+  test('a gate on the push the settings do not name refuses a new run; a continued run is warned', () => {
+    const preflight = machine();
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }], PostToolUse: [{ matcher: 'Edit' }] } });
+    writeFileSync(join(preflight.dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const refused = preflight('true');
+    expect(refused.output).toBeNull();
+    const id = `claude-pretooluse:${createHash('sha256').update('scripts/gate.sh').digest('hex').slice(0, 8)}`;
+    expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, PreToolUse: scripts/gate.sh)`);
+    expect(refused.stderr).toContain('does not name as git-pre-push');
+    expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).output).toEqual({ ready: true });
+    // A second hook of a kind already named is a gate of its own.
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
+    expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).stderr).toContain('PreToolUse: scripts/other.sh');
+    // A hook with no command is named by its settings, which the message does not show: they may hold a token.
+    const http = { type: 'http', url: 'https://gate.example/check', headers: { Authorization: 'Bearer s3cret' } };
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [http] }] } });
+    const httpId = `claude-pretooluse:${createHash('sha256').update(JSON.stringify(http)).digest('hex').slice(0, 8)}`;
+    const unnamed = preflight('true', {}, { publish_gates: 'git-pre-push' }).stderr;
+    expect(unnamed).toContain(`as ${httpId} (.claude/settings.json, PreToolUse: a http hook)`);
+    expect(unnamed).not.toContain('s3cret');
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }] } });
+    const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' });
+    expect(continued.output).toEqual({ ready: true });
+    expect(continued.stderr).toContain(`Warning: The repository gates pushes with a hook publish_gates does not name as ${id}`);
+  });
+
+  test('blind QA that cannot sign in or lacks its files refuses the run', () => {
+    const preflight = machine();
+    mkdirSync(join(preflight.dir, 'fixtures'));
+    const qa = { qa_start_command: 'node server.js', qa_login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', qa_fixtures: 'fixtures' };
+    const refused = preflight('true', { QA_EMAIL: 'qa@example.com' }, qa);
+    expect(refused.stderr).toContain('qa_login names QA_PASSWORD, which the run\'s environment does not set');
+    expect(refused.stderr).toContain('qa_fixtures: fixtures has no files.');
+    const outside = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: '../elsewhere, /etc, absent' });
+    expect(outside.stderr).toContain('qa_fixtures: ../elsewhere is outside the repository.');
+    expect(outside.stderr).toContain('qa_fixtures: /etc is outside the repository.');
+    expect(outside.stderr).toContain('qa_fixtures: absent is not a folder of the checkout.');
+    mkdirSync(join(preflight.dir, 'outside', 'pdf'), { recursive: true });
+    writeFileSync(join(preflight.dir, 'outside', 'pdf', 'x.pdf'), 'x');
+    symlinkSync(join(preflight.dir, 'outside'), join(preflight.dir, 'via-link'));
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: 'via-link/pdf' }).output).toEqual({ ready: true });
+    symlinkSync('/etc', join(preflight.dir, 'etc-link'));
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: 'etc-link/ssl' }).stderr).toContain('qa_fixtures: etc-link/ssl is outside the repository.');
+    symlinkSync('/etc/hostname', join(preflight.dir, 'fixtures', 'linked'));
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, qa).stderr).toContain('qa_fixtures: fixtures has no files.');
+    writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');
+    expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, qa).output).toEqual({ ready: true });
+    expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });
   });
 
   test('a continued run is not refused for a check that fails on its earlier work, which it names', () => {

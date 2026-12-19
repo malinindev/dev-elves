@@ -6,10 +6,13 @@
 // moved after validation, beyond the learnings commit, is validated again. A regression is a test
 // this run broke in a lower layer than the one whose CI shows it: the next round fixes it there.
 // Once pull requests are published, what this check finds wrong is an open remark, not a failure.
+// A push a gate of the repository refused, at any step, is `refused`, with the gate's output for
+// the fix.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { recordRefusal } from '../../.shared/check-state.ts';
 
 type Pr = { url: string; base: string; head: string };
 type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
@@ -113,10 +116,22 @@ const dirty = () => execFileSync('git', ['status', '--porcelain'], { encoding: '
 const changedFiles = () => execFileSync('git', ['diff', '--name-only', checked, 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean);
 const movedNow = () => dirty() || changedFiles().some(file => !(learnings?.files ?? []).includes(file));
 
+/** The gate's output the publisher saved, kept under a name of its own; the publisher's note without one. */
+function refusal(): string {
+  // The checkout goes back to the top of the stack, which holds all the commits: babysitting may
+  // have left it on a lower pull request's branch. The fix starts from there.
+  const top = prs.at(-1)?.head;
+  if (top && git('checkout', '--quiet', top).status !== 0) throw new Error(`A gate refused the push, and the checkout cannot go back to the top branch ${top}: ${git('status', '--short').stdout}`);
+  return recordRefusal(`A gate of the repository refused the push: ${published.note}`);
+}
+
 let status = 'ready';
-const problem = published.status === 'published' ? deliveryProblem() : '';
+// The publisher, the learnings step or the babysitter saves what a gate refused at the push.
+const refused = published.status === 'refused' || existsSync(join(artifacts, 'ship', 'refusal.md'));
+const problem = refused ? refusal() : published.status === 'published' ? deliveryProblem() : '';
 // A pull request GitHub shows closed or merged delivers nothing: the run failed to deliver.
-if (published.status !== 'published' || !prs.length || closed) status = 'failed';
+if (refused) status = 'refused';
+else if (published.status !== 'published' || !prs.length || closed) status = 'failed';
 else if (problem) status = 'needs-human'; else if (reported) status = babysat?.status ?? 'needs-human';
 else if (babysat?.status !== 'ready') {
   status = 'needs-human';
@@ -127,4 +142,4 @@ const top = layers.at(-1);
 const moved = movedNow();
 if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head().slice(0, 12)}${dirty() ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 
-emit({ status, pr_urls: prs.length ? prs.map(p => p.url) : published.pr_urls, moved, problem: problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });
+emit({ status, pr_urls: prs.length ? prs.map(p => p.url) : published.pr_urls, moved, problem: refused ? problem : problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });

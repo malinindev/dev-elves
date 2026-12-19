@@ -1,27 +1,32 @@
 // Applies one iteration of the final check and decides the next phase. Nothing here waits for a
 // person: what the check cannot settle within its limits becomes an open remark of the pull
-// requests, and the change is delivered with it. Only a delivery that cannot publish fails.
+// requests, and the change is delivered with it. A push a gate of the repository refuses is fixed
+// like a validation finding and published again; only when the gate still refuses after
+// MAX_GATE_FIXES fixes is the change not published. Any other delivery that cannot publish fails.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { discardTo, type Move } from '../../.shared/build-state.ts';
-import { readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { gateFindings, readCheck, refusalOf, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap, startLoop } from '../../.shared/review-loop.ts';
 
 type Checked = { passed: boolean; log: string };
 type Fix = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; moves: Move[] };
-type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'stop'; findings: string; summary: string };
-type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'failed'; pr_urls: string[]; moved: boolean; problem: string; note: string; residuals: string };
+type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'stop'; findings: string; summary: string; fingerprint?: string };
+type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'refused' | 'failed'; pr_urls: string[]; moved: boolean; problem: string; note: string; residuals: string };
 const parse = <T>(name: string): T | null => {
   const text = input(name);
   return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
 };
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const tree = () => execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
 // Deliveries whose code moved after validation, each validated again; past them it ships as it is.
 const MAX_DELIVERIES = 3;
+// Fixes of what a gate refused at the push, on top of check_rounds: without them nothing is published.
+const MAX_GATE_FIXES = 2;
 
 const state = readCheck();
 const phase = input('phase');
@@ -31,16 +36,18 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   state.applied.push(state.token);
   const limit = Number(input('check_rounds')) || 3;
   const fixesLeft = state.fixes < limit;
-  const done = (outcome: 'published' | 'failed', reason: string) => {
+  const done = (outcome: 'published' | 'not-published' | 'failed', reason: string) => {
     state.phase = 'done';
     state.outcome = outcome;
     state.reason = reason;
   };
-  const toFix = (findings: string) => {
+  const toFix = (findings: string, origin: 'validation' | 'gate' = 'validation') => {
     state.phase = 'fix';
     state.findings = findings;
     state.fix_base = '';
+    state.fix_origin = origin;
   };
+  const gate = state.fix_origin === 'gate';
   const addMoves = (moves: Move[] | undefined) => {
     state.fix_moves = [...(state.fix_moves ?? []), ...(moves ?? [])];
   };
@@ -55,26 +62,26 @@ if (phase === 'done' || state.applied.includes(state.token)) {
       state.fix_failures += fixed?.status === 'blocked' ? 2 : 1;
       if (state.fix_failures >= 2) {
         state.fix_failures = 0;
-        state.fixes = Math.max(state.fixes + 1, limit);
+        if (!gate) state.fixes = Math.max(state.fixes + 1, limit);
         addRemarks(WHOLE, [`The fix of what validation found stopped twice (${fixed?.status ?? 'no report'}): ${fixed?.blocker || fixed?.summary || 'the step did not report'}. Those findings stay open: ${existsSync(state.findings) ? readFileSync(state.findings, 'utf8').trim().slice(0, 2000) : 'see the report'}`]);
         state.phase = 'validate';
       }
     } else {
       state.fix_failures = 0;
-      state.fixes += 1;
+      if (!gate) state.fixes += 1;
       addMoves(fixed.moves);
       if (head() === state.fix_base) {
         // A fix that changed no code meets the same code again: one more validation, for what it may
         // have amended in the documents, and then what stays open is a remark, not another fix.
-        state.fixes = Math.max(state.fixes, limit);
+        if (!gate) state.fixes = Math.max(state.fixes, limit);
         state.phase = 'validate';
       } else {
         const findings = relative(artifacts, state.findings);
         state.loop = startLoop(
-          `check-fixes-${state.fixes}`,
+          gate ? `gate-fixes-${state.gate_fixes}` : `check-fixes-${state.fixes}`,
           WHOLE,
           state.fix_base,
-          `These commits fix what the validation of the whole change found, listed in context/${findings.split('/').pop()}. They settle those findings within the requirements and the plan in context/doc.md, and break nothing else. Judge them also by the repository rules its AGENTS.md files and rule documents set for the files they touch, and by their tests.`,
+          `These commits fix what ${gate ? 'a gate of the repository refused at the push' : 'the validation of the whole change found'}, listed in context/${findings.split('/').pop()}. They settle those findings within the requirements and the plan in context/doc.md, and break nothing else. Judge them also by the repository rules its AGENTS.md files and rule documents set for the files they touch, and by their tests.`,
           false,
         );
         afterChecks(state.loop, parse<Checked>('checked'));
@@ -110,11 +117,18 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     if (!verdict) {
       done('failed', 'Validation recorded no verdict.');
     } else if (verdict.decision === 'revalidate') {
-      state.retries += 1;
+      state.retried = verdict.fingerprint ?? '';
     } else if (verdict.decision === 'fix') {
       toFix(verdict.findings);
     } else if (verdict.decision === 'stop') {
       done('failed', verdict.summary);
+    } else if (shipped?.status === 'refused') {
+      if (state.gate_fixes < MAX_GATE_FIXES) {
+        state.gate_fixes += 1;
+        toFix(gateFindings(shipped.problem), 'gate');
+      } else {
+        done('not-published', `A gate of the repository refused the push again after ${MAX_GATE_FIXES} fixes of what it found, so the change is not published. Its last output: ${shipped.problem}. ${shipped.note}`.trim());
+      }
     } else if (!shipped || shipped.status === 'failed') {
       done('failed', ['Delivery failed.', shipped?.problem, shipped?.note].filter(Boolean).join(' '));
     } else if (shipped.status === 'regression') {
@@ -143,6 +157,10 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   } else {
     refuse(`unknown phase ${phase}`);
   }
+  // Code a gate refused is never pushed again. A fix that left the code as it was refused, now or
+  // earlier, ends the run here.
+  const refused = state.phase === 'validate' ? refusalOf(tree()) : '';
+  if (refused) done('not-published', `The fix of what a gate of the repository refused left the code as the gate refused it, so it is not pushed again. What the gate found: ${refused}`);
   writeCheck(state);
   emit({ finished: state.phase === 'done' });
 }
