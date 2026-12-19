@@ -41,8 +41,20 @@ inputs:
 returns: { node: finish, outcome: outcome, ends: [pr-ready, pr-with-remarks, stopped], summary: summary }
 
 nodes:
+  - id: preflight
+    display: { label: "Check the machine" }
+    script: preflight
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ready: { type: boolean }
+      required: [ready]
+
   - id: start
     display: { label: "Start" }
+    depends_on: [preflight]
     script: start
     runtime: bun
     output_format:
@@ -139,6 +151,7 @@ nodes:
     with:
       script: $INPUTS.on_workflow_completed
       event: on_workflow_completed
-      base: $start.output.base
+      # A run the preflight refused has no start: the hook then takes the commit the checkout is on.
+      base: { from: $start.output.base, if_skipped: "" }
       result_node: finish
       files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md", "remarks": "remarks.md", "timing": "timing.md"}'

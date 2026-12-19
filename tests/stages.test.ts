@@ -372,6 +372,19 @@ describe('hooks', () => {
     expect(result.output).toEqual({ status: 'failed' });
   });
 
+  test('a run the preflight refused takes the hook from its untouched checkout, a continued one from nowhere', () => {
+    const { dir } = repo();
+    const out = join(dir, 'event.json');
+    const refused = { ...inputs('.archon/hooks/hook.sh', '', 'finish'), event: 'on_workflow_completed' };
+    const listing = outcomes(dir, []);
+    const result = runScript('.shared/scripts/hook.ts', refused, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out, NODE_OUTCOMES_FILE: listing } });
+    expect(result.output).toEqual({ status: 'ok' });
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ event: 'on_workflow_completed', outcome: 'failed' });
+    const continued = runScript('.shared/scripts/hook.ts', refused, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { OUT: out, NODE_OUTCOMES_FILE: listing, ADOPTED_RUN_DIR: '/old-run' } });
+    expect(continued.output).toEqual({ status: 'skipped' });
+    expect(readFileSync(join(dir, 'artifacts', 'hooks.log'), 'utf8')).toContain('no commit the hook can be trusted from');
+  });
+
   test('no configured hook is skipped', () => {
     const { dir, base } = repo();
     const result = runScript('.shared/scripts/hook.ts', inputs('', base), { artifacts: join(dir, 'artifacts'), cwd: dir });

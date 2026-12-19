@@ -1,4 +1,4 @@
-// Checks the machine before anything runs (preflight.ts), records the commit the run started on and
+// Runs once the machine is checked (preflight.ts): records the commit the run started on and
 // lays out the specification as the document the plan is written into. A specification from a run
 // that did not end well is not used. An item keyed by a tracker issue (PDF-123) gives the task key
 // that branch names and PR titles carry. Gives the agent steps their MCP servers.
@@ -17,7 +17,6 @@ import { checkStart, readCheck, writeCheck } from '../../.shared/check-state.ts'
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { startLoop } from '../../.shared/review-loop.ts';
 import { type Saved, savedFile } from '../../.shared/saved-validation.ts';
-import { preflight } from './preflight.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const adopted = process.env.ADOPTED_RUN_DIR ?? '';
@@ -213,10 +212,7 @@ const usable = (spec?.outcome === 'continue' || spec?.outcome === 'ready') && Bo
 const key = item()?.item.key ?? '';
 const taskKey = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(key) ? key : '';
 const first = adopted ? firstRun() : { base: git('rev-parse', 'HEAD'), task: input('task') };
-// A new run tries the check commands on the commit it starts from; a continued one only the machine.
-const commands = adopted ? [] : [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
-const problems = preflight(commands);
-const why = problems.length ? `The run did not start: this machine is not ready for it.\n\n${problems.map(p => `- ${p}`).join('\n')}` : adopted ? unadoptable(first.base) : '';
+const why = adopted ? unadoptable(first.base) : '';
 
 if (why) {
   refuse(why);

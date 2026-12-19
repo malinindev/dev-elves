@@ -3,6 +3,7 @@
 // tool is called the way the run calls it: the check commands and `claude` through `bash -c`, not a
 // login shell, which could put another `claude` first on PATH.
 import { spawnSync } from 'node:child_process';
+import { emit, input, refuse } from 'archon:script';
 
 // A check command still running after this is stopped, with everything it started (coreutils
 // `timeout` signals the whole process group), and passes: it resolved its tools, which is what the
@@ -50,6 +51,15 @@ export function preflight(checkCommands: string[]): string[] {
     // 124 and 137: `timeout` stopped it, or killed it after the grace period.
     if (!trial.ok && trial.status !== 124 && trial.status !== 137) problems.push(`The check command fails on the commit the run starts from: \`${command}\`:\n${tail(trial.out)}\nFix it, or the command, in the pack's settings (/setup-repo).`);
   }
-  if (problems.length) problems.push(`PATH of the run: ${process.env.PATH ?? ''}`);
+  // The PATH the run's shell steps see, which is the one that found or missed each tool above.
+  if (problems.length) problems.push(`PATH of the run: ${run('bash', ['-c', 'printf %s "$PATH"']).out}`);
   return problems;
+}
+
+if (import.meta.main) {
+  // A new run tries the check commands on the commit it starts from; a continued one only the machine.
+  const commands = process.env.ADOPTED_RUN_DIR ? [] : [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
+  const problems = preflight(commands);
+  if (problems.length) refuse(`The run did not start: this machine is not ready for it.\n\n${problems.map(p => `- ${p}`).join('\n')}`);
+  else emit({ ready: true });
 }

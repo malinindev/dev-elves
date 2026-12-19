@@ -1,6 +1,7 @@
 # A run started with `--adopt` on one stopped while a pull request's review loop was under way: it
 # takes over the plan and the build state, so research and planning are skipped and the build goes
 # on from that loop's fix. The final check goes on with the revmux loop over its own fixes.
+preflight: { ready: true }
 start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
 research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }

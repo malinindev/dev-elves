@@ -1,6 +1,7 @@
 # A small bug from scratch to a pull request, with no remark. A dry run plays one iteration of a
 # loop: the build implements its unit, and the final check validates the change, accepts it and
 # delivers it.
+preflight: { ready: true }
 start: { base: abc123, task: "Fix the rounding", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }

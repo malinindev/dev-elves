@@ -1,4 +1,5 @@
 # A vague feature with no specification: Engineering sends it to Specification before planning.
+preflight: { ready: true }
 start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: feature, size: medium, ui: true, enough: false, missing: "What a saved draft keeps is open", summary: "stub" }

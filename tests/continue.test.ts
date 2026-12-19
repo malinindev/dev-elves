@@ -349,10 +349,21 @@ describe('the final check of a run from an earlier pack', () => {
 });
 
 describe('the preflight of a run', () => {
+  function machine(broken: string[] = []) {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    const bin = join(dir, 'bin');
+    fakeTools(bin, broken);
+    mkdirSync(join(dir, 'claude'));
+    const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
+    return (verify: string, extra: Record<string, string> = {}) =>
+      runScript('engineer/scripts/preflight.ts', { verify_command: verify, integration_command: '' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
+  }
+
   test('a machine that is not ready refuses the run in its first minute, naming each problem', () => {
-    const run = earlierRun({ broken: ['codex', 'claude'] });
-    oldBuild(run, true);
-    const result = run.start('go on');
+    const result = machine(['codex', 'claude'])('true');
+    expect(result.status).not.toBe(0);
     expect(result.output).toBeNull();
     expect(result.stderr).toContain('The run did not start: this machine is not ready for it.');
     expect(result.stderr).toContain("Claude Code is not logged in for the shell the run's checks use");
@@ -361,20 +372,17 @@ describe('the preflight of a run', () => {
     expect(result.stderr).toContain('PATH of the run:');
   });
 
-  test('a new run tries its check commands on the start commit: a broken one refuses, a slow one passes', () => {
-    const dir = scratch();
-    execFileSync('git', ['init', '-q'], { cwd: dir });
-    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
-    const bin = join(dir, 'bin');
-    fakeTools(bin);
-    writeFileSync(join(bin, 'archon'), '#!/bin/sh\necho \'{"item":{"key":"PPW-1"}}\'\n', { mode: 0o755 });
-    mkdirSync(join(dir, 'claude'));
-    const env = { ARCHON_CLI_COMMAND: JSON.stringify([join(bin, 'archon')]), PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
-    const start = (verify: string) => runScript('engineer/scripts/start.ts', { spec: 'null', task: 'Fix it', verify_command: verify, integration_command: '' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env });
-    expect(start('true').output).toMatchObject({ adopted: false, task: 'Fix it', task_key: 'PPW-1' });
-    const broken = start('pnpm-that-does-not-exist lint');
+  test('a new run tries its check commands on the start commit, and a broken one refuses it', () => {
+    const preflight = machine();
+    expect(preflight('true').output).toEqual({ ready: true });
+    const broken = preflight('pnpm-that-does-not-exist lint');
     expect(broken.output).toBeNull();
     expect(broken.stderr).toContain('The check command fails on the commit the run starts from: `pnpm-that-does-not-exist lint`');
+  });
+
+  test('a continued run checks the machine only: its checkout is not the start commit', () => {
+    const preflight = machine();
+    expect(preflight('pnpm-that-does-not-exist lint', { ADOPTED_RUN_DIR: '/old-run' }).output).toEqual({ ready: true });
   });
 });
 

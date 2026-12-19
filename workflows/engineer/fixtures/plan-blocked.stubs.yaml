@@ -1,5 +1,6 @@
 # The planner cannot write a plan the specification allows: the run fails with its reason, and
 # nothing is built.
+preflight: { ready: true }
 start: { base: abc123, task: "Add a usage report", has_spec: true, spec_approved: true, task_key: "", adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: feature, size: medium, ui: false, enough: true, missing: "", summary: "stub" }

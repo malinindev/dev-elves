@@ -2,6 +2,7 @@
 # Codex checks the fix. Nothing waits for a person: the plan goes on to the build, which simplifies
 # the pull request, and the final check runs blind QA on the UI change. The delivered pull request
 # carries an open remark.
+preflight: { ready: true }
 start: { base: abc123, task: "Add a usage report", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: feature, size: large, ui: true, enough: true, missing: "", summary: "stub" }
