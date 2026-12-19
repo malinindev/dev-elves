@@ -252,6 +252,26 @@ describe('a run that goes on from an earlier one', () => {
     expect(run.git('log', '-1', '--format=%s')).toBe('delivery fix');
   });
 
+  test('a published run whose placement rewrote the stack before pushing keeps its local branch; an unexplained one is refused', () => {
+    const rewrite = (vouched: boolean) => {
+      const run = earlierRun({ published: true });
+      newBuild(run, 'done');
+      writeJson(join(run.old, 'check', 'state.json'), { phase: 'validate', pr_urls: ['https://github.com/o/r/pull/1'] });
+      run.git('checkout', '-q', '--detach', run.base);
+      run.git('commit', '-q', '--allow-empty', '-m', 'placed fix');
+      const placed = run.git('rev-parse', 'HEAD');
+      run.git('branch', '-f', 'feature/ppw-373', placed);
+      if (vouched) writeJson(join(run.old, 'build', 'placed.json'), { refs: { 'refs/heads/feature/ppw-373': placed }, moves: [] });
+      return { run, placed, result: run.start('') };
+    };
+    const kept = rewrite(true);
+    expect(kept.result.output).toMatchObject({ adopted: true });
+    expect(kept.run.git('rev-parse', 'HEAD')).toBe(kept.placed);
+    const refused = rewrite(false);
+    expect(refused.result.status).not.toBe(0);
+    expect(refused.result.stderr).toContain("cannot go to the top one's branch feature/ppw-373");
+  });
+
   test('a note on a fix under way is added to its findings, and the fix keeps where its commits start', () => {
     const run = earlierRun();
     newBuild(run, 'done');

@@ -611,6 +611,19 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(kept.gh, 'refuse-ready'), '');
     expect(deliver(kept, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: a is a draft.' });
   });
+  test('a draft is left alone when this delivery did not publish', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const file = join(s.gh, '1.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"state":"OPEN"', '"state":"OPEN","isDraft":true'));
+    writeFileSync(join(s.artifacts, 'plan', 'slices.json'), '[]');
+    const output = runScript(
+      'engineer-ship/scripts/result.ts',
+      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'failed', pr_urls: [], single_fallback: false, note: 'push refused' }), babysat: 'null', evidence: 'null' },
+      { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
+    ).output;
+    expect(output).toMatchObject({ status: 'failed' });
+    expect(readFileSync(file, 'utf8')).toContain('"isDraft":true');
+  });
   test('a pull request GitHub shows closed fails the delivery', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     const file = join(s.gh, '1.json');

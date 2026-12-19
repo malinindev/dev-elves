@@ -38,7 +38,7 @@ let result: { outcome: string; summary: string };
 if (research && !research.enough) result = sendBack(research.missing);
 else if (plan && plan.status !== 'approved') result = { outcome: 'failed', summary: `Planning failed: ${plan.reason}` };
 else if (check?.status === 'pr-ready') result = { outcome: 'pr-ready', summary: check.summary };
-else if (check?.status === 'pr-with-remarks') result = { outcome: 'pr-with-remarks', summary: `${check.summary}\n${check.remarks} open remarks are in the pull requests' descriptions.` };
+else if (check?.status === 'pr-with-remarks') result = { outcome: 'pr-with-remarks', summary: `${check.summary}\n${check.remarks} open remarks, in remarks.md and in the pull requests' descriptions unless noted above.` };
 else result = { outcome: 'failed', summary: check?.reason || 'The run ended without publishing its pull requests.' };
 if (timing?.total) result.summary = `${result.summary}\nTime and cost: ${timing.total}; by step in timing.md.`;
 

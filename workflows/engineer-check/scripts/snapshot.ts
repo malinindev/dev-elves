@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 
-const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim();
 const sha = git('rev-parse', 'HEAD');
 const dir = join(process.env.ARTIFACTS_DIR ?? '', 'check');
 mkdirSync(dir, { recursive: true });
@@ -20,7 +20,7 @@ const forbidden = git('diff', '--name-only', '-z', input('base'), 'HEAD').split(
 // cannot take it out without rewriting the stack, so it is an open remark, not a block.
 const added = new Map<string, string>();
 let commit = '';
-for (const field of git('log', '--reverse', '--format=%x00:commit %h', '--name-only', '--diff-filter=AMR', '-z', `${input('base')}..HEAD`).split('\0')) {
+for (const field of git('log', '--reverse', '--diff-merges=first-parent', '--format=%x00:commit %h', '--name-only', '--diff-filter=AMR', '-z', `${input('base')}..HEAD`, '--', 'docs/plans', 'docs/brainstorms', 'docs/ideation').split('\0')) {
   const line = field.replace(/^\n+/, '');
   if (line.startsWith(':commit ')) commit = line.slice(':commit '.length);
   else if (planning(line) && !added.has(line) && !forbidden.includes(line)) added.set(line, commit);

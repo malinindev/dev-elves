@@ -113,7 +113,7 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     } else if (verdict.decision === 'stop') {
       done('failed', verdict.summary);
     } else if (!shipped || shipped.status === 'failed') {
-      done('failed', `Delivery failed. ${shipped?.note ?? ''}`.trim());
+      done('failed', ['Delivery failed.', shipped?.problem, shipped?.note].filter(Boolean).join(' '));
     } else if (shipped.status === 'regression') {
       // What babysitting found (the tests, how they ran, the pull request and head) is in residuals.
       const diagnosis = [shipped.residuals, shipped.note].filter(Boolean).join('\n');

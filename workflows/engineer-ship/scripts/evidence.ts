@@ -10,7 +10,9 @@ import { emit } from 'archon:script';
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const registry = join(artifacts, 'ship', 'attached.json');
 const attached = existsSync(registry) ? (JSON.parse(readFileSync(registry, 'utf8')) as string[]) : [];
-const prs = JSON.parse(readFileSync(join(artifacts, 'ship', 'prs.json'), 'utf8')) as { url: string }[];
+const prsFile = join(artifacts, 'ship', 'prs.json');
+// No list: the delivery check fails the publication, and nothing is attached here.
+const prs = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { url: string }[]) : [];
 const qa = join(artifacts, 'qa');
 
 const scenarios = existsSync(join(qa, 'scenarios.md')) ? [...readFileSync(join(qa, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim()) : [];

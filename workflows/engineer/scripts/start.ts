@@ -86,7 +86,9 @@ function outcomes(): Outcome[] {
   const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => join(dir, f)) : [];
   const latest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
   const snapshot = latest ? (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes : [];
-  const answer = spawnSync('archon', ['workflow', 'get', basename(adopted), '--verbose', '--json'], { encoding: 'utf8' });
+  const answer = spawnSync('archon', ['workflow', 'get', basename(adopted), '--verbose', '--json'], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 });
+  // A record that could not be read whole would silently lose the steps it holds.
+  if (answer.error) refuse(`Archon's record of run ${basename(adopted)} could not be read: ${answer.error.message}. Adopt the run again.`);
   let rounds: Round[] = [];
   try {
     rounds = answer.status === 0 ? ((JSON.parse(answer.stdout) as { loop_rounds?: Round[] }).loop_rounds ?? []) : [];
@@ -213,8 +215,15 @@ function adopt(note: string) {
   // have pushed fixes there that the branch Archon hands over does not have.
   const prsFile = join(artifacts, 'ship', 'prs.json');
   const top = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { head: string }[]).at(-1)?.head : undefined;
+  // A placement that rewrote the stack and stopped before pushing it leaves the local branch ahead
+  // of GitHub's on another history: its transaction record vouches for it, and it stays as it is.
+  const placedFile = join(artifacts, 'build', 'placed.json');
+  const placed = existsSync(placedFile) ? (JSON.parse(readFileSync(placedFile, 'utf8')) as { refs?: Record<string, string> }).refs ?? {} : {};
+  const localTop = () => spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${top}`], { encoding: 'utf8' }).stdout.trim();
   if (top) {
-    const moved = [['checkout', '--quiet', top], ['fetch', '--quiet', 'origin', top], ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']].every(args => spawnSync('git', args).status === 0);
+    const checkedOut = spawnSync('git', ['checkout', '--quiet', top]).status === 0;
+    const rewritten = checkedOut && Boolean(localTop()) && placed[`refs/heads/${top}`] === localTop();
+    const moved = checkedOut && (rewritten || [['fetch', '--quiet', 'origin', top], ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']].every(args => spawnSync('git', args).status === 0));
     if (!moved) refuse(`Run ${basename(adopted)} published its pull requests, but the checkout cannot go to the top one's branch ${top} at GitHub's copy. Switch the checkout to it (\`git switch ${top}\`), bring it up to date, and adopt the run again.`);
   }
   if (!exists()) return;

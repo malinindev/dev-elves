@@ -255,6 +255,10 @@ describe('the steps of the final check', () => {
     pick(artifacts);
     record(artifacts, 'validate', { verdict: accept, shipped: { ...ready(), status: 'failed', note: 'push refused' } });
     expect(result(artifacts)).toMatchObject({ status: 'failed', reason: 'Delivery failed. push refused' });
+    const closed = setup();
+    pick(closed);
+    record(closed, 'validate', { verdict: accept, shipped: { ...ready(), status: 'failed', problem: 'Delivery check: a is closed, not open.' } });
+    expect(result(closed)).toMatchObject({ status: 'failed', reason: 'Delivery failed. Delivery check: a is closed, not open.' });
   });
 
   test('a fix of validation findings gets a review loop over its commits, then the change is validated again', () => {

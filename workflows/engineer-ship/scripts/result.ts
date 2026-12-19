@@ -50,7 +50,7 @@ if (babysat) {
 // A pull request is never left a draft: one the publisher opened as a draft is made ready here.
 const remote = prs.map(pr => {
   const answer = view(pr.url);
-  if (!answer?.isDraft || answer.state !== 'OPEN') return answer;
+  if (published.status !== 'published' || !answer?.isDraft || answer.state !== 'OPEN') return answer;
   return spawnSync('gh', ['pr', 'ready', pr.url]).status === 0 ? view(pr.url) : answer;
 });
 const layers = remote.every(r => r !== null) ? (remote as Remote[]) : [];

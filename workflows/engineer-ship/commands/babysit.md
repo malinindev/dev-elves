@@ -57,8 +57,10 @@ $INPUTS.base:
   as the skill does. Higher in a stack, run them on the head of the pull request below too:
   - They do not exist there (this pull request added them): run this pull request's version of
     them on that head, with only the test files taken from this head (`git checkout <this head> --
-    <the test files>`, then restore them). They fail there the same way: a lower pull request
-    broke the code they test, as below. They pass: this pull request broke them.
+    <the test files>`, then restore them). They pass there: this pull request broke them. They
+    fail there: run them the same way on $INPUTS.base too. They fail there the same way as well:
+    what they test is this pull request's new behaviour, so this pull request broke them. They
+    pass on $INPUTS.base: a lower pull request broke the code they test, as below.
   - They pass there: this pull request broke them. Fix them here, as the skill does; it rebuilds
     the pull requests above.
   - They fail there: a lower pull request broke them. Do not fix them here. Return `regression`,
