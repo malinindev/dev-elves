@@ -191,7 +191,7 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
     // Blind QA that started in this round and did not finish is no validation of it.
     if (!qa && qaRounds.includes(r)) continue;
     // Nor is QA this machine could not run, or a UI change's round with no QA at all.
-    if (qa && ['tool-missing', 'app-failed', 'incomplete'].includes(qa.problem ?? '')) continue;
+    if (qa && ['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem ?? '')) continue;
     if (!qa && ui) continue;
     const saved: Saved = { fingerprint: recorded, run: basename(adopted), round: r, outputs: { requirements: done('requirements', r), qa } };
     writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
@@ -253,8 +253,9 @@ function adopt(note: string) {
   const check = readCheck();
   const lost = unrecordedMoves('check__rounds', ['fix-findings', 'fix-round'], 'apply');
   if (lost.length) check.fix_moves = [...(check.fix_moves ?? []), ...lost];
-  // A final check that failed to deliver goes on from its last validation.
-  if (check.phase === 'done' && check.outcome === 'failed') Object.assign(check, { phase: 'validate', outcome: '', reason: '' });
+  // A final check that failed to deliver, or that a gate kept from publishing, goes on from its last
+  // validation, with its gate fixes anew.
+  if (check.phase === 'done' && (check.outcome === 'failed' || check.outcome === 'not-published')) Object.assign(check, { phase: 'validate', outcome: '', reason: '', gate_fixes: 0 });
   if (note) noteToCheck(check, note);
   writeCheck(check);
 }

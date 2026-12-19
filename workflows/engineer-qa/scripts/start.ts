@@ -1,15 +1,18 @@
 // Starts the project's apps for blind QA and wires the QA agent's only tools. The apps come from
 // qa_apps (several apps: only those whose paths the change touches, or every app when it touches
-// none of them) or from qa_start_command (one app). Each runs on a free $PORT in its own process
-// group until its ready path answers. The Playwright MCP config the QA node loads gives the agent
-// browser tools only, so it cannot read the code it is testing. The stop step ends the apps. A
-// start that fails is a QA result, not a node failure: the verdict decides who is at fault.
-import { execFileSync, spawn } from 'node:child_process';
+// none of them) or from qa_start_command (one app); qa_seed_command makes the scenarios' data
+// first. Each runs on a free $PORT in its own process group until its ready path answers. The
+// Playwright MCP config the QA node loads gives the agent browser tools only, so it cannot read the
+// code it is testing; it signs in by qa_login and adds the files of qa_fixtures. The stop step ends
+// the apps. A start that fails is a QA result, not a node failure: the verdict decides who is at
+// fault. A sign-in variable, a fixture folder or seed data that is missing is the environment's.
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { MCP_FILE, PIDS_FILE, stopApp } from '../../.shared/qa-app.ts';
+import { fixtureFiles, loginSecrets, loginText } from '../../.shared/qa-env.ts';
 
 type App = { name: string; paths: string[]; start: string; ready: string };
 
@@ -99,20 +102,28 @@ function browsers(mcp: string, config: string): Record<string, { command: string
 
 async function start() {
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
+  const fail = (problem: string, error: string) => emit({ apps: '', devices: '', scenarios, login: '', fixtures: '', problem, error });
   const apps = configuredApps();
-  if (typeof apps === 'string') return emit({ apps: '', devices: '', scenarios, problem: 'not-configured', error: apps });
-  if (apps.length === 0) return emit({ apps: '', devices: '', scenarios, problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' });
-  if (!scenarios) return emit({ apps: '', devices: '', scenarios, problem: 'no-scenarios', error: '' });
+  if (typeof apps === 'string') return fail('not-configured', apps);
+  if (apps.length === 0) return fail('not-configured', 'Set qa_start_command, or qa_apps for several apps.');
+  if (!scenarios) return fail('no-scenarios', '');
 
   const mcp = Bun.which('playwright-mcp');
-  if (!mcp) return emit({ apps: '', devices: '', scenarios, problem: 'tool-missing', error: 'playwright-mcp is not installed on this machine: run toolchain/setup.sh' });
+  if (!mcp) return fail('tool-missing', 'playwright-mcp is not installed on this machine: run toolchain/setup.sh');
   const config = join(dir, 'playwright.json');
   const servers = browsers(mcp, config);
-  if (typeof servers === 'string') return emit({ apps: '', devices: '', scenarios, problem: 'not-configured', error: servers });
+  if (typeof servers === 'string') return fail('not-configured', servers);
   // Archon does not end processes a finished node left behind, so each app ends itself after two
   // hours even if the run is cancelled before the stop step.
   const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
-  if (!guard) return emit({ apps: '', devices: '', scenarios, problem: 'tool-missing', error: 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh' });
+  if (!guard) return fail('tool-missing', 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh');
+
+  // What the tester signs in with and the files it adds: what is missing is the environment's fault.
+  const login = input('login').trim();
+  const { secrets, missing } = loginSecrets(login);
+  if (missing.length) return fail('environment', `qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
+  const fixtures = fixtureFiles(input('fixtures'));
+  if (fixtures.missing.length) return fail('environment', `qa_fixtures names folders the checkout does not have: ${fixtures.missing.join(', ')}.`);
 
   // Each round's evidence stands alone: an earlier round's recordings move aside.
   const earlier = readdirSync(dir).filter(f => /\.(webm|mp4|png|yml)$/.test(f));
@@ -122,16 +133,26 @@ async function start() {
     for (const file of earlier) renameSync(join(dir, file), join(aside, file));
   }
   stopApp();
+  // The data the scenarios need, made again each round, so a retry starts from a known state.
+  const seed = input('seed').trim();
+  if (seed) {
+    const seeded = spawnSync(guard, ['--kill-after=30s', '10m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    writeFileSync(join(dir, 'seed.log'), `${seeded.stdout ?? ''}${seeded.stderr ?? ''}`);
+    if (seeded.status !== 0) return fail('environment', `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${`${seeded.stdout ?? ''}${seeded.stderr ?? ''}`.slice(-3000)}`);
+  }
   const running: string[] = [];
   for (const app of appsForChange(apps)) {
     const started = await startApp(app, guard);
     if ('error' in started) {
       stopApp();
-      return emit({ apps: '', devices: '', scenarios, problem: 'app-failed', error: started.error });
+      return fail('app-failed', started.error);
     }
     running.push(apps.length === 1 ? started.url : `${app.name}: ${started.url}`);
   }
 
+  // The sign-in values ride in the browser's config as secrets: the tester types a name, the
+  // browser fills in the value, and every answer it gets shows the name instead. The file is the
+  // owner's alone and the stop step deletes it.
   writeFileSync(config, JSON.stringify({
     // A tester can use the clipboard; headless Chromium refuses it unless granted.
     browser: {
@@ -143,9 +164,18 @@ async function start() {
     capabilities: ['core', 'devtools'],
     outputDir: dir,
     imageResponses: 'omit',
-  }));
+    ...(Object.keys(secrets).length ? { secrets } : {}),
+  }), { mode: 0o600 });
   writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: servers }));
-  emit({ apps: running.join('\n'), devices: Object.keys(servers).map(s => (s === 'playwright' ? 'desktop' : 'mobile')).join(','), scenarios, problem: '', error: '' });
+  emit({
+    apps: running.join('\n'),
+    devices: Object.keys(servers).map(s => (s === 'playwright' ? 'desktop' : 'mobile')).join(','),
+    scenarios,
+    login: loginText(login),
+    fixtures: fixtures.files.join('\n'),
+    problem: '',
+    error: '',
+  });
 }
 
 await start();

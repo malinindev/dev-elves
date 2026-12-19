@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const QA_SETTINGS = ['qa_start_command', 'qa_apps', 'qa_devices', 'qa_ready_path'] as const;
+export const QA_SETTINGS = ['qa_start_command', 'qa_apps', 'qa_devices', 'qa_ready_path', 'qa_login', 'qa_fixtures', 'qa_seed_command'] as const;
+// Settings added in 0.11.0 count only when set, so a validation saved before them still matches.
+const LATER = new Set<string>(['qa_login', 'qa_fixtures', 'qa_seed_command']);
 export const savedFile = (artifacts: string) => join(artifacts, 'check', 'saved.json');
 
 /** What a validation depends on, as one digest. */
@@ -15,7 +17,7 @@ export function fingerprint(artifacts: string, tree: string, settings: Record<st
   const documents = ['plan/approved-doc.md', 'plan/scenario-ids.json', 'doc.md', 'qa/scenarios.md', 'build/carried.md'].map(file =>
     existsSync(join(artifacts, file)) ? readFileSync(join(artifacts, file), 'utf8') : '',
   );
-  const qa = QA_SETTINGS.map(name => settings[name] ?? '');
+  const qa = QA_SETTINGS.filter(name => !LATER.has(name) || settings[name]).map(name => (LATER.has(name) ? `${name}=${settings[name]}` : settings[name] ?? ''));
   return createHash('sha256').update(JSON.stringify({ tree, documents, qa })).digest('hex');
 }
 

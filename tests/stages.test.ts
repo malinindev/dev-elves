@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { outcomes, PACK, runScript, scratch } from './helpers.ts';
 
@@ -497,6 +497,52 @@ describe('blind QA result', () => {
   test('an extra failed result is not a pass', () => {
     expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }, { id: 'X', device: 'desktop', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
   });
+  test('a round with every scenario blocked is no QA result: the environment failed', () => {
+    const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account' });
+    const output = finish([blocked('AE1'), blocked('AE2')], undefined, [], []);
+    expect(output).toMatchObject({ ran: false, passed: false, problem: 'environment' });
+    expect(readFileSync(String(output?.report), 'utf8')).toContain('QA could not carry out any scenario in this environment');
+    expect(finish([blocked('AE1'), { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+  });
+});
+
+describe('blind QA start', () => {
+  function start(inputs: Record<string, string>, env: Record<string, string> = {}) {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    const artifacts = join(dir, 'artifacts');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
+    writeFileSync(join(dir, 'fixtures', 'pdf', 'one.pdf'), 'pdf');
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+    const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
+    const all = { command: server, ready_path: '/', apps: '', devices: 'desktop', login: '', fixtures: '', seed: '', base, ...inputs };
+    const result = runScript('engineer-qa/scripts/start.ts', all, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, ...env } });
+    const stop = () => runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir });
+    if (result.output?.problem) stop();
+    return { ...result, dir, artifacts, stop };
+  }
+  test('the tester signs in by names whose values only the browser gets, and has the fixture files', () => {
+    const seeded = join(scratch(), 'seeded');
+    const result = start({ login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', fixtures: 'fixtures', seed: `echo seeded > "${seeded}"` }, { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
+    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(result.dir, 'fixtures', 'pdf', 'one.pdf') });
+    expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
+    const config = join(result.artifacts, 'qa', 'playwright.json');
+    expect(JSON.parse(readFileSync(config, 'utf8')).secrets).toEqual({ QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
+    expect(statSync(config).mode & 0o777).toBe(0o600);
+    result.stop();
+    expect(existsSync(config)).toBe(false);
+  });
+  test('a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment\'s fault', () => {
+    expect(start({ login: 'Use $QA_EMAIL.' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('QA_EMAIL') });
+    expect(start({ fixtures: 'nowhere' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('nowhere') });
+    expect(start({ seed: 'echo no database >&2; exit 3' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('no database') });
+  });
 });
 
 /** A home whose login profile puts a folder of its own first on PATH. */
@@ -623,6 +669,21 @@ describe('delivery verified against GitHub', () => {
     ).output;
     expect(output).toMatchObject({ status: 'failed' });
     expect(readFileSync(file, 'utf8')).toContain('"isDraft":true');
+  });
+  test('a push a gate refused is reported with the gate\'s output, kept under a name of its own', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    writeFileSync(join(s.artifacts, 'plan', 'slices.json'), '[]');
+    writeFileSync(join(s.artifacts, 'ship', 'refusal.md'), 'src/a.ts:3 comment retells the code');
+    const output = runScript(
+      'engineer-ship/scripts/result.ts',
+      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
+      { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
+    ).output;
+    const problem = String(output?.problem);
+    expect(output?.status).toBe('refused');
+    expect(problem).toMatch(/ship\/refusal-\d+\.md$/);
+    expect(readFileSync(problem, 'utf8')).toBe('src/a.ts:3 comment retells the code');
+    expect(existsSync(join(s.artifacts, 'ship', 'refusal.md'))).toBe(false);
   });
   test('a pull request GitHub shows closed fails the delivery', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);

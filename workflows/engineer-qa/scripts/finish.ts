@@ -1,6 +1,8 @@
 // Turns the QA agent's answer into the report a person and the verdict read. A UI change passes
 // only when every acceptance scenario frozen when the plan was extracted has a `pass` on every device QA
-// checks, matched by ID: a missing, duplicated, failed or blocked check is not a pass.
+// checks, matched by ID: a missing, duplicated, failed or blocked check is not a pass. A round in
+// which the tester could carry out no scenario at all (every one blocked) is no QA result: the
+// environment failed (sign-in, files, data), and the verdict treats it so.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
@@ -43,8 +45,12 @@ if (problem) {
   // A pass needs this round's screenshot and video of the scenario on that device.
   const unproven = expected.filter(c => !evidence.includes(evidenceName(c.id, c.device, 'png')) || !evidence.includes(evidenceName(c.id, c.device, 'webm')));
   const passed = expected.length > 0 && gaps.length === 0 && failed.length === 0 && unproven.length === 0;
+  // Every check blocked: the environment failed, so QA did not run on the change.
+  const environment = answer.results.length > 0 && answer.results.every(r => r.status === 'blocked');
   const unit = devices.length > 1 ? 'checks (scenario × device)' : 'scenarios';
   const totals = `${expected.length - gaps.length} of ${expected.length} ${unit} passed${unproven.length ? `; no screenshot or video for ${unproven.map(c => c.key).join(', ')}` : ''}.`;
-  writeFileSync(report, readFileSync(report, 'utf8').replace('# Blind QA\n', `# Blind QA\n\n${totals}\n`));
-  emit({ ran: true, passed, report, problem: passed ? '' : 'failed' });
+  const verdict = environment ? `QA could not carry out any scenario in this environment, so it judged nothing: ${totals}` : totals;
+  writeFileSync(report, readFileSync(report, 'utf8').replace('# Blind QA\n', `# Blind QA\n\n${verdict}\n`));
+  if (environment) emit({ ran: false, passed: false, report, problem: 'environment' });
+  else emit({ ran: true, passed, report, problem: passed ? '' : 'failed' });
 }

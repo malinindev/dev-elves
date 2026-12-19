@@ -1,6 +1,8 @@
 // Applies one iteration of the final check and decides the next phase. Nothing here waits for a
 // person: what the check cannot settle within its limits becomes an open remark of the pull
-// requests, and the change is delivered with it. Only a delivery that cannot publish fails.
+// requests, and the change is delivered with it. A push a gate of the repository refuses is fixed
+// like a validation finding and published again; only when the gate still refuses after
+// MAX_GATE_FIXES fixes is the change not published. Any other delivery that cannot publish fails.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -12,8 +14,8 @@ import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCa
 
 type Checked = { passed: boolean; log: string };
 type Fix = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; moves: Move[] };
-type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'stop'; findings: string; summary: string };
-type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'failed'; pr_urls: string[]; moved: boolean; problem: string; note: string; residuals: string };
+type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'retry-qa' | 'stop'; findings: string; summary: string };
+type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'refused' | 'failed'; pr_urls: string[]; moved: boolean; problem: string; note: string; residuals: string };
 const parse = <T>(name: string): T | null => {
   const text = input(name);
   return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
@@ -22,6 +24,8 @@ const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 // Deliveries whose code moved after validation, each validated again; past them it ships as it is.
 const MAX_DELIVERIES = 3;
+// Fixes of what a gate refused at the push, on top of check_rounds: without them nothing is published.
+const MAX_GATE_FIXES = 2;
 
 const state = readCheck();
 const phase = input('phase');
@@ -31,7 +35,7 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   state.applied.push(state.token);
   const limit = Number(input('check_rounds')) || 3;
   const fixesLeft = state.fixes < limit;
-  const done = (outcome: 'published' | 'failed', reason: string) => {
+  const done = (outcome: 'published' | 'not-published' | 'failed', reason: string) => {
     state.phase = 'done';
     state.outcome = outcome;
     state.reason = reason;
@@ -111,10 +115,19 @@ if (phase === 'done' || state.applied.includes(state.token)) {
       done('failed', 'Validation recorded no verdict.');
     } else if (verdict.decision === 'revalidate') {
       state.retries += 1;
+    } else if (verdict.decision === 'retry-qa') {
+      state.qa_retries += 1;
     } else if (verdict.decision === 'fix') {
       toFix(verdict.findings);
     } else if (verdict.decision === 'stop') {
       done('failed', verdict.summary);
+    } else if (shipped?.status === 'refused') {
+      if (state.gate_fixes < MAX_GATE_FIXES) {
+        state.gate_fixes += 1;
+        toFix(gateFindings(shipped.problem));
+      } else {
+        done('not-published', `A gate of the repository refused the push again after ${MAX_GATE_FIXES} fixes of what it found, so nothing was published. Its last output: ${shipped.problem}. ${shipped.note}`.trim());
+      }
     } else if (!shipped || shipped.status === 'failed') {
       done('failed', ['Delivery failed.', shipped?.problem, shipped?.note].filter(Boolean).join(' '));
     } else if (shipped.status === 'regression') {
@@ -145,6 +158,15 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   }
   writeCheck(state);
   emit({ finished: state.phase === 'done' });
+}
+
+/** The findings a fix gets for a push a gate of the repository refused: the gate's output. */
+function gateFindings(refusal: string): string {
+  const file = join(artifacts, 'check', `findings-${Date.now()}.md`);
+  mkdirSync(join(artifacts, 'check'), { recursive: true });
+  const output = existsSync(refusal) ? `It is in ${refusal}: read all of it.` : `It said:\n\n${refusal}`;
+  writeFileSync(file, `A gate of the repository (a git hook, or a hook of Claude Code or Codex on the push) refused the push of the pull requests, so nothing is published yet. Fix every finding it names, in the commits that wrote those lines, as the rules of this step say: each fix moves to the pull request of the commit it fixes. Fix each class of finding across the whole change, not only the lines named. A finding you judge wrong is kept only as the rules of this step say for a dispute. Never turn the gate off or get around it. ${output}\n`);
+  return file;
 }
 
 /** The findings a fix gets for a test CI found broken in a lower pull request of the stack. */

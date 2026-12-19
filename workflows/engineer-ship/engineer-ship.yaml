@@ -4,7 +4,8 @@ description: |
   updates the pull request or the stack (ce-commit-push-pr, never a draft, with the open remarks in
   each description), attaches the blind QA videos, captures learnings once (ce-compound), then
   requests the review bots' reviews and watches them and CI until every pull request is green
-  (ce-babysit-pr). Reports whether the code moved after validation.
+  (ce-babysit-pr). Reports whether the code moved after validation, and a push a gate of the
+  repository refused (a git hook, a Claude Code or Codex hook) with the gate's output.
 
 provider: claude
 
@@ -27,7 +28,7 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [published, failed] }
+        status: { type: string, enum: [published, refused, failed] }
         pr_urls: { type: array, items: { type: string } }
         single_fallback: { type: boolean }
         note: { type: string }
@@ -120,7 +121,7 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [ready, needs-human, regression, failed] }
+        status: { type: string, enum: [ready, needs-human, regression, refused, failed] }
         pr_urls: { type: array, items: { type: string } }
         moved: { type: boolean }
         problem: { type: string }

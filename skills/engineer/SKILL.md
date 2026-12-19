@@ -16,6 +16,6 @@ Follow `references/run-and-follow.md` with:
 - workflow: `engineer`
 - inputs: `task` = the task, complete. For a bug: what happens, what should happen, how to
   reproduce it.
-- to continue an Engineering run of the item that failed or was stopped (before its pull
+- to continue an Engineering run of the item that failed, was not published or was stopped (before its pull
   requests, or after them when the run is of pack 0.10.0 or later), add `--adopt <its run ID>` and set `task` to the user's note, or `" "` when there is
   none (see `failed` in the reference).

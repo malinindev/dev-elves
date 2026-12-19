@@ -20,7 +20,7 @@ verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 1, total: 1 }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: false }
-next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, qa_retry_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
 place: { moved: false, status: nothing, findings: "" }
 integrate: { ran: true, passed: true, log: "/i.log" }
 snapshot: { sha: abc999, clean: true, problems: "" }

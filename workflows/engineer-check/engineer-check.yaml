@@ -5,8 +5,9 @@ description: |
   project's checks, a Codex requirements check and blind QA, and a verdict with gates in code.
   Accepted, it is delivered: pull requests, CI and bot reviews. What validation or CI finds is
   fixed, the fix's commits go through revmux's "fix until clean" loop, and the change is validated
-  again. What the limits leave open becomes an open remark of the pull requests; nothing waits
-  for a person. Ends with the report.
+  again. A push a gate of the repository refuses is fixed the same way and published again.
+  What the limits leave open becomes an open remark of the pull requests; nothing waits for a
+  person. Ends with the report.
 
 provider: claude
 
@@ -57,6 +58,7 @@ nodes:
               fix_moves: { type: string }
               fixes_left: { type: boolean }
               retries_left: { type: boolean }
+              qa_retry_left: { type: boolean }
               integration: { type: string }
               task: { type: string }
               profile: { type: string, enum: [comprehensive, final] }
@@ -68,7 +70,7 @@ nodes:
               code: { type: string }
               checks: { type: string }
               note: { type: string }
-            required: [finished, phase, findings, fix_moves, fixes_left, retries_left, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
+            required: [finished, phase, findings, fix_moves, fixes_left, retries_left, qa_retry_left, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
 
         - id: fix-findings
           display: { label: "Fix findings" }
@@ -240,6 +242,9 @@ nodes:
             qa_apps: $INPUTS.qa_apps
             qa_devices: $INPUTS.qa_devices
             qa_ready_path: $INPUTS.qa_ready_path
+            qa_login: $INPUTS.qa_login
+            qa_fixtures: $INPUTS.qa_fixtures
+            qa_seed_command: $INPUTS.qa_seed_command
           output_format:
             type: object
             additionalProperties: false
@@ -300,13 +305,14 @@ nodes:
             ui: $context.output.ui
             fixes_left: $next.output.fixes_left
             retries_left: $next.output.retries_left
+            qa_retry_left: $next.output.qa_retry_left
             requirements: { from: $requirements.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false
             properties:
-              decision: { type: string, enum: [accept, fix, revalidate, stop] }
+              decision: { type: string, enum: [accept, fix, revalidate, retry-qa, stop] }
               findings: { type: string }
               summary: { type: string }
             required: [decision, findings, summary]
@@ -414,7 +420,7 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [pr-ready, pr-with-remarks, failed] }
+        status: { type: string, enum: [pr-ready, pr-with-remarks, not-published, failed] }
         pr_urls: { type: array, items: { type: string } }
         remarks: { type: number }
         reason: { type: string }

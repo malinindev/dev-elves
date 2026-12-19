@@ -16,9 +16,13 @@ export type CheckState = {
   fixes: number;
   /** Validations that judged nothing (a check that could not complete), and deliveries whose code moved. */
   retries: number;
+  /** Blind QA rounds run again because the environment let QA carry out no scenario. */
+  qa_retries: number;
   deliveries: number;
   /** Whether a delivery GitHub did not confirm was already made once more. */
   redelivered: boolean;
+  /** Fixes of what a gate of the repository refused at the push, apart from `fixes`: without them nothing is published. */
+  gate_fixes: number;
   fix_failures: number;
   /** The findings file the next fix works from, and where its commits start. */
   findings: string;
@@ -28,8 +32,8 @@ export type CheckState = {
   /** The review loop over the commits of the last fix. */
   loop: Loop | null;
   pr_urls: string[];
-  /** How the check ended; set with `phase: done`. */
-  outcome: '' | 'published' | 'failed';
+  /** How the check ended; set with `phase: done`. `not-published`: a gate of the repository refused the push. */
+  outcome: '' | 'published' | 'not-published' | 'failed';
   reason: string;
 };
 
@@ -40,7 +44,7 @@ export const fixedMoves = (state: CheckState): FixedMoves => (state.fix_moves ==
 const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'check', 'state.json');
 
 export const checkStart = (): CheckState => ({
-  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, deliveries: 0, redelivered: false, fix_failures: 0, findings: '', fix_base: '',
+  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, qa_retries: 0, deliveries: 0, redelivered: false, gate_fixes: 0, fix_failures: 0, findings: '', fix_base: '',
   fix_moves: null, loop: null, pr_urls: [], outcome: '', reason: '',
 });
 

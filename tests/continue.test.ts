@@ -154,6 +154,12 @@ describe('a run that goes on from an earlier one', () => {
     run.start('');
     expect(run.check()).toMatchObject({ phase: 'validate', outcome: '', reason: '', fixes: 2 });
 
+    const gated = earlierRun();
+    newBuild(gated, 'done');
+    writeJson(join(gated.old, 'check', 'state.json'), { phase: 'done', outcome: 'not-published', reason: 'gate', fixes: 3, gate_fixes: 2, token: 't', applied: ['t'] });
+    gated.start('');
+    expect(gated.check()).toMatchObject({ phase: 'validate', outcome: '', fixes: 3, gate_fixes: 0 });
+
     const reviewing = earlierRun();
     newBuild(reviewing, 'done');
     const loop = { key: 'check-fixes-1', scope: 'whole change', start: reviewing.base, goal: 'g', phase: 'review', round: 1, report: '', list: '', previous: '', code: null, profile: 'final', confirming: false, checks: '', before: '', fix_failures: 0, note: '' };
@@ -409,7 +415,7 @@ describe('the final check of a run from an earlier pack', () => {
   });
 
   test('a round of a UI change whose blind QA could not run on the machine, or had no QA, is not kept', () => {
-    for (const option of [{ qaProblem: 'tool-missing' }, { qaProblem: 'app-failed' }, { noQa: true }]) {
+    for (const option of [{ qaProblem: 'tool-missing' }, { qaProblem: 'app-failed' }, { qaProblem: 'environment' }, { noQa: true }]) {
       const run = earlierRun();
       oldBuild(run, false);
       stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint), ...option });
@@ -480,8 +486,9 @@ describe('the preflight of a run', () => {
     fakeTools(bin, broken);
     mkdirSync(join(dir, 'claude'));
     const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
-    return (verify: string, extra: Record<string, string> = {}) =>
-      runScript('engineer/scripts/preflight.ts', { verify_command: verify, integration_command: '' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
+    const run = (verify: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
+      runScript('engineer/scripts/preflight.ts', { verify_command: verify, integration_command: '', ...inputs }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
+    return Object.assign(run, { dir });
   }
 
   test('a machine that is not ready refuses the run in its first minute, naming each problem', () => {
@@ -507,6 +514,32 @@ describe('the preflight of a run', () => {
     const broken = preflight('pnpm-that-does-not-exist lint');
     expect(broken.output).toBeNull();
     expect(broken.stderr).toContain('The check command fails on the commit the run starts from: `pnpm-that-does-not-exist lint`');
+  });
+
+  test('a gate on the push the settings do not name refuses a new run; a continued run is warned', () => {
+    const preflight = machine();
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }], PostToolUse: [{ matcher: 'Edit' }] } });
+    writeFileSync(join(preflight.dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const refused = preflight('true');
+    expect(refused.output).toBeNull();
+    expect(refused.stderr).toContain('a claude-pretooluse hook (.claude/settings.json, PreToolUse), which publish_gates does not name');
+    expect(refused.stderr).toContain('a git-pre-push hook');
+    expect(preflight('true', {}, { publish_gates: 'claude-pretooluse,git-pre-push' }).output).toEqual({ ready: true });
+    const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' });
+    expect(continued.output).toEqual({ ready: true });
+    expect(continued.stderr).toContain('Warning: The repository gates pushes with a claude-pretooluse hook');
+  });
+
+  test('blind QA that cannot sign in or lacks its files refuses the run', () => {
+    const preflight = machine();
+    mkdirSync(join(preflight.dir, 'fixtures'));
+    const qa = { qa_start_command: 'node server.js', qa_login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', qa_fixtures: 'fixtures' };
+    const refused = preflight('true', { QA_EMAIL: 'qa@example.com' }, qa);
+    expect(refused.stderr).toContain('qa_login names QA_PASSWORD, which the run\'s environment does not set');
+    expect(refused.stderr).toContain('qa_fixtures names folders with no files: fixtures.');
+    writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');
+    expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, qa).output).toEqual({ ready: true });
+    expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });
   });
 
   test('a continued run is not refused for a check that fails on its earlier work, which it names', () => {

@@ -3,7 +3,9 @@ description: |
   Building block of Engineering; not for a standalone run. Blind QA: starts the project's app
   (qa_start_command), or the apps of qa_apps the change touches, and has an agent with browser
   tools only (Playwright MCP, no file, shell or code access) check the acceptance scenarios frozen
-  when the plan was extracted, recording a video and a screenshot per scenario.
+  when the plan was extracted, recording a video and a screenshot per scenario. It signs in by
+  qa_login, its secrets typed by name, and adds the files of qa_fixtures through the file chooser.
+  When it could carry out no scenario, the environment failed, not the change.
 
 provider: claude
 
@@ -23,6 +25,9 @@ nodes:
       ready_path: $INPUTS.qa_ready_path
       apps: $INPUTS.qa_apps
       devices: $INPUTS.qa_devices
+      login: $INPUTS.qa_login
+      fixtures: $INPUTS.qa_fixtures
+      seed: $INPUTS.qa_seed_command
       base: $INPUTS.base
     output_format:
       type: object
@@ -31,9 +36,11 @@ nodes:
         apps: { type: string }
         devices: { type: string }
         scenarios: { type: string }
-        problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed] }
+        login: { type: string }
+        fixtures: { type: string }
+        problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment] }
         error: { type: string }
-      required: [apps, devices, scenarios, problem, error]
+      required: [apps, devices, scenarios, login, fixtures, problem, error]
 
   - id: qa
     display: { label: "Blind QA" }
@@ -45,12 +52,12 @@ nodes:
     allowed_tools: []
     denied_tools:
       - mcp__playwright__browser_run_code_unsafe
-      - mcp__playwright__browser_file_upload
+      - mcp__playwright__browser_drop
       - mcp__playwright__browser_annotate
       - mcp__playwright__browser_start_recording
       - mcp__playwright__browser_stop_recording
       - mcp__playwright-mobile__browser_run_code_unsafe
-      - mcp__playwright-mobile__browser_file_upload
+      - mcp__playwright-mobile__browser_drop
       - mcp__playwright-mobile__browser_annotate
       - mcp__playwright-mobile__browser_start_recording
       - mcp__playwright-mobile__browser_stop_recording

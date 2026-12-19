@@ -6,8 +6,9 @@
 // moved after validation, beyond the learnings commit, is validated again. A regression is a test
 // this run broke in a lower layer than the one whose CI shows it: the next round fixes it there.
 // Once pull requests are published, what this check finds wrong is an open remark, not a failure.
+// A push a gate of the repository refused is `refused`, with the gate's output for the fix.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
@@ -113,10 +114,21 @@ const dirty = () => execFileSync('git', ['status', '--porcelain'], { encoding: '
 const changedFiles = () => execFileSync('git', ['diff', '--name-only', checked, 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean);
 const movedNow = () => dirty() || changedFiles().some(file => !(learnings?.files ?? []).includes(file));
 
+/** The gate's output the publisher saved, kept under a name of its own; the publisher's note without one. */
+function refusal(): string {
+  const saved = join(artifacts, 'ship', 'refusal.md');
+  if (!existsSync(saved)) return `A gate of the repository refused the push: ${published.note}`;
+  const kept = join(artifacts, 'ship', `refusal-${Date.now()}.md`);
+  renameSync(saved, kept);
+  return kept;
+}
+
 let status = 'ready';
-const problem = published.status === 'published' ? deliveryProblem() : '';
+const refused = published.status === 'refused';
+const problem = published.status === 'published' ? deliveryProblem() : refused ? refusal() : '';
 // A pull request GitHub shows closed or merged delivers nothing: the run failed to deliver.
-if (published.status !== 'published' || !prs.length || closed) status = 'failed';
+if (refused) status = 'refused';
+else if (published.status !== 'published' || !prs.length || closed) status = 'failed';
 else if (problem) status = 'needs-human'; else if (reported) status = babysat?.status ?? 'needs-human';
 else if (babysat?.status !== 'ready') {
   status = 'needs-human';
@@ -127,4 +139,4 @@ const top = layers.at(-1);
 const moved = movedNow();
 if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head().slice(0, 12)}${dirty() ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 
-emit({ status, pr_urls: prs.length ? prs.map(p => p.url) : published.pr_urls, moved, problem: problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });
+emit({ status, pr_urls: prs.length ? prs.map(p => p.url) : published.pr_urls, moved, problem: refused ? problem : problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });

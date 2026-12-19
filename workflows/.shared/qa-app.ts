@@ -10,6 +10,8 @@ export const PIDS_FILE = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa', 'app.
 
 export function stopApp() {
   rmSync(MCP_FILE, { force: true });
+  // The browser's config holds the sign-in secrets.
+  rmSync(join(process.env.ARTIFACTS_DIR ?? '', 'qa', 'playwright.json'), { force: true });
   if (!existsSync(PIDS_FILE())) return;
   for (const pid of readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean)) {
     try {

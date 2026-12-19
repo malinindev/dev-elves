@@ -29,13 +29,13 @@ verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 1, total: 1 }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: true }
-next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, qa_retry_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
 place: { moved: false, status: nothing, findings: "" }
 integrate: { ran: true, passed: true, log: "/i.log" }
 snapshot: { sha: abc999, clean: true, problems: "" }
 reuse: { hit: false, saved: "", note: "", fingerprint: "f1" }
 requirements: { items: [{ id: R1, status: met, evidence: "x" }, { id: R2, status: unclear, evidence: "no test" }], unrequested: [], deviations: [] }
-qa__start: { apps: "web: http://localhost:3000", devices: desktop, scenarios: "## AE1", problem: "", error: "" }
+qa__start: { apps: "web: http://localhost:3000", devices: desktop, scenarios: "## AE1", login: "", fixtures: "", problem: "", error: "" }
 qa__qa: { results: [{ id: AE1, device: desktop, status: pass, observed: "the report shows" }], summary: "passed" }
 qa__stop: { status: skipped }
 qa__finish: { ran: true, passed: true, report: "/qa.md", problem: "" }

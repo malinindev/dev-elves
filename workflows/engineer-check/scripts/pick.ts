@@ -25,6 +25,7 @@ emit({
   // could not judge; past that, what is open goes to the pull requests' open remarks.
   fixes_left: state.fixes < limit,
   retries_left: state.retries < 1,
+  qa_retry_left: state.qa_retries < 1,
   integration: input('integration_command').trim(),
   task: loop?.key ?? '',
   profile: loop?.profile ?? 'comprehensive',
