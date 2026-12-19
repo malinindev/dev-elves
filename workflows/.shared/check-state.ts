@@ -17,6 +17,8 @@ export type CheckState = {
   /** Validations that judged nothing (a check that could not complete), and deliveries whose code moved. */
   retries: number;
   deliveries: number;
+  /** Whether a delivery GitHub did not confirm was already made once more. */
+  redelivered: boolean;
   fix_failures: number;
   /** The findings file the next fix works from, and where its commits start. */
   findings: string;
@@ -31,10 +33,14 @@ export type CheckState = {
   reason: string;
 };
 
+/** What `pick` hands `place`: the moves the fixes listed since the last placement, or null when no fix ran since. */
+export type FixedMoves = { moves: Move[] } | null;
+export const fixedMoves = (state: CheckState): FixedMoves => (state.fix_moves === null ? null : { moves: state.fix_moves });
+
 const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'check', 'state.json');
 
 export const checkStart = (): CheckState => ({
-  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, deliveries: 0, fix_failures: 0, findings: '', fix_base: '',
+  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, deliveries: 0, redelivered: false, fix_failures: 0, findings: '', fix_base: '',
   fix_moves: null, loop: null, pr_urls: [], outcome: '', reason: '',
 });
 

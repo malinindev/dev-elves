@@ -101,8 +101,8 @@ nodes:
           command: consult
           provider: codex
           effort: high
-          # The consultant changes no file, so a failed attempt of any kind is safe to repeat.
-          retry: { max_attempts: 2, on_error: all }
+          # The consultant changes no file, so a failed attempt of any kind is safe to repeat once.
+          retry: { max_attempts: 1, on_error: all }
           with:
             situation: "The implementer stopped and reported (JSON): $implement.output"
           output_format:
@@ -151,10 +151,11 @@ nodes:
               summary: { type: string }
               code: { type: number }
               repeated: { type: array, items: { type: string } }
+              excluded: { type: array, items: { type: string } }
               prose_only: { type: boolean }
               widened: { type: boolean }
               moves: *moves
-            required: [status, summary, code, repeated, prose_only, widened, moves]
+            required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
 
         # The fast checks after a unit; after a change to the whole pull request, the checks of
         # the whole task too, as CI will check it before the next pull request builds on it.

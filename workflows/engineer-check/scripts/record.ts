@@ -2,18 +2,18 @@
 // person: what the check cannot settle within its limits becomes an open remark of the pull
 // requests, and the change is delivered with it. Only a delivery that cannot publish fails.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import type { Move } from '../../.shared/build-state.ts';
+import { discardTo, type Move } from '../../.shared/build-state.ts';
 import { readCheck, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap, startLoop } from '../../.shared/review-loop.ts';
 
 type Checked = { passed: boolean; log: string };
 type Fix = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; moves: Move[] };
-type Verdict = { decision: 'accept' | 'fix' | 'revalidate'; findings: string; summary: string };
-type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'failed'; pr_urls: string[]; moved: boolean; note: string; residuals: string };
+type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'stop'; findings: string; summary: string };
+type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'failed'; pr_urls: string[]; moved: boolean; problem: string; note: string; residuals: string };
 const parse = <T>(name: string): T | null => {
   const text = input(name);
   return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
@@ -49,19 +49,22 @@ if (phase === 'done' || state.applied.includes(state.token)) {
 
   if (phase === 'fix') {
     const fixed = parse<Fix>('fixed');
-    if (fixed?.status !== 'complete' && state.fix_failures === 0) {
-      // Once more from where the fix started; what it committed is undone.
-      state.fix_failures = 1;
-      execFileSync('git', ['reset', '--hard', state.fix_base]);
+    if (fixed?.status !== 'complete') {
+      // What an unfinished fix committed is undone: once more from where it started, then the
+      // findings stay open and validation ships the change without it.
+      discardTo(state.fix_base);
+      // A fixer that found it cannot be fixed (blocked) is not asked again.
+      state.fix_failures += fixed?.status === 'blocked' ? 2 : 1;
+      if (state.fix_failures >= 2) {
+        state.fix_failures = 0;
+        state.fixes = Math.max(state.fixes + 1, limit);
+        addRemarks(WHOLE, [`The fix of what validation found stopped twice (${fixed?.status ?? 'no report'}): ${fixed?.blocker || fixed?.summary || 'the step did not report'}. Those findings stay open: ${existsSync(state.findings) ? readFileSync(state.findings, 'utf8').trim().slice(0, 2000) : 'see the report'}`]);
+        state.phase = 'validate';
+      }
     } else {
       state.fix_failures = 0;
       state.fixes += 1;
-      addMoves(fixed?.moves);
-      if (fixed?.status !== 'complete') {
-        addRemarks(WHOLE, [`The fix of what validation found stopped (${fixed?.status ?? 'no report'}): ${fixed?.blocker || fixed?.summary || 'the step did not report'}. Those findings stay open: ${state.findings}`]);
-        // Validation takes what is there; with no fix left, it ships it with its open findings.
-        state.fixes = Math.max(state.fixes, limit);
-      }
+      addMoves(fixed.moves);
       if (head() === state.fix_base) {
         state.phase = 'validate';
       } else {
@@ -85,7 +88,7 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     } else {
       const fixed = parse<Fixed>('review_fixed');
       const { remarks, undo } = afterFix(loop, fixed);
-      if (undo && loop.before) execFileSync('git', ['reset', '--hard', loop.before]);
+      if (undo && loop.before) discardTo(loop.before);
       else {
         afterChecks(loop, parse<Checked>('checked'));
         addMoves(fixed?.moves);
@@ -105,21 +108,29 @@ if (phase === 'done' || state.applied.includes(state.token)) {
       state.retries += 1;
     } else if (verdict.decision === 'fix') {
       toFix(verdict.findings);
+    } else if (verdict.decision === 'stop') {
+      done('failed', verdict.summary);
     } else if (!shipped || shipped.status === 'failed') {
       done('failed', `Delivery failed. ${shipped?.note ?? ''}`.trim());
     } else if (shipped.status === 'regression') {
-      const note = `CI found tests this run broke in a lower pull request of the stack than the one whose CI shows them. ${shipped.note}`;
-      if (fixesLeft) toFix(regressionFindings(shipped.note));
+      // What babysitting found (the tests, how they ran, the pull request and head) is in residuals.
+      const diagnosis = [shipped.residuals, shipped.note].filter(Boolean).join('\n');
+      if (fixesLeft) toFix(regressionFindings(diagnosis));
       else {
-        addRemarks(WHOLE, [`${note} No fix of the final check was left for it.`]);
+        addRemarks(WHOLE, [`CI found tests this run broke in a lower pull request of the stack than the one whose CI shows them, and no fix of the final check was left for them: ${diagnosis}`]);
         done('published', verdict.summary);
       }
-    } else if (shipped.status === 'needs-human') {
-      addRemarks(WHOLE, ['CI stays red in tests that are not this change\'s or that could not run here; the open items below say which.']);
-      done('published', verdict.summary);
     } else if (shipped.moved && state.deliveries + 1 < MAX_DELIVERIES) {
       // Delivery changed the code (a fix for CI or a bot's comment): it is validated again.
       state.deliveries += 1;
+    } else if (shipped.problem && !shipped.moved && !state.redelivered) {
+      // GitHub does not show what the delivery should have made: one more delivery, after a
+      // validation that takes the last one of the same code.
+      state.redelivered = true;
+    } else if (shipped.status === 'needs-human') {
+      addRemarks(WHOLE, [shipped.problem || 'Delivery could not settle everything, such as CI red in tests that are not this change\'s; the remarks below say what.']);
+      if (shipped.moved) addRemarks(WHOLE, [`Delivery changed the code after the last of ${MAX_DELIVERIES} validations: ${shipped.note}`]);
+      done('published', verdict.summary);
     } else {
       if (shipped.moved) addRemarks(WHOLE, [`Delivery changed the code after the last of ${MAX_DELIVERIES} validations: ${shipped.note}`]);
       done('published', [verdict.summary, shipped.note].filter(Boolean).join('\n'));

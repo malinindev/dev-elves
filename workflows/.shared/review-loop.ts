@@ -30,6 +30,10 @@ export type Loop = {
   confirming: boolean;
   /** The log of the project's checks when they failed after the last change, else ''. */
   checks: string;
+  /** Whether a fix already ran for failing checks alone, with no gating finding: one is all they get. */
+  checks_fixed?: boolean;
+  /** The minor findings of every round so far, as remark lines: the loop reports them when it ends. */
+  minors?: string[];
   /** HEAD before the fix now running: a fix that turns out to be stalled is undone to it. */
   before: string;
   fix_failures: number;
@@ -51,9 +55,13 @@ export type Fixed = {
   code: number;
   /** This round's gating findings that are the same problem in the same place as one of the last round. */
   repeated: string[];
+  /** This round's gating findings that restate what the goal puts out of scope: they do not gate. */
+  excluded?: string[];
   moves: Move[];
 };
 type Finding = { id: string; severity: string; title: string; file?: string; line?: number };
+const findings = (list: string): Finding[] => (list && existsSync(list) ? (JSON.parse(readFileSync(list, 'utf8')) as Finding[]) : []);
+const line = (f: Finding) => `[${f.severity}] ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}`;
 
 /** revmux's loop stops at five rounds; the `review_rounds` setting may lower that. */
 export const roundsCap = (setting: string) => Math.min(Number(setting) || 5, 5);
@@ -67,11 +75,11 @@ export function startLoop(key: string, scope: string, start: string, goal: strin
 
 /** The findings of a round as remark lines. */
 export function findingLines(list: string, only?: (f: Finding) => boolean): string[] {
-  if (!list || !existsSync(list)) return [];
-  const findings = JSON.parse(readFileSync(list, 'utf8')) as Finding[];
-  return findings.filter(only ?? (() => true)).map(f => `[${f.severity}] ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}`);
+  return findings(list).filter(only ?? (() => true)).map(line);
 }
 const gating = (f: Finding) => f.severity === 'critical' || f.severity === 'major';
+/** The minor findings of every round so far: a later round of a narrower profile does not repeat them. */
+const minorLines = (loop: Loop) => loop.minors ?? [];
 
 /** After the project's checks of a change the loop made: a failure is the next fix's too. */
 export function afterChecks(loop: Loop, checked: { passed: boolean; log: string } | null) {
@@ -96,15 +104,23 @@ export function afterReview(loop: Loop, reviewed: Reviewed | null, cap: number):
   loop.previous = loop.list;
   loop.report = reviewed.report;
   loop.list = reviewed.list;
+  loop.minors = [...new Set([...minorLines(loop), ...findingLines(reviewed.list, f => !gating(f))])];
   if (reviewed.blocking === 0 && !loop.checks) {
     end(loop, `clean after ${loop.round} rounds`);
-    return findingLines(reviewed.list);
+    return minorLines(loop);
+  }
+  // Failing checks with no gating finding get one fix: they gate nothing in loop.md, and a review
+  // round is not what settles them.
+  if (reviewed.blocking === 0 && loop.checks_fixed) {
+    end(loop, `clean after ${loop.round} rounds, with the project's checks failing`);
+    return [...failing, ...minorLines(loop)];
   }
   if (loop.confirming || loop.round >= cap) {
     const why = loop.confirming ? 'after the confirming round of a documentation fix' : `after ${loop.round} review rounds, the cap`;
     end(loop, `stopped ${why} with ${reviewed.blocking} critical or major findings open`);
-    return [...findingLines(reviewed.list, gating).map(f => `${f}: still open ${why}`), ...failing, ...findingLines(reviewed.list, f => !gating(f))];
+    return [...findingLines(reviewed.list, gating).map(f => `${f}: still open ${why}`), ...failing, ...minorLines(loop)];
   }
+  if (reviewed.blocking === 0) loop.checks_fixed = true;
   loop.phase = 'fix';
   return [];
 }
@@ -120,16 +136,24 @@ export function afterFix(loop: Loop, fixed: Fixed | null): { remarks: string[]; 
     loop.fix_failures += 1;
     if (loop.fix_failures < 2) return { remarks: [], undo: true };
     end(loop, `the fix failed twice after ${loop.round} rounds`);
-    return { remarks: [`Fixing the review findings failed twice, so they stay open: ${fixed?.summary || 'the step did not report'}`, ...open], undo: true };
+    return { remarks: [`Fixing the review findings failed twice, so they stay open: ${fixed?.summary || 'the step did not report'}`, ...open, ...minorLines(loop)], undo: true };
   }
   loop.fix_failures = 0;
+  // revmux: a finding the goal puts out of scope does not gate. When that is every gating finding
+  // and the checks pass, the round was clean.
+  const excluded = new Set(fixed.excluded ?? []);
+  const gatingIds = findings(loop.list).filter(gating).map(f => f.id);
+  if (fixed.status === 'fixed' && !loop.checks && gatingIds.length > 0 && gatingIds.every(id => excluded.has(id))) {
+    end(loop, `clean after ${loop.round} rounds: the rest is out of the goal's scope`);
+    return { remarks: minorLines(loop), undo: false };
+  }
   // loop.md: the code gating count is not strictly lower than the round before's and one of its
   // findings repeats, so the fix is not landing. Checked here too, whatever the fixer decided.
   const stalled = fixed.status === 'stalled' || (loop.code !== null && fixed.code >= loop.code && fixed.repeated.length > 0);
   if (stalled) {
     const repeated = fixed.repeated.join(', ') || 'a finding';
     end(loop, `stopped after ${loop.round} rounds: ${repeated} came back unchanged`);
-    return { remarks: [`The review loop stopped: ${repeated} came back unchanged after a fix, so another round would not settle it.`, ...open, ...findingLines(loop.list, f => !gating(f))], undo: true };
+    return { remarks: [`The review loop stopped: ${repeated} came back unchanged after a fix, so another round would not settle it.`, ...open, ...minorLines(loop)], undo: true };
   }
   loop.code = fixed.code;
   loop.profile = fixed.widened && !fixed.prose_only ? 'comprehensive' : 'final';

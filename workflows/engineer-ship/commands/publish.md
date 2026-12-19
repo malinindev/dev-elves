@@ -6,8 +6,6 @@ answers questions during this step.
   the stack first; an empty list means one pull request.
 - Already published: `$ARTIFACTS_DIR/ship/prs.json`, when it exists.
 - Blind QA report, when it exists: `$ARTIFACTS_DIR/qa/report.md`.
-- Open remarks, when the file exists: `$ARTIFACTS_DIR/remarks.md`, a `## <scope>` heading per
-  pull request (the slice's `name`) and `## whole change` for the change as a whole.
 - Task key: `$INPUTS.task_key` (empty when the task has none).
 
 Pull requests are never drafts: open each one ready for review, never with `--draft`, and when one
@@ -51,17 +49,14 @@ skill with `mode:pipeline babysit:off`, and:
   `single_fallback: true` and say so in `note`.
 - The description says what changed and why, from the plan, and how it was verified, including the
   blind QA result. Never paste local file paths.
-- The description ends with a `## Open remarks` section: the remarks under the pull request's own
-  heading in `remarks.md`, and on the top pull request (the only one, when there is one) also those
-  under `## whole change`, one bullet each, worded for the reviewer. These are what the run could
-  not settle and went on without; a reviewer decides on them. With none, leave the section out.
+- Write no `## Open remarks` section: the run writes it into every description itself once the
+  delivery is over, from the remarks it collected until then.
 
 ## Later publishes (`prs.json` exists)
 
 Push the new commits: `git push --force-with-lease` for one pull request, `gh stack push` for a
 stack (validation may have moved fixes into earlier commits, which rewrites them). Do not open new
-pull requests. Bring each description's `## Open remarks` section up to date with `remarks.md`, as
-above, with `gh pr edit <url> --body-file <file>`, keeping the rest of the description.
+pull requests. When you edit a description, keep its `## Open remarks` section as it is.
 
 ## Always
 

@@ -43,8 +43,8 @@ ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], 
 ship__evidence: { attached: 1, error: "" }
 ship__once: { first: true }
 ship__compound: { changed: true, files: [docs/solutions/report.md] }
-ship__babysit: { status: ready, residuals: "" }
-ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, note: "", residuals: "" }
+ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
+ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
 apply: { finished: true }
 check__report: { summary: "Delivered with one open remark." }
 check__qa-ran: { ran: true }

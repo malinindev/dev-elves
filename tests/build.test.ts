@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
@@ -93,6 +93,7 @@ describe('units', () => {
     const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       expect(pick(artifacts)).toMatchObject({ phase: 'implement', unit: 'U1', attempt });
+      commit(artifacts, `U1-${attempt}`);
       record(artifacts, 'implement', { implemented: complete, checked: failedChecks('/checks.log') }, 'U1');
       if (attempt < 3) expect(pick(artifacts)).toMatchObject({ mode: 'retry', findings: "The project's checks failed after this unit. Read the log: /checks.log" });
     }
@@ -104,6 +105,24 @@ describe('units', () => {
     pick(artifacts);
     record(artifacts, 'review', { reviewed: review(artifacts, []) });
     expect(pick(artifacts)).toMatchObject({ phase: 'fix', checks: '/still.log' });
+    // One fix is all failing checks get with no gating finding; then they are a remark.
+    record(artifacts, 'fix', { fixed: fix({ code: 0 }), checked: failedChecks('/again.log') });
+    pick(artifacts);
+    record(artifacts, 'review', { reviewed: review(artifacts, []) });
+    expect(state(artifacts).loops[0]).toMatchObject({ phase: 'done', outcome: "clean after 2 rounds, with the project's checks failing" });
+    expect(remarks(artifacts).map(r => r.text)).toEqual(["The project's checks still fail after the last change: /again.log"]);
+  });
+
+  test('a unit ends in its commit: uncommitted changes get another attempt, and no change at all is a remark', () => {
+    const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
+    pick(artifacts);
+    writeFileSync(join(artifacts, '..', 'loose.txt'), 'x');
+    record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U1');
+    expect(pick(artifacts)).toMatchObject({ phase: 'implement', unit: 'U1', mode: 'retry', findings: expect.stringContaining('not committed: ?? loose.txt') });
+    rmSync(join(artifacts, '..', 'loose.txt'));
+    record(artifacts, 'implement', { implemented: { ...complete, summary: 'Already there.' }, checked: passed }, 'U1');
+    expect(state(artifacts).units[0].status).toBe('done');
+    expect(remarks(artifacts).map(r => r.text)).toEqual(['Unit U1 (one) made no commit: the implementer reported it complete with nothing to change. Already there.']);
   });
 
   test('a stuck implementer gets an independent decision: go on with guidance, or the unit is done with a remark', () => {
@@ -171,6 +190,28 @@ describe('the review loop of a pull request, by revmux\'s loop rules', () => {
     record(artifacts, 'review', { reviewed: review(artifacts, [minor]) });
     expect(state(artifacts).loops[0]).toMatchObject({ phase: 'done', outcome: 'clean after 2 rounds' });
     expect(remarks(artifacts)).toEqual([{ scope: 'whole change', text: '[minor] Long name (b.ts)' }]);
+  });
+
+  test('minor findings of every round are reported, though a later final round does not repeat them', () => {
+    const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
+    toReview(artifacts);
+    record(artifacts, 'review', { reviewed: review(artifacts, [major, minor]) });
+    pick(artifacts);
+    commit(artifacts, 'fix-1');
+    record(artifacts, 'fix', { fixed: fix(), checked: passed });
+    pick(artifacts);
+    record(artifacts, 'review', { reviewed: review(artifacts, []) });
+    expect(remarks(artifacts).map(r => r.text)).toEqual(['[minor] Long name (b.ts)']);
+  });
+
+  test('gating findings the goal puts out of scope do not gate: the loop ends clean', () => {
+    const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
+    toReview(artifacts);
+    record(artifacts, 'review', { reviewed: review(artifacts, [major, minor]) });
+    pick(artifacts);
+    record(artifacts, 'fix', { fixed: fix({ code: 0, excluded: ['grounding-1'] }), checked: passed });
+    expect(state(artifacts).loops[0]).toMatchObject({ phase: 'done', outcome: "clean after 1 rounds: the rest is out of the goal's scope" });
+    expect(remarks(artifacts).map(r => r.text)).toEqual(['[minor] Long name (b.ts)']);
   });
 
   test('a fix that reached code the review had not seen gets a comprehensive round again', () => {

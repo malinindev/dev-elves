@@ -1,7 +1,7 @@
 // Open remarks: what the run could not settle and went on without, instead of stopping for a
 // person. Each belongs to one pull request of a stack (its slice name) or to the whole change.
-// Publishing puts them in the "Open remarks" section of the pull requests' descriptions, and the
-// report lists them all. One file in the run's artifacts, written whole.
+// They go into the "Open remarks" section of the pull requests' descriptions once delivery is over
+// (sync-remarks.ts), and the report lists them all. One file in the run's artifacts, written whole.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,12 +18,14 @@ export function remarks(): Remark[] {
 /** Adds remarks once each: an iteration Archon replays adds nothing twice. */
 export function addRemarks(scope: string, texts: string[]) {
   const all = remarks();
-  const fresh = texts.map(text => text.trim()).filter(text => text && !all.some(r => r.scope === scope && r.text === text));
-  if (!fresh.length) return;
+  const fresh = [...new Set(texts.map(text => text.trim()))].filter(text => text && !all.some(r => r.scope === scope && r.text === text));
+  const markdown = join(process.env.ARTIFACTS_DIR ?? '', 'remarks.md');
+  // remarks.md follows the JSON, also after a run stopped between the two writes.
+  if (!fresh.length && (existsSync(markdown) || !all.length)) return;
   const next = [...all, ...fresh.map(text => ({ scope, text }))];
   mkdirSync(join(process.env.ARTIFACTS_DIR ?? ''), { recursive: true });
   writeFileSync(`${file()}.tmp`, JSON.stringify(next, null, 2));
   renameSync(`${file()}.tmp`, file());
   const byScope = [...new Set(next.map(r => r.scope))].map(s => `## ${s}\n\n${next.filter(r => r.scope === s).map(r => `- ${r.text}`).join('\n')}\n`);
-  writeFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'remarks.md'), byScope.join('\n'));
+  writeFileSync(markdown, byScope.join('\n'));
 }

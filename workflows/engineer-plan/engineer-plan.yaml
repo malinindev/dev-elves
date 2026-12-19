@@ -127,8 +127,8 @@ nodes:
     command: rate
     provider: codex
     effort: high
-    # The rating changes no file, so a failed attempt of any kind is safe to repeat.
-    retry: { max_attempts: 2, on_error: all }
+    # The rating changes no file, so a failed attempt of any kind is safe to repeat once.
+    retry: { max_attempts: 1, on_error: all }
     with:
       findings: $plan-review.output.report
       serious: $plan-review.output.serious
@@ -157,13 +157,35 @@ nodes:
         open: { type: boolean }
       required: [serious, demoted, open]
 
+  # A rating that does not rate every serious finding once is not taken.
+  - id: rated
+    display: { label: "Rating check" }
+    depends_on: [plan-review, rate]
+    script: rated
+    runtime: bun
+    with:
+      serious: $plan-review.output.serious
+      report: $plan-review.output.report
+      rate: $rate.output
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        valid: { type: boolean }
+        open: { type: boolean }
+        fix: { type: boolean }
+        serious: { type: string }
+        demoted: { type: string }
+        findings: { type: string }
+      required: [valid, open, fix, serious, demoted, findings]
+
   # The planner fixes the serious findings and Codex checks that fix, until the check is clean or
   # the review_rounds budget (the review above is round 1) runs out. An incomplete review is not
   # fixed blind: what it found becomes an open remark.
   - id: review-fixes
     display: { label: "Fixes and their checks (Codex)" }
-    depends_on: [rate]
-    when: "$rate.output.open == 'true'"
+    depends_on: [rated]
+    when: "$rated.output.fix == 'true'"
     loop_group:
       max_iterations: 10
       until_bash: 'd=$fix-verdict.output.done; [ "$d" = true ]'
@@ -176,8 +198,8 @@ nodes:
             const value = name => process.env[`INPUTS_${take}_${name}`] ?? '';
             console.log(JSON.stringify({ report: value('REPORT'), serious: value('SERIOUS'), round: Number(value('ROUND')) + 1 }));
           with:
-            first_report: $plan-review.output.report
-            first_serious: $rate.output.serious
+            first_report: $rated.output.findings
+            first_serious: $rated.output.serious
             first_round: $plan-review.output.round
             prev_report: $LOOP_PREV.fix-verdict.output.report
             prev_serious: $LOOP_PREV.fix-verdict.output.serious
@@ -219,8 +241,8 @@ nodes:
           command: fix-check
           provider: codex
           effort: high
-          # The check changes no file, so a failed attempt of any kind is safe to repeat.
-          retry: { max_attempts: 2, on_error: all }
+          # The check changes no file, so a failed attempt of any kind is safe to repeat once.
+          retry: { max_attempts: 1, on_error: all }
           with:
             subject: "the technical plan, revised after its review"
             findings: $fix-round.output.report
@@ -275,7 +297,7 @@ nodes:
 
   - id: review-state
     display: { label: "Plan review state" }
-    depends_on: [planned, plan-review, rate, review-fixes]
+    depends_on: [planned, plan-review, rated, review-fixes]
     trigger_rule: none_failed_min_one_success
     when: "$planned.output.status == 'planned'"
     script: review-state
@@ -286,7 +308,8 @@ nodes:
       properties:
         clean: { type: boolean }
         line: { type: string }
-      required: [clean, line]
+        notes: { type: array, items: { type: string } }
+      required: [clean, line, notes]
 
   - id: extract
     display: { label: "Execution data" }

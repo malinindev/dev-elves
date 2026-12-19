@@ -126,42 +126,73 @@ describe('a revision a person asked for', () => {
 });
 
 describe('plan review state', () => {
-  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '/r/01/findings.md', serious: '[]', round: 1, last: false } };
+  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '/r/01/findings.md', list: '', serious: '[]', round: 1, last: false } };
   const flawed = { ...reviewed, output: { ...reviewed.output, clean: false, blocking: 2, serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]' } };
-  const rate = (output: unknown) => ({ node_id: 'plan__rate', state: 'completed', output });
+  const rated = (output: Record<string, unknown>) => ({ node_id: 'plan__rated', state: 'completed', output: { valid: true, demoted: '[]', findings: '/p/to-fix-1.md', ...output } });
   const verdict = (iteration: number, output: unknown) => ({ node_id: 'plan__review-fixes.fix-verdict', state: 'completed', output, loop_group_path: [{ groupId: 'plan__review-fixes', iteration }] });
   function state(nodes: unknown[]) {
     const dir = scratch();
     return runScript('engineer-plan/scripts/review-state.ts', {}, { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, nodes) } }).output;
   }
+  const serious = '[{"id":"grounding-1","title":"U3 reads a missing table"}]';
 
   test('a small plan has no separate review', () => {
-    expect(state([])).toMatchObject({ clean: true });
+    expect(state([])).toMatchObject({ clean: true, notes: [] });
   });
-  test('a clean review names its minor notes', () => {
-    expect(state([{ ...reviewed, output: { ...reviewed.output, minor: 2 } }])).toMatchObject({ clean: true, line: expect.stringContaining('2 minor notes: /r/01/findings.md') });
+  test('a clean review hands its minor findings on as notes', () => {
+    const list = join(scratch(), 'findings.json');
+    writeFileSync(list, JSON.stringify([{ id: 'm-1', severity: 'minor', title: 'Name the hook', file: 'a.ts', line: 3 }]));
+    expect(state([{ ...reviewed, output: { ...reviewed.output, minor: 1, list } }])).toMatchObject({ clean: true, notes: ['Plan review: [minor] Name the hook (a.ts:3)'] });
   });
   test('an incomplete review is never clean', () => {
     expect(state([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, line: expect.stringContaining('did not complete') });
   });
-  test('findings Codex rated code-level by the plan\'s bar leave the plan clean, with no fix', () => {
-    expect(state([flawed, rate({ serious: [], demoted: ['grounding-1'], open: false })])).toMatchObject({ clean: true, line: expect.stringContaining('code-level') });
+  test('findings Codex rated code-level by the plan\'s bar leave the plan clean, with no fix, and become notes', () => {
+    const demoted = JSON.stringify([{ id: 'grounding-1', title: 'U3 reads a missing table', why: 'a wrong table name' }]);
+    expect(state([flawed, rated({ open: false, fix: false, serious: '[]', demoted })])).toMatchObject({
+      clean: true,
+      line: expect.stringContaining('code-level'),
+      notes: ["Plan review, minor by the plan's severity bar: U3 reads a missing table (a wrong table name)"],
+    });
   });
   test('a failed rating keeps the findings open', () => {
     expect(state([flawed])).toMatchObject({ clean: false, line: expect.stringContaining('rating failed') });
   });
   test('serious findings the planner fixed and Codex checked clean', () => {
-    const open = rate({ serious: [{ id: 'grounding-1', title: 'U3 reads a missing table' }], demoted: [], open: true });
-    expect(state([flawed, open, verdict(1, { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', round: 2 })])).toMatchObject({ clean: true, line: expect.stringContaining('the planner fixed them') });
+    expect(state([flawed, rated({ open: true, fix: true, serious }), verdict(1, { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', round: 2 })])).toMatchObject({ clean: true, line: expect.stringContaining('the planner fixed them') });
   });
   test('what stays open after the last round is named', () => {
-    const open = rate({ serious: [{ id: 'grounding-1', title: 'U3 reads a missing table' }], demoted: [], open: true });
     const last = verdict(2, { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
-    expect(state([flawed, open, verdict(1, { clean: false, done: false, report: '', serious: '[]', round: 2 }), last])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
+    expect(state([flawed, rated({ open: true, fix: true, serious }), verdict(1, { clean: false, done: false, report: '', serious: '[]', round: 2 }), last])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
   });
   test('serious findings with no fix round allowed stay open', () => {
-    const open = rate({ serious: [{ id: 'grounding-1', title: 'U3 reads a missing table' }], demoted: [], open: true });
-    expect(state([flawed, open])).toMatchObject({ clean: false, line: expect.stringContaining('grounding-1: U3 reads a missing table') });
+    expect(state([flawed, rated({ open: true, fix: false, serious })])).toMatchObject({ clean: false, line: expect.stringContaining('grounding-1: U3 reads a missing table') });
+  });
+});
+
+describe('the check of Codex\'s rating of the plan review', () => {
+  const original = JSON.stringify([{ id: 'g-1', title: 'U3 reads a missing table' }, { id: 'a-2', title: 'No rollback' }]);
+  function rated(rate: unknown, rounds = '5') {
+    const artifacts = join(scratch(), 'artifacts');
+    const output = runScript('engineer-plan/scripts/rated.ts', { serious: original, report: '/r/01/findings.md', rate: JSON.stringify(rate), review_rounds: rounds }, { artifacts }).output;
+    return { output, findings: readFileSync(String(output?.findings), 'utf8') };
+  }
+  test('the planner gets only the findings that stay serious as ones to fix', () => {
+    const { output, findings } = rated({ serious: [{ id: 'g-1', title: 'U3 reads a missing table' }], demoted: [{ id: 'a-2', why: 'code-level' }], open: true });
+    expect(output).toMatchObject({ valid: true, open: true, fix: true, serious: JSON.stringify([{ id: 'g-1', title: 'U3 reads a missing table' }]) });
+    expect(findings).toContain('stay critical or major by the plan\'s severity bar:\n- g-1: U3 reads a missing table\n');
+    expect(findings).toContain('- a-2: No rollback (demoted: code-level)');
+  });
+  test('a rating that leaves a finding out demotes none', () => {
+    expect(rated({ serious: [], demoted: [{ id: 'a-2', why: 'x' }], open: false }).output).toMatchObject({ valid: false, open: true, serious: original, demoted: '[]' });
+    expect(rated({ serious: [], demoted: [], open: false }).output).toMatchObject({ valid: false, open: true });
+  });
+  test('a rating that rates a finding twice or names an unknown one demotes none', () => {
+    expect(rated({ serious: [{ id: 'g-1', title: '' }], demoted: [{ id: 'g-1', why: 'x' }, { id: 'a-2', why: 'x' }], open: true }).output).toMatchObject({ valid: false });
+    expect(rated({ serious: [], demoted: [{ id: 'g-1', why: 'x' }, { id: 'z-9', why: 'x' }], open: false }).output).toMatchObject({ valid: false });
+  });
+  test('with review_rounds 1 nothing is fixed', () => {
+    expect(rated({ serious: [{ id: 'g-1', title: '' }], demoted: [{ id: 'a-2', why: 'x' }], open: true }, '1').output).toMatchObject({ open: true, fix: false });
   });
 });
 
@@ -526,7 +557,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(artifacts, 'ship', 'prs.json'), JSON.stringify(prs));
     return { work, gh, artifacts, prs, head: sh(work, 'rev-parse', 'HEAD') };
   }
-  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head, taskKey = '', babysat = { status: 'ready', residuals: '' }) {
+  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head, taskKey = '', babysat: Record<string, unknown> = { status: 'ready', residuals: '' }) {
     writeFileSync(join(s.artifacts, 'plan', 'slices.json'), JSON.stringify(Array.from({ length: slices }, (_, i) => ({ name: `s${i}`, units: [`U${i}`] }))));
     return runScript(
       'engineer-ship/scripts/result.ts',
@@ -545,20 +576,26 @@ describe('delivery verified against GitHub', () => {
   test('a chained stack with green CI is ready', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]), 2)).toMatchObject({ status: 'ready', moved: false });
   });
-  test('a planned stack delivered as one pull request fails', () => {
-    expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2)).toMatchObject({ status: 'failed' });
+  test('the bot rounds add up across deliveries, for the next babysitter', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    deliver(s, 0, false, s.head, '', { status: 'ready', residuals: '', bot_rounds: 2, critical: false });
+    deliver(s, 0, false, s.head, '', { status: 'ready', residuals: '', bot_rounds: 1, critical: true });
+    expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'bot-rounds.json'), 'utf8'))).toEqual({ rounds: 3, critical: true });
+  });
+  test('a planned stack delivered as one pull request is a delivery problem', () => {
+    expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: the plan has 2 pull requests, 1 were published.' });
   });
   test('one pull request is accepted for a stack only when GitHub refused stacks', () => {
     expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2, true)).toMatchObject({ status: 'ready' });
   });
-  test('a draft pull request fails', () => {
+  test('a draft pull request is a delivery problem', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     const file = join(s.gh, '1.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"state":"OPEN"', '"state":"OPEN","isDraft":true'));
-    expect(deliver(s, 0)).toMatchObject({ status: 'failed', note: 'Delivery check: a is a draft.' });
+    expect(deliver(s, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: a is a draft.' });
   });
-  test('a layer that adds no commits fails', () => {
-    expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'failed' });
+  test('a layer that adds no commits is a delivery problem', () => {
+    expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: b adds no commits over the layer below.' });
   });
   test('code that moved after validation is validated again, and its CI must still be green', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
@@ -572,7 +609,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace(before, git('rev-parse', 'HEAD')));
     expect(deliver(s, 0, false, before)).toMatchObject({ status: 'ready', moved: true });
     writeFileSync(file, readFileSync(file, 'utf8').replace('"COMPLETED","conclusion":"SUCCESS"', '"IN_PROGRESS","conclusion":""'));
-    expect(deliver(s, 0, false, before)).toMatchObject({ status: 'failed', moved: true });
+    expect(deliver(s, 0, false, before)).toMatchObject({ status: 'needs-human', moved: true, problem: 'Delivery check: CI is not green on a: ci.' });
   });
   test('a learnings commit after validation is no move', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
@@ -592,23 +629,23 @@ describe('delivery verified against GitHub', () => {
     ).output;
     expect(output).toMatchObject({ status: 'ready', moved: false });
   });
-  test('no CI result in a repository with workflows fails', () => {
+  test('no CI result in a repository with workflows is a delivery problem', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     mkdirSync(join(s.work, '.github', 'workflows'), { recursive: true });
     writeFileSync(join(s.work, '.git', 'info', 'exclude'), '.github/\n');
     const file = join(s.gh, '1.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace(/"statusCheckRollup":\[.*\]/, '"statusCheckRollup":[]'));
-    expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
+    expect(deliver(s, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: no CI result on a, though the repository has workflows.' });
   });
   test('with a task key, every branch and title must carry it', () => {
     expect(deliver(stack([{ branch: 'feature/pdf-7-split', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'ready' });
-    expect(deliver(stack([{ branch: 'archon/task-engineer-1', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'failed' });
+    expect(deliver(stack([{ branch: 'archon/task-engineer-1', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'needs-human', problem: 'Delivery check: branch archon/task-engineer-1 does not carry the task key pdf-7.' });
   });
-  test('a layer with red CI fails', () => {
+  test('a layer with red CI is a delivery problem', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     const file = join(s.gh, '1.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
-    expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
+    expect(deliver(s, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: CI is not green on a: ci.' });
   });
   test('red CI that babysitting reports keeps its status: a lower layer broke a test, or a person must act', () => {
     const s = stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]);
@@ -616,7 +653,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
     expect(deliver(s, 2, false, s.head, '', { status: 'regression', residuals: 'test x fails on b and on a' })).toMatchObject({ status: 'regression', residuals: 'test x fails on b and on a' });
     expect(deliver(s, 2, false, s.head, '', { status: 'needs-human', residuals: 'test y fails on the base too' })).toMatchObject({ status: 'needs-human' });
-    expect(deliver(s, 2, false, s.head, '', { status: 'ready', residuals: '' })).toMatchObject({ status: 'failed' });
+    expect(deliver(s, 2, false, s.head, '', { status: 'ready', residuals: '' })).toMatchObject({ status: 'needs-human', problem: 'Delivery check: CI is not green on b: ci.' });
   });
   describe('lower layers are brought to the copies babysitting pushed', () => {
     // Babysitting fixed layer a on GitHub and rebuilt b over it; the local a is still the old one.
@@ -642,11 +679,11 @@ describe('delivery verified against GitHub', () => {
       expect(deliver(s, 2, false, head)).toMatchObject({ status: 'ready' });
       expect(git('rev-parse', 'a')).toBe(git('rev-parse', 'origin/a'));
     });
-    test('a lower branch with commits GitHub does not have fails', () => {
+    test('a lower branch with commits GitHub does not have is a delivery problem', () => {
       const { s, git, head } = pushedBelow();
       git('branch', '-f', 'a', git('commit-tree', '-p', 'origin/a', '-m', 'local only', 'origin/a^{tree}'));
-      expect(deliver(s, 2, false, head)).toMatchObject({ status: 'failed' });
-      expect(String(deliver(s, 2, false, head)?.note)).toContain('the local a has diverged');
+      expect(deliver(s, 2, false, head)).toMatchObject({ status: 'needs-human' });
+      expect(String(deliver(s, 2, false, head)?.problem)).toContain('the local a has diverged');
     });
   });
 });

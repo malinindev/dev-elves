@@ -2,7 +2,7 @@
 // what validation or CI found, or a phase of the review loop over that fix's commits.
 import { execFileSync } from 'node:child_process';
 import { emit, input } from 'archon:script';
-import { readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { fixedMoves, readCheck, writeCheck } from '../../.shared/check-state.ts';
 import { roundGoal } from '../../.shared/review-loop.ts';
 
 const state = readCheck();
@@ -20,11 +20,11 @@ emit({
   finished: phase === 'done',
   phase,
   findings: state.findings,
-  fix_moves: JSON.stringify(state.fix_moves),
+  fix_moves: JSON.stringify(fixedMoves(state)),
   // Whether validation may still send the change back for a fix, or run again after a check that
   // could not judge; past that, what is open goes to the pull requests' open remarks.
   fixes_left: state.fixes < limit,
-  retries_left: state.retries < 2,
+  retries_left: state.retries < 1,
   integration: input('integration_command').trim(),
   task: loop?.key ?? '',
   profile: loop?.profile ?? 'comprehensive',

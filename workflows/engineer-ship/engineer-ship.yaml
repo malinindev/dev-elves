@@ -98,7 +98,9 @@ nodes:
       properties:
         status: { type: string, enum: [ready, needs-human, regression, failed] }
         residuals: { type: string }
-      required: [status, residuals]
+        bot_rounds: { type: number }
+        critical: { type: boolean }
+      required: [status, residuals, bot_rounds, critical]
 
   - id: result
     display: { label: "Result" }
@@ -121,6 +123,7 @@ nodes:
         status: { type: string, enum: [ready, needs-human, regression, failed] }
         pr_urls: { type: array, items: { type: string } }
         moved: { type: boolean }
+        problem: { type: string }
         note: { type: string }
         residuals: { type: string }
-      required: [status, pr_urls, moved, note, residuals]
+      required: [status, pr_urls, moved, problem, note, residuals]

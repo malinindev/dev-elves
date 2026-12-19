@@ -154,6 +154,40 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(s.git('merge-base', '--is-ancestor', 'pr-two', 'work')).toBe('');
   });
 
+  test('a ref transaction that failed placed nothing, even when only a boundary was to move', () => {
+    const s = stack();
+    s.git('branch', 'pr-one', s.broke);
+    s.git('branch', 'pr-two', s.three);
+    writeJson(join(s.artifacts, 'ship', 'prs.json'), [
+      { url: 'u1', base: 'main', head: 'pr-one' },
+      { url: 'u2', base: 'pr-one', head: 'pr-two' },
+      { url: 'u3', base: 'pr-two', head: 'work' },
+    ]);
+    // `two` fixes `one` and already follows it: only pull request one's branch moves, HEAD stays.
+    const file = join(s.artifacts, 'build', 'state.json');
+    writeJson(file, { ...JSON.parse(readFileSync(file, 'utf8')), moves: [{ commit: s.two, into: s.broke }] });
+    // Another process holds the lower branch, so the transaction fails as a whole.
+    const lock = join(s.repo, '.git', 'refs', 'heads', 'pr-one.lock');
+    writeFileSync(lock, '');
+    expect(s.place().output).toMatchObject({ status: 'failed' });
+    expect(s.git('rev-parse', 'pr-one')).toBe(s.broke);
+    expect(s.state().moves).toHaveLength(1);
+    execFileSync('rm', [lock]);
+    expect(s.place().output).toMatchObject({ moved: true, status: 'placed' });
+    expect(s.git('rev-parse', 'pr-one')).toBe(s.two);
+  });
+
+  test("the final check's fix moves reach the placement in the shape pick hands them over", () => {
+    const s = stack();
+    const pending = { commit: s.fix, into: s.broke };
+    // The build left nothing pending; the move comes from the final check's fixer.
+    writeJson(join(s.artifacts, 'build', 'state.json'), { ...JSON.parse(readFileSync(join(s.artifacts, 'build', 'state.json'), 'utf8')), moves: [] });
+    writeJson(join(s.artifacts, 'check', 'state.json'), { phase: 'validate', fix_moves: [pending] });
+    const picked = runScript('engineer-check/scripts/pick.ts', { check_rounds: '3', integration_command: '' }, { artifacts: s.artifacts, cwd: s.repo }).output;
+    expect(s.place({ fixed: JSON.parse(String(picked?.fix_moves)) }).output).toMatchObject({ moved: true, status: 'placed' });
+    expect(s.subjects()).toEqual(['one: change a', 'three: fix what one broke in a', 'two: change b', 'three: change c']);
+  });
+
   test('a check stopped with a pull request checked out is put back on its branch first', () => {
     const s = stack();
     s.git('checkout', '-q', '--detach', s.broke);

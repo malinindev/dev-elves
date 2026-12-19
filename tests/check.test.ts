@@ -67,7 +67,20 @@ describe('validation verdict', () => {
   test('past the fixes the check_rounds setting allows, what is unfixed is delivered as a remark', () => {
     const { output, artifacts } = verdict({ integrate: { passed: false, log: '' }, fixes_left: false });
     expect(output).toMatchObject({ decision: 'accept' });
-    expect(remarks(artifacts)[0]).toContain('(no fix of the final check was left for it)');
+    expect(remarks(artifacts)).toEqual([
+      'The requirements check and blind QA did not run, since the project checks failed or the checkout was not clean.',
+      expect.stringContaining('(no fix of the final check was left for it)'),
+    ]);
+  });
+  test('an unclean checkout or committed planning documents are never delivered, even past the fixes', () => {
+    const { output, artifacts } = verdict({ snapshot: { sha: 'a', clean: false, problems: 'Planning documents are committed and must not be: docs/plans/x.md.' }, fixes_left: false });
+    expect(output).toMatchObject({ decision: 'stop', summary: expect.stringContaining('docs/plans/x.md') });
+    expect(remarks(artifacts)).toEqual([]);
+  });
+  test('what the reviewer found unrequested or off the plan is a remark', () => {
+    const { output, artifacts } = verdict({ requirements: { ...met, unrequested: ['adds a telemetry call'], deviations: ['keeps the old store'] } });
+    expect(output).toMatchObject({ decision: 'accept', summary: 'Validated, with open remarks.' });
+    expect(remarks(artifacts)).toEqual(['The change does what no requirement asks: adds a telemetry call', 'The change departs from the plan: keeps the old store']);
   });
 });
 
@@ -97,7 +110,13 @@ describe('requirements coverage', () => {
   test('a check that ran twice without judging leaves a remark and the change is delivered', () => {
     const { output, artifacts } = verdict({ requirements: null, retries_left: false });
     expect(output).toMatchObject({ decision: 'accept' });
-    expect(remarks(artifacts)[0]).toContain('It ran twice, so the requirements were not judged.');
+    expect(remarks(artifacts)[0]).toContain('It ran again and still did not judge them all.');
+  });
+  test('an unmet requirement is fixed even when the check skipped another', () => {
+    const { output, findings } = verdict({ requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'no reset' }] } }, '- R1. a\n- R2. b\n');
+    expect(output).toMatchObject({ decision: 'fix' });
+    expect(findings).toContain('Requirement R1 is not met: no reset');
+    expect(findings).toContain('skipped R2');
   });
   test('acceptance examples written as the planner writes them are required', () => {
     const doc = '- R1. Resets.\n\n- AE1 (R1). Given defaults, when Reset ...\n### AE2: copy\n';
@@ -122,6 +141,12 @@ describe('requirements coverage', () => {
 });
 
 describe('a validation of the same code', () => {
+  test('one whose blind QA could not run on this machine is not saved', () => {
+    for (const problem of ['tool-missing', 'app-failed', 'incomplete']) {
+      const { artifacts } = verdict({ ui: true, qa: { ran: false, passed: false, report: 'r', problem } });
+      expect(existsSync(join(artifacts, 'check', 'saved.json'))).toBe(false);
+    }
+  });
   test('a fresh, clean one is saved for a later round, and a taken one goes through the same gates', () => {
     const { artifacts } = verdict();
     const saved = JSON.parse(readFileSync(join(artifacts, 'check', 'saved.json'), 'utf8'));
@@ -153,7 +178,7 @@ describe('the steps of the final check', () => {
     return runScript('engineer-check/scripts/record.ts', inputs, { artifacts, cwd: join(artifacts, '..') }).output;
   }
   const accept = { decision: 'accept', findings: '', summary: 'Validated.' };
-  const ready = (fields: Record<string, unknown> = {}) => ({ status: 'ready', pr_urls: ['https://github.com/o/r/pull/1'], moved: false, note: '', residuals: '', ...fields });
+  const ready = (fields: Record<string, unknown> = {}) => ({ status: 'ready', pr_urls: ['https://github.com/o/r/pull/1'], moved: false, problem: '', note: '', residuals: '', ...fields });
   const result = (artifacts: string) => runScript('engineer-check/scripts/result.ts', { summary: 's' }, { artifacts }).output;
   function review(artifacts: string, blocking: number) {
     const list = join(artifacts, `list-${Math.random().toString(36).slice(2)}.json`);
@@ -193,7 +218,7 @@ describe('the steps of the final check', () => {
     commit(artifacts, 'fix');
     record(artifacts, 'fix', { fixed: { status: 'complete', summary: '', blocker: '', moves: [{ commit: 'abc', into: 'def' }] }, checked: { passed: true, log: '' } });
     const round = pick(artifacts);
-    expect(round).toMatchObject({ phase: 'review', task: 'check-fixes-1', start: base, profile: 'comprehensive', fix_moves: JSON.stringify([{ commit: 'abc', into: 'def' }]) });
+    expect(round).toMatchObject({ phase: 'review', task: 'check-fixes-1', start: base, profile: 'comprehensive', fix_moves: JSON.stringify({ moves: [{ commit: 'abc', into: 'def' }] }) });
     expect(String(round?.scope)).toContain(`git diff ${base} HEAD`);
     record(artifacts, 'review', { reviewed: review(artifacts, 1) });
     expect(pick(artifacts)).toMatchObject({ phase: 'review-fix', task: 'check-fixes-1' });
@@ -223,18 +248,31 @@ describe('the steps of the final check', () => {
     pick(artifacts);
     const base = git(artifacts, 'rev-parse', 'HEAD');
     commit(artifacts, 'half');
+    // A file it created and never staged goes too: it must not reach the next attempt or the pull request.
+    writeFileSync(join(artifacts, '..', 'scratch.txt'), 'half');
     record(artifacts, 'fix', { fixed: { status: 'failed', summary: '', blocker: 'tests would not run', moves: [] } });
     expect(git(artifacts, 'rev-parse', 'HEAD')).toBe(base);
+    expect(existsSync(join(artifacts, '..', 'scratch.txt'))).toBe(false);
     expect(pick(artifacts)).toMatchObject({ phase: 'fix' });
+    commit(artifacts, 'half-again');
+    record(artifacts, 'fix', { fixed: { status: 'failed', summary: '', blocker: 'R2 contradicts R4', moves: [] } });
+    expect(git(artifacts, 'rev-parse', 'HEAD')).toBe(base);
+    expect(remarks(artifacts)[0]).toContain('R2 contradicts R4');
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate', fixes_left: false });
+  });
+
+  test('a fix that found its findings cannot be settled is not tried again', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'fix', findings: '/f.md', summary: '' } });
+    pick(artifacts);
     record(artifacts, 'fix', { fixed: { status: 'blocked', summary: '', blocker: 'R2 contradicts R4', moves: [] } });
     expect(remarks(artifacts)[0]).toContain('R2 contradicts R4');
     expect(pick(artifacts)).toMatchObject({ phase: 'validate', fixes_left: false });
   });
 
-  test('a check that could not judge runs again at most twice', () => {
+  test('a check that could not judge runs again once', () => {
     const artifacts = setup();
-    pick(artifacts);
-    record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: '' } });
     expect(pick(artifacts)).toMatchObject({ phase: 'validate', retries_left: true });
     record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: '' } });
     expect(pick(artifacts)).toMatchObject({ phase: 'validate', retries_left: false });
@@ -255,17 +293,18 @@ describe('the steps of the final check', () => {
   test('a test CI found broken in a lower pull request is fixed there while fixes are left, else a remark', () => {
     const artifacts = setup();
     pick(artifacts);
-    record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'regression', note: 'test x fails on b' }) });
+    // Babysitting names the tests, how they ran and the head in residuals, as the ship result passes them on.
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'regression', residuals: 'test x fails on b (head abc123) and on a' }) });
     const fixing = pick(artifacts);
     expect(fixing).toMatchObject({ phase: 'fix' });
-    expect(readFileSync(String(fixing?.findings), 'utf8')).toContain('test x fails on b');
+    expect(readFileSync(String(fixing?.findings), 'utf8')).toContain('test x fails on b (head abc123) and on a');
 
     const last = setup();
     writeJson(join(last, 'check', 'state.json'), { fixes: 3 });
     pick(last);
-    record(last, 'validate', { verdict: accept, shipped: ready({ status: 'regression', note: 'test x fails on b' }) });
+    record(last, 'validate', { verdict: accept, shipped: ready({ status: 'regression', residuals: 'test x fails on b' }) });
     expect(state(last)).toMatchObject({ phase: 'done', outcome: 'published' });
-    expect(remarks(last)[0]).toContain('No fix of the final check was left for it.');
+    expect(remarks(last)[0]).toContain('no fix of the final check was left for them: test x fails on b');
   });
 
   test('red CI that is not this change\'s is a remark, and the change is delivered', () => {
@@ -273,7 +312,25 @@ describe('the steps of the final check', () => {
     pick(artifacts);
     record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'needs-human', residuals: 'test y fails on the base too' }) });
     expect(result(artifacts)).toMatchObject({ status: 'pr-with-remarks', remarks: 2 });
-    expect(remarks(artifacts)).toEqual([expect.stringContaining('CI stays red'), 'test y fails on the base too']);
+    expect(remarks(artifacts)).toEqual([expect.stringContaining('CI red in tests that are not'), 'test y fails on the base too']);
+  });
+
+  test('a delivery GitHub does not confirm is delivered once more, then its problem is a remark', () => {
+    const artifacts = setup();
+    const problem = ready({ status: 'needs-human', problem: 'Delivery check: a is a draft.' });
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: problem });
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate' });
+    record(artifacts, 'validate', { verdict: accept, shipped: problem });
+    expect(state(artifacts)).toMatchObject({ phase: 'done', outcome: 'published', redelivered: true });
+    expect(remarks(artifacts)).toContain('Delivery check: a is a draft.');
+  });
+
+  test('code a delivery changed is validated again even when CI then stayed red for another reason', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'needs-human', moved: true, residuals: 'test y fails on the base too' }) });
+    expect(state(artifacts)).toMatchObject({ phase: 'validate', deliveries: 1 });
   });
 
   test('a replayed iteration is applied once', () => {

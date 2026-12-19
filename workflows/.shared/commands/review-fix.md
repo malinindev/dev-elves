@@ -25,8 +25,10 @@ Then decide:
 
 - `code`: how many of this round's gating findings are in executable code. Count by what the fix
   changes, not by the file's extension: a computation in a script is code; the wording of a document,
-  a comment, a prompt or a message the code prints is prose. A finding restating a scope that the
-  goal puts out of scope does not gate and does not count.
+  a comment, a prompt or a message the code prints is prose.
+- `excluded`: the IDs of this round's gating findings that ask for what the goal puts out of scope.
+  They do not gate and do not count in `code`. When every gating finding is excluded and the checks
+  pass, change nothing and return `status: fixed`: the round was clean.
 - `repeated`: the IDs of this round's gating findings that are the same problem in the same place as
   a gating finding of the round before, however they are worded. Compare with the round before
   only, by mechanism and place: IDs are not stable across rounds.
@@ -41,7 +43,10 @@ checks fail, fix their cause too, whether a finding names it or not.
 - Before each commit, do the three checks of fix.md, in order: sweep the repository for the shape
   of the defect, enumerate the input space of what you touched with a test that tells the cases
   apart, and re-read the finding against your fix.
-- When you are sure a finding is wrong, leave the code and say why in `summary` with the evidence.
+- When you think a finding is wrong, do not decide alone: ask Codex with
+  `codex exec --sandbox read-only "<the finding, your evidence, the files involved>"`. When Codex
+  agrees it is wrong, leave the code and say why in `summary`, with the evidence and Codex's answer;
+  otherwise fix it.
 - Run tests by file only: the tests you added or changed and the test files of the code you
   changed, plus the project's lint and types. Never a whole test suite (the repository's, a
   package's or an app's, a browser or end-to-end one): CI runs those. A fix that breaks them is not
@@ -61,7 +66,7 @@ checks fail, fix their cause too, whether a finding names it or not.
 - `status`: `fixed`, `stalled` (classified as stalled, nothing changed) or `failed` (you could not
   fix it; the pipeline undoes your commits and tries once more).
 - `summary`: what changed, by finding ID, and any finding you kept with why.
-- `code` and `repeated` as classified in step 1.
+- `code`, `repeated` and `excluded` as classified in step 1.
 - `prose_only`: every gating finding was prose, so this was the one batch of documentation fixes
   and the next round is the last.
 - `widened`: the fixes reached tests or structure the round did not flag, beyond edits inside what

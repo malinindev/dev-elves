@@ -18,7 +18,7 @@ const parse = <T>(name: string): T | null => {
   const text = input(name);
   return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
 };
-const review = parse<{ clean: boolean; line: string }>('review');
+const review = parse<{ clean: boolean; line: string; notes?: string[] }>('review');
 const extracted = parse<Extracted>('extracted');
 
 /** The units with each after the ones it depends on, otherwise in the plan's order; a cycle keeps the plan's order. */
@@ -52,7 +52,7 @@ function approved(plan: Extracted) {
     plan.units.every(u => u.depends_on.every(d => sliceOf(d) <= sliceOf(u.id)));
   const slices = !stack ? [] : plan.slices.length > 1 && exact ? plan.slices : dependencyOrder(plan.units).map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
 
-  if (review && !review.clean) addRemarks(WHOLE, [review.line]);
+  if (review) addRemarks(WHOLE, [...(review.clean ? [] : [review.line]), ...(review.notes ?? [])]);
   const doc = readFileSync(join(artifacts, 'doc.md'), 'utf8');
   mkdirSync(join(artifacts, 'plan'), { recursive: true });
   mkdirSync(join(artifacts, 'qa'), { recursive: true });

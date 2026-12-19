@@ -5,7 +5,7 @@
 // pull request's open remarks.
 import { execFileSync } from 'node:child_process';
 import { emit, input, refuse } from 'archon:script';
-import { addMoves, amendSpec, MAX_ATTEMPTS, MAX_CONSULTS, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
+import { addMoves, amendSpec, discardTo, MAX_ATTEMPTS, MAX_CONSULTS, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
 import { addRemarks } from '../../.shared/remarks.ts';
 import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap } from '../../.shared/review-loop.ts';
 
@@ -46,7 +46,7 @@ if (phase === 'finished' || state.applied.includes(state.token)) {
   } else if (phase === 'fix') {
     const fixed = parse<Fixed>(input('fixed'));
     const { remarks, undo } = afterFix(loop, fixed);
-    if (undo && loop.before) execFileSync('git', ['reset', '--hard', loop.before]);
+    if (undo && loop.before) discardTo(loop.before);
     else {
       afterChecks(loop, checked);
       addMoves(state, fixed?.moves ?? []);
@@ -79,12 +79,25 @@ function implemented(unit: State['units'][number], scope: string, result: Implem
     // The run goes on without the unit's rest: the pull request's review and its remarks say what is missing.
     const why = decision ? `An independent reviewer decided to go on without it: ${decision.guidance}` : `No independent decision is left of the ${MAX_CONSULTS} a unit gets.`;
     // What it left uncommitted does not leak into the next unit; its commits stay.
-    execFileSync('git', ['reset', '--hard', 'HEAD']);
+    discardTo('HEAD');
     finish();
     addRemarks(scope, [`Unit ${unit.id} (${unit.title}) stopped before it was done: ${blocker} ${why}`]);
     return;
   }
   unit.guidance = '';
+  // A unit ends in its commit: changes left uncommitted get another attempt, and a unit that
+  // changed nothing is done with a remark that says so.
+  const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim();
+  if (dirty && unit.attempts + 1 < MAX_ATTEMPTS) {
+    unit.attempts += 1;
+    unit.mode = 'retry';
+    unit.findings = `The unit's changes are not committed: ${dirty.split('\n').join(', ')}. Commit what belongs to the unit and remove the rest.`;
+    return;
+  }
+  if (dirty) discardTo('HEAD');
+  if (unit.start_sha && execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() === unit.start_sha) {
+    addRemarks(scope, [`Unit ${unit.id} (${unit.title}) made no commit: the implementer reported it complete with nothing to change. ${result.summary}`.trim()]);
+  }
   if (!checks || checks.passed) {
     unit.findings = '';
     finish();

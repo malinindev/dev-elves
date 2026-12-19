@@ -15,21 +15,28 @@ $INPUTS.review_bots
 
 A bot round, for every pull request, bottom first:
 
-1. Request: for each bot, note the time, then run its command for the pull request.
-2. Verify the request was created; a command that exits 0 is not proof. A comment command: the
-   comment is on the pull request (`gh pr view <n> --json comments`). A reviewer request: the bot
-   is in `gh api repos/{owner}/{repo}/pulls/<n>/requested_reviewers`, or has already reviewed after
-   the time you noted (GitHub accepts a Copilot request without error even when it creates none).
-   Not created: run the command once more and check again; still not, name the bot in
-   `residuals` and leave it out of this round.
-3. Wait for each requested bot's answer on the pull request's current head commit: a review, a
-   review comment or a comment by its login after the time you noted. Poll every two minutes, up to
-   20 minutes a round; a bot that has not answered by then is named in `residuals` for this round.
+1. Request: for each bot, note the time and the pull request's head commit
+   (`gh pr view <n> --json headRefOid`), then run its command for the pull request.
+2. Verify the request was created; a command that exits 0 is not proof. A comment command: a
+   comment with that text by you, created after the time you noted, is on the pull request
+   (`gh api repos/{owner}/{repo}/issues/<n>/comments`); an older identical one does not count. A
+   reviewer request: the bot is in `gh api repos/{owner}/{repo}/pulls/<n>/requested_reviewers`, or
+   has already reviewed that head commit (GitHub accepts a Copilot request without error even when
+   it creates none). Not created: run the command once more and check again; still not, name the
+   bot in `residuals` and leave it out of this round.
+3. Wait for each requested bot's answer to that head commit: a review whose `commit_id` is that
+   commit (`gh api repos/{owner}/{repo}/pulls/<n>/reviews`), a review comment on it, or a comment by
+   its login after the time you noted that answers the request. A review of an earlier commit is no
+   answer. Poll every two minutes, up to 20 minutes a round; a bot that has not answered by then is
+   named in `residuals` for this round.
 
 Run a bot round after the pull requests are published, before the skill below, and again after
-every round in which the skill pushed a commit. Three rounds at most; after the third, run another
-only while the last round's answers carry a critical finding (P0, P1 or `critical`). The skill
-answers what the bots raise: every comment gets a fix or a short reply, and its thread is resolved.
+every round in which the skill pushed a commit. The rounds count across the whole run, also the
+deliveries before this one: `$ARTIFACTS_DIR/ship/bot-rounds.json` holds `{"rounds": <count>,
+"critical": <whether the last round's answers carried a critical finding>}` (no file: none yet).
+Three rounds in all; past them, run another only while the last round's answers carry a critical
+finding (P0, P1 or `critical`). The skill answers what the bots raise: every comment gets a fix or a
+short reply, and its thread is resolved.
 
 ## CI and comments
 
@@ -58,7 +65,8 @@ $INPUTS.base:
 Run tests by file only, here and in every fix: never a whole test suite (the repository's, a
 package's or an app's, a browser or end-to-end one). CI runs those.
 
-Return `status`: `ready` when CI is green on the head of every pull request and the bot rounds are
+Return `bot_rounds`: the bot rounds you ran in this step; `critical`: whether the last one's answers
+carried a critical finding; `status`: `ready` when CI is green on the head of every pull request and the bot rounds are
 done, `regression` as above, `needs-human` when CI stays red in tests that are not this change's or
 that you could not run, `failed` otherwise; and `residuals`: the open items, one per line (bot
 comments left unanswered and why, bots that could not be requested or did not answer, the skill's

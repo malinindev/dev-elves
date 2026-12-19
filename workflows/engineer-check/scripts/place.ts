@@ -6,10 +6,11 @@
 // different top, an emptied pull request or a failing check changes no branch, and the moves stay
 // pending. Also records each pull request's last commit, where delivery cuts the stack.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { addMoves, type Move, read, type Slice, slices, type State, write } from '../../.shared/build-state.ts';
+import type { FixedMoves } from '../../.shared/check-state.ts';
 import { placingFile, restoreBranch } from '../../.shared/placing.ts';
 import { checkCommands, runChecks } from '../../.shared/run-checks.ts';
 
@@ -18,8 +19,9 @@ const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const layersFile = join(artifacts, 'build', 'layers.json');
 // The record before the last placement, for a placement stopped before its branches moved.
 const previousFile = join(artifacts, 'build', 'layers.previous.json');
-// The last ref transaction: the HEAD it set and the moves it placed. A placement stopped after the
-// transaction, before it cleared those moves, would replay commits no longer on the branch.
+// The last ref transaction: the value it set for each ref and the moves it placed. A placement
+// stopped after the transaction, before it cleared those moves, would replay commits no longer on
+// the branch; one whose transaction failed has no record.
 const transactionFile = join(artifacts, 'build', 'placed.json');
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const tryGit = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
@@ -78,7 +80,7 @@ function recommit(commit: string, newTree: string, parent: string): string {
 function place(): { status: Status; findings: string } {
   restoreBranch(placingFile(artifacts));
   const state = read();
-  const fixed = JSON.parse(input('fixed') || 'null') as { moves?: Move[] } | null;
+  const fixed = JSON.parse(input('fixed') || 'null') as FixedMoves;
   const all = slices();
   const base = input('base');
   const list = git('rev-list', '--reverse', '--first-parent', `${base}..HEAD`).split('\n').filter(Boolean);
@@ -93,13 +95,14 @@ function place(): { status: Status; findings: string } {
     // The fixer of this round was told why earlier moves could not be placed: those it did not
     // list again are dropped. Until a fixer has seen them, they stay, across a continued run too.
     state.moves = (state.moves ?? []).filter(placeable);
-    addMoves(state, fixed.moves ?? []);
+    addMoves(state, fixed.moves);
     // Kept before anything else: a placement that fails leaves them pending for the next round.
     write(state);
   }
   if (existsSync(transactionFile)) {
-    const done = JSON.parse(readFileSync(transactionFile, 'utf8')) as { head: string; moves: Move[] };
-    if (resolve('HEAD') === done.head) {
+    const done = JSON.parse(readFileSync(transactionFile, 'utf8')) as { refs: Record<string, string>; moves: Move[] };
+    // Every ref where the transaction put it: a boundary-only move leaves HEAD where it was.
+    if (Object.entries(done.refs ?? {}).every(([ref, value]) => resolve(ref) === value)) {
       const placed = new Set(done.moves.map(m => m.commit));
       state.moves = (state.moves ?? []).filter(m => !placed.has(resolve(m.commit) || m.commit));
       write(state);
@@ -214,13 +217,19 @@ function place(): { status: Status; findings: string } {
   // Until then the boundaries before it, kept aside, still do.
   record(tips, previousFile);
   record(newTips);
+  const refs: Record<string, string> = { HEAD: parent };
+  (published ?? []).slice(0, -1).forEach((pr, k) => {
+    refs[`refs/heads/${pr.head}`] = newTips[k];
+  });
   const updates = [
     `update HEAD ${parent} ${head}`,
     ...(published ?? []).slice(0, -1).map((pr, k) => `update refs/heads/${pr.head} ${newTips[k]} ${tips[k]}`),
   ];
-  writeFileSync(transactionFile, JSON.stringify({ head: parent, moves: pending }, null, 2));
+  writeFileSync(transactionFile, JSON.stringify({ refs, moves: pending }, null, 2));
   const applied = spawnSync('git', ['update-ref', '-m', 'engineering-workflows: move fixes to their pull requests', '--stdin'], { input: `${updates.join('\n')}\n`, encoding: 'utf8' });
   if (applied.status !== 0) {
+    // `update-ref --stdin` is all or nothing: no ref moved, so nothing was placed.
+    rmSync(transactionFile, { force: true });
     record(tips);
     return finish('failed', `The branches could not move to the new history: ${applied.stderr.trim()}`, false);
   }

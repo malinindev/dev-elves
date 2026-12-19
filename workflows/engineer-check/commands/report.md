@@ -10,7 +10,8 @@ Where things are:
 - the build's state, with each pull request's review loop: `$ARTIFACTS_DIR/build/state.json`
 - the final check's state (fixes, deliveries, the review loop over the last fix):
   `$ARTIFACTS_DIR/check/state.json`; what each validation sent to a fix: `$ARTIFACTS_DIR/check/findings-*.md`
-- open remarks, by pull request: `$ARTIFACTS_DIR/remarks.md` (may be absent)
+- open remarks, by pull request: `$ARTIFACTS_DIR/remarks.md` (may be absent); the pull requests'
+  descriptions already carry them in their `## Open remarks` sections
 - blind QA: `$ARTIFACTS_DIR/qa/report.md` (may be absent)
 - pull requests: `$ARTIFACTS_DIR/ship/prs.json` (may be absent)
 - hook warnings: `$ARTIFACTS_DIR/hooks.log` (may be absent)

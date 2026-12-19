@@ -5,8 +5,9 @@
 // every layer adding commits and contained in the layer above); the checkout is clean. Code that
 // moved after validation, beyond the learnings commit, is validated again. A regression is a test
 // this run broke in a lower layer than the one whose CI shows it: the next round fixes it there.
+// Once pull requests are published, what this check finds wrong is an open remark, not a failure.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 
@@ -21,17 +22,32 @@ const slices = read<unknown[]>(join(artifacts, 'plan', 'slices.json'), []);
 const checked = input('checked');
 const taskKey = input('task_key').toLowerCase();
 const published = JSON.parse(input('published')) as { status: string; pr_urls: string[]; single_fallback: boolean; note: string };
-const babysat = JSON.parse(input('babysat') || 'null') as { status: string; residuals: string } | null;
+const babysat = JSON.parse(input('babysat') || 'null') as { status: string; residuals: string; bot_rounds?: number; critical?: boolean } | null;
 const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | null;
 const learnings = JSON.parse(input('learnings') || 'null') as { files: string[] } | null;
-const notes = [published.note, evidence?.error ?? ''];
+const notes = [published.note];
+const residuals = [babysat?.residuals ?? '', evidence?.error ? `The blind QA videos could not be attached: ${evidence.error}` : ''];
 const reported = babysat?.status === 'needs-human' || babysat?.status === 'regression';
 
 const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
-const remote = prs.map(pr => {
-  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,isDraft,title,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
-  return view.status === 0 ? (JSON.parse(view.stdout) as Remote) : null;
-});
+/** GitHub's view of a pull request, asked once more after a failure; null when it gave none. */
+function view(url: string): Remote | null {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const answer = spawnSync('gh', ['pr', 'view', url, '--json', 'state,isDraft,title,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
+    if (answer.status === 0) return JSON.parse(answer.stdout) as Remote;
+    if (attempt === 0) Bun.sleepSync(10_000);
+  }
+  return null;
+}
+// The bot rounds count across the run's deliveries: a later babysitter reads them.
+if (babysat) {
+  const file = join(artifacts, 'ship', 'bot-rounds.json');
+  const before = read<{ rounds: number }>(file, { rounds: 0 });
+  mkdirSync(join(artifacts, 'ship'), { recursive: true });
+  writeFileSync(file, JSON.stringify({ rounds: before.rounds + (babysat.bot_rounds ?? 0), critical: babysat.critical ?? false }));
+}
+
+const remote = prs.map(pr => view(pr.url));
 const layers = remote.every(r => r !== null) ? (remote as Remote[]) : [];
 if (layers.length) git('fetch', '--quiet', 'origin', baseBranch, ...layers.map(l => l.headRefName));
 
@@ -92,13 +108,15 @@ const movedNow = () => dirty() || changedFiles().some(file => !(learnings?.files
 
 let status = 'ready';
 const problem = published.status === 'published' ? deliveryProblem() : '';
-if (published.status !== 'published') status = 'failed';
-else if (problem) [status, notes[0]] = ['failed', `Delivery check: ${problem}.`];
-else if (reported) status = babysat?.status ?? 'failed';
-else if (babysat?.status !== 'ready') status = 'failed';
+if (published.status !== 'published' || !prs.length) status = 'failed';
+else if (problem) status = 'needs-human'; else if (reported) status = babysat?.status ?? 'needs-human';
+else if (babysat?.status !== 'ready') {
+  status = 'needs-human';
+  residuals.push(`Watching CI and the bots' reviews did not finish (${babysat?.status ?? 'no report'}).`);
+}
 
 const top = layers.at(-1);
 const moved = movedNow();
 if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head().slice(0, 12)}${dirty() ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 
-emit({ status, pr_urls: prs.map(p => p.url), moved, note: notes.filter(Boolean).join('\n'), residuals: babysat?.residuals ?? '' });
+emit({ status, pr_urls: prs.map(p => p.url), moved, problem: problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });

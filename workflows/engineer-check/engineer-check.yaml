@@ -122,10 +122,11 @@ nodes:
               summary: { type: string }
               code: { type: number }
               repeated: { type: array, items: { type: string } }
+              excluded: { type: array, items: { type: string } }
               prose_only: { type: boolean }
               widened: { type: boolean }
               moves: *moves
-            required: [status, summary, code, repeated, prose_only, widened, moves]
+            required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
 
         - id: verify-fix
           display: { label: "Project checks" }
@@ -256,8 +257,8 @@ nodes:
           command: requirements
           provider: codex
           effort: high
-          # The check changes no file, so a failed attempt of any kind is safe to repeat.
-          retry: { max_attempts: 2, on_error: all }
+          # The check changes no file, so a failed attempt of any kind is safe to repeat once.
+          retry: { max_attempts: 1, on_error: all }
           output_format:
             type: object
             additionalProperties: false
@@ -305,7 +306,7 @@ nodes:
             type: object
             additionalProperties: false
             properties:
-              decision: { type: string, enum: [accept, fix, revalidate] }
+              decision: { type: string, enum: [accept, fix, revalidate, stop] }
               findings: { type: string }
               summary: { type: string }
             required: [decision, findings, summary]
@@ -340,10 +341,24 @@ nodes:
               finished: { type: boolean }
             required: [finished]
 
+  # Remarks keep coming after publishing (bots, CI, a last delivery): the descriptions get them all.
+  - id: open-remarks
+    display: { label: "Open remarks into the pull requests" }
+    depends_on: [rounds]
+    script: sync-remarks
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        updated: { type: number }
+        failed: { type: array, items: { type: string } }
+      required: [updated, failed]
+
   - id: report
     display: { label: "Report" }
     context: fresh
-    depends_on: [rounds]
+    depends_on: [open-remarks]
     command: report
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]

@@ -82,6 +82,11 @@ export function write(state: State) {
   replace(file(), JSON.stringify(state, null, 2));
 }
 export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+/** Undoes a step's work back to `commit`: its commits, its changes and the files it created (ignored ones stay). */
+export function discardTo(commit: string) {
+  execFileSync('git', ['reset', '--quiet', '--hard', commit]);
+  execFileSync('git', ['clean', '--quiet', '-fd']);
+}
 
 /**
  * Adds moves to the pending ones, by full commit where a ref resolves in the checkout; a later

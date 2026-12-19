@@ -1,10 +1,11 @@
 // The verdict of a validation. Its gates are code and cannot be argued away: fixes that could not
-// move to their pull requests, failed project checks, an unclean checkout, an unmet requirement, a
-// condition of approval not shown met, and for a UI change, blind QA that did not pass every
-// scenario. Each sends the change to a fix while the check_rounds setting allows one; past that,
-// and for what no fix can settle (QA that cannot run here, a stack that cannot be told apart),
-// it becomes an open remark and the change is delivered with it. A check that could not judge
-// runs once more. A validation of the same code and documents is taken instead of repeated.
+// move to their pull requests, failed project checks, an unmet requirement, a condition of approval
+// not shown met, and for a UI change, blind QA that did not pass every scenario. Each sends the
+// change to a fix while the check_rounds setting allows one; past that, and for what no fix can
+// settle (QA that cannot run here, a stack that cannot be told apart), it becomes an open remark and
+// the change is delivered with it. An unclean checkout or committed planning documents are never
+// delivered: past the fixes, the run stops. A check that could not judge runs once more. A
+// validation of the same code and documents is taken instead of repeated.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, runId } from 'archon:script';
@@ -13,7 +14,7 @@ import { type Saved, type SavedOutputs, savedFile } from '../../.shared/saved-va
 
 type Checked = { passed: boolean; log: string };
 type Snapshot = { sha: string; clean: boolean; problems: string };
-type Requirements = { items: { id: string; status: string; evidence: string }[] } | null;
+type Requirements = { items: { id: string; status: string; evidence: string }[]; unrequested?: string[]; deviations?: string[] } | null;
 type QA = { ran: boolean; passed: boolean; report: string; problem: string } | null;
 type Placed = { status: 'nothing' | 'placed' | 'failed' | 'blocked'; findings: string };
 
@@ -47,43 +48,60 @@ function judge(): { fix: string[]; open: string[]; again: string } {
   if (placed?.status === 'failed') fix.push(`The fixes could not move to the pull requests of the commits they fix: ${placed.findings}`);
   if (!integrate.passed) fix.push(`The project's checks failed (${integrate.log}):\n\n${readFileSync(integrate.log, 'utf8').slice(-4000)}`);
   if (!snapshot.clean) fix.push(snapshot.problems);
-  if (fix.length) return { fix, open, again: '' };
+  // Requirements and blind QA judge only code that passed the checks in a clean checkout.
+  if (!integrate.passed || !snapshot.clean) {
+    open.push('The requirements check and blind QA did not run, since the project checks failed or the checkout was not clean.');
+    return { fix, open, again: '' };
+  }
   if (ui && (!qa || qa.problem === 'not-configured')) open.push(`The change touches UI, but blind QA has no app to start, so it did not run: ${qa?.report ? `see ${qa.report}` : 'qa_start_command and qa_apps are empty'}. Run /setup-repo to set them.`);
   else if (ui && qa?.problem === 'tool-missing') open.push(`Blind QA cannot run on this machine, so it did not run: ${qa.report}`);
   else if (ui && qa?.problem === 'no-scenarios') open.push('The change touches UI, but the plan has no acceptance scenario a tester can check in the app, so blind QA did not run.');
   else if (ui && qa && !qa.passed) fix.push(`Blind QA did not pass every acceptance scenario (${qa.problem || 'failed'}). Report: ${qa.report}`);
   if (!requirements) return { fix, open, again: 'The requirements check did not report.' };
-  const checked = new Set(requirements.items.map(item => item.id));
-  if (checked.size === 0) return { fix, open, again: 'The requirements check returned no requirements.' };
-  const unclear = requirements.items.filter(item => item.status === 'unclear');
-  if (unclear.length * 2 > requirements.items.length) return { fix, open, again: `The requirements check could not judge ${unclear.length} of ${requirements.items.length} requirements.` };
-  const skipped = documentIds().filter(id => !checked.has(id));
-  if (skipped.length) return { fix, open, again: `The requirements check skipped ${skipped.join(', ')}.` };
   for (const item of requirements.items) {
     if (item.status === 'not-met') fix.push(`Requirement ${item.id} is not met: ${item.evidence}`);
     else if (item.status !== 'met' && conditions.has(item.id)) fix.push(`Condition of approval ${item.id} is not shown met: ${item.evidence}`);
     else if (item.status !== 'met') open.push(`Requirement ${item.id} could not be shown met: ${item.evidence}`);
   }
-  return { fix, open, again: '' };
+  for (const text of requirements.unrequested ?? []) open.push(`The change does what no requirement asks: ${text}`);
+  for (const text of requirements.deviations ?? []) open.push(`The change departs from the plan: ${text}`);
+  // A check that skipped requirements or could not judge most of them is not a judgment of the
+  // change; what it did find unmet is fixed first.
+  const checked = new Set(requirements.items.map(item => item.id));
+  const unclear = requirements.items.filter(item => item.status === 'unclear');
+  const skipped = documentIds().filter(id => !checked.has(id));
+  let again = '';
+  if (checked.size === 0) again = 'The requirements check returned no requirements.';
+  else if (unclear.length * 2 > requirements.items.length) again = `The requirements check could not judge ${unclear.length} of ${requirements.items.length} requirements.`;
+  else if (skipped.length) again = `The requirements check skipped ${skipped.join(', ')}.`;
+  return { fix, open, again };
 }
 
 const { fix, open, again } = judge();
-// A fresh validation of clean, checked code is kept for a later round that judges the same code.
-if (!saved && !again && integrate.passed && snapshot.clean && requirements) {
+// A fresh validation of clean, checked code is kept for a later round that judges the same code;
+// one whose blind QA could not run on this machine is not, so a later round runs it.
+const qaRan = !ui || !qa || !['tool-missing', 'app-failed', 'incomplete'].includes(qa.problem);
+if (!saved && !again && integrate.passed && snapshot.clean && requirements && qaRan) {
   const fingerprint = input('fingerprint');
   const record: Saved = { fingerprint, run: runId(), round: 0, outputs: { requirements, qa } };
   writeFileSync(savedFile(artifacts), JSON.stringify(record, null, 2));
 }
 mkdirSync(join(artifacts, 'check'), { recursive: true });
 const file = join(artifacts, 'check', `findings-${Date.now()}.md`);
-let decision: 'accept' | 'fix' | 'revalidate';
-if (again && retriesLeft) decision = 'revalidate';
-else if (fix.length && fixesLeft) decision = 'fix';
+let decision: 'accept' | 'fix' | 'revalidate' | 'stop';
+if (fix.length && fixesLeft) decision = 'fix';
+else if (again && retriesLeft) decision = 'revalidate';
+else if (!snapshot.clean) decision = 'stop';
 else decision = 'accept';
 if (decision === 'accept') {
   const unfixed = fix.map(f => `${f.split('\n')[0]} (no fix of the final check was left for it)`);
-  addRemarks(WHOLE, [...open, ...unfixed, ...(again ? [`${again} It ran twice, so the requirements were not judged.`] : [])]);
+  addRemarks(WHOLE, [...open, ...unfixed, ...(again ? [`${again} It ran again and still did not judge them all.`] : [])]);
 }
 writeFileSync(file, [...fix.map(f => `- ${f}`), again].filter(Boolean).join('\n') || 'None.');
-const summary = decision === 'accept' ? `Validated${open.length + (fix.length ? 1 : 0) ? ', with open remarks' : ''}.` : (again || fix[0].split('\n')[0]).slice(0, 300);
-emit({ decision, findings: file, summary });
+const summaries = {
+  accept: `Validated${open.length || fix.length || again ? ', with open remarks' : ''}.`,
+  fix: fix[0]?.split('\n')[0] ?? '',
+  revalidate: again,
+  stop: `Not delivered: ${snapshot.problems.split('\n')[0]} No fix of the final check is left for it.`,
+};
+emit({ decision, findings: file, summary: summaries[decision].slice(0, 300) });
