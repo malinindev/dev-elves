@@ -14,6 +14,7 @@ import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
 import { checkStart, gateFindings, readCheck, recordRefusal, refusalOf, writeCheck } from '../../.shared/check-state.ts';
+import { recordRunBranch } from '../../.shared/run-branch.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { startLoop } from '../../.shared/review-loop.ts';
@@ -228,8 +229,8 @@ function adopt(note: string) {
   const saved = savedFile(artifacts);
   const savedQa = existsSync(saved) ? (JSON.parse(readFileSync(saved, 'utf8')) as Saved).outputs.qa : null;
   if (savedQa && !qaJudged(savedQa)) rmSync(saved);
-  // A published run goes on from its top pull request's branch, at GitHub's copy: delivery may
-  // have pushed fixes there that the branch Archon hands over does not have.
+  // A published run goes on from its own branch, the one Archon hands over, brought up to GitHub's
+  // copy of its top pull request's branch: delivery may have pushed fixes there.
   const prsFile = join(artifacts, 'ship', 'prs.json');
   const top = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { head: string }[]).at(-1)?.head : undefined;
   // A placement that rewrote the stack and stopped before pushing it leaves the local branch ahead
@@ -239,10 +240,13 @@ function adopt(note: string) {
   const placed = existsSync(placedFile) ? (JSON.parse(readFileSync(placedFile, 'utf8')) as { refs?: Record<string, string>; top_before?: string }) : {};
   const sha = (ref: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { encoding: 'utf8' }).stdout.trim();
   if (top) {
-    const fetched = spawnSync('git', ['checkout', '--quiet', top]).status === 0 && spawnSync('git', ['fetch', '--quiet', 'origin', top]).status === 0;
+    const fetched = spawnSync('git', ['fetch', '--quiet', 'origin', top]).status === 0;
     const rewritten = fetched && Boolean(placed.refs?.HEAD) && placed.refs?.HEAD === sha('HEAD') && placed.top_before === sha('FETCH_HEAD');
     const moved = fetched && (rewritten || spawnSync('git', ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']).status === 0);
-    if (!moved) refuse(`Run ${basename(adopted)} published its pull requests, but the checkout cannot go to the top one's branch ${top} at GitHub's copy. Switch the checkout to it (\`git switch ${top}\`), bring it up to date, and adopt the run again.`);
+    if (!moved) refuse(`Run ${basename(adopted)} published its pull requests, but its branch cannot be brought up to the top one's branch ${top} at GitHub's copy. Bring it up to date (\`git merge --ff-only origin/${top}\`) and adopt the run again.`);
+    // The local branch of the top pull request follows, when that only moves it forward.
+    const local = sha(`refs/heads/${top}`);
+    if (local && !rewritten && spawnSync('git', ['merge-base', '--is-ancestor', local, 'HEAD']).status === 0) spawnSync('git', ['update-ref', `refs/heads/${top}`, sha('HEAD'), local]);
   }
   // A refusal a delivery step saved before the run stopped is recorded now, against the code it refused.
   if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate of the repository refused the push.');
@@ -311,6 +315,7 @@ const key = item()?.item.key ?? '';
 const taskKey = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(key) ? key : '';
 const first = adopted ? firstRun() : { base: git('rev-parse', 'HEAD'), task: input('task') };
 const why = adopted ? unadoptable(first.base) : '';
+recordRunBranch();
 
 if (why) {
   refuse(why);
