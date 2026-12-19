@@ -147,6 +147,47 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(s.git('symbolic-ref', '--short', 'HEAD')).toBe('work');
   });
 
+  test('a fix at the start of the next pull request moves only the boundary', () => {
+    const s = stack();
+    const file = join(s.artifacts, 'build', 'state.json');
+    const state = JSON.parse(readFileSync(file, 'utf8'));
+    state.units[2].start_sha = s.three;
+    state.moves = [{ commit: s.two, into: s.broke }];
+    writeJson(file, state);
+    const head = s.git('rev-parse', 'HEAD');
+    expect(s.place().output).toMatchObject({ moved: true, status: 'placed' });
+    expect(s.git('rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(s.log, 'utf8')).toBe('a.txt changed\nb.txt two\n');
+    const layers = JSON.parse(readFileSync(join(s.artifacts, 'build', 'layers.json'), 'utf8')) as { tip: string }[];
+    expect(layers.map(l => s.git('show', '-s', '--format=%s', l.tip))).toEqual(['two: change b', 'three: change c']);
+  });
+
+  test('a move that names no earlier commit of this run goes back to the fixer and leaves the list', () => {
+    const s = stack();
+    const head = s.git('rev-parse', 'HEAD');
+    const result = s.place({ fixed: { status: 'complete', moves: [{ commit: 'deadbeef', into: s.broke }, { commit: s.two, into: s.three }] } });
+    expect(result.output).toMatchObject({ moved: false, status: 'failed' });
+    expect(String(result.output?.findings)).toContain('deadbeef');
+    expect(s.git('rev-parse', 'HEAD')).toBe(head);
+    expect(s.state().moves).toEqual([{ commit: s.fix, into: s.broke }]);
+  });
+
+  test('a fix of a fix follows it to its pull request', () => {
+    const s = stack();
+    writeFileSync(join(s.repo, 'a.txt'), 'a.txt fixed better\n');
+    s.git('commit', '-qam', 'three: fix the fix');
+    const better = s.git('rev-parse', 'HEAD');
+    expect(s.place({ fixed: { status: 'complete', moves: [{ commit: better, into: s.fix }] } }).output).toMatchObject({ status: 'placed' });
+    expect(s.subjects()).toEqual(['one: change a', 'three: fix what one broke in a', 'three: fix the fix', 'two: change b', 'three: change c']);
+  });
+
+  test("a check that rewrites a tracked file leaves nothing for the next pull request's check", () => {
+    const s = stack();
+    expect(s.place({ verify: `cat a.txt b.txt c.txt >> ${s.log} && echo dirt >> c.txt` }).output).toMatchObject({ status: 'placed' });
+    expect(readFileSync(s.log, 'utf8')).toBe('a.txt fixed\nb.txt\nc.txt\na.txt fixed\nb.txt two\nc.txt\n');
+    expect(s.git('status', '--porcelain')).toBe('');
+  });
+
   test('one pull request has nothing to move', () => {
     const s = stack();
     writeJson(join(s.artifacts, 'plan', 'slices.json'), []);

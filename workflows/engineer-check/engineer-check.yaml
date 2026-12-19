@@ -65,7 +65,7 @@ nodes:
                     commit: { type: string }
                     into: { type: string }
                   required: [commit, into]
-            required: [status, summary, blocker]
+            required: [status, summary, blocker, moves]
 
         # A fix of what an earlier commit broke moves to that commit's pull request; each pull
         # request whose code changes passes the project's checks first.
@@ -146,7 +146,8 @@ nodes:
               hit: { type: boolean }
               saved: { type: string }
               note: { type: string }
-            required: [hit, saved, note]
+              fingerprint: { type: string }
+            required: [hit, saved, note, fingerprint]
 
         - id: code-review
           display: { label: "Code review (revmux)" }

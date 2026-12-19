@@ -10,7 +10,7 @@ export const savedFile = (artifacts: string) => join(artifacts, 'check', 'saved.
 
 /** What a validation depends on, as one digest. */
 export function fingerprint(artifacts: string, tree: string, settings: Record<string, string>): string {
-  const documents = ['plan/approved-doc.md', 'doc.md', 'qa/scenarios.md', 'build/carried.md'].map(file =>
+  const documents = ['plan/approved-doc.md', 'plan/scenario-ids.json', 'doc.md', 'qa/scenarios.md', 'build/carried.md'].map(file =>
     existsSync(join(artifacts, file)) ? readFileSync(join(artifacts, file), 'utf8') : '',
   );
   const qa = QA_SETTINGS.map(name => settings[name] ?? '');

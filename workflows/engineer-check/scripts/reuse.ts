@@ -12,5 +12,7 @@ const file = savedFile(artifacts);
 const saved = (!previous || previous === 'null') && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Saved) : null;
 const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
 const settings = Object.fromEntries(QA_SETTINGS.map(name => [name, input(name)]));
-const hit = saved !== null && saved.fingerprint === fingerprint(artifacts, tree, settings);
-emit({ hit, saved: hit ? JSON.stringify(saved.outputs) : '', note: hit ? `The validation of run ${saved.run}, round ${saved.round}, judged this code; it is not repeated.` : '' });
+// What this round judges, kept with its outcome so a later run can tell whether it still holds.
+const judged = fingerprint(artifacts, tree, settings);
+const hit = saved !== null && saved.fingerprint === judged;
+emit({ hit, saved: hit ? JSON.stringify(saved.outputs) : '', note: hit ? `The validation of run ${saved.run}, round ${saved.round}, judged this code; it is not repeated.` : '', fingerprint: judged });

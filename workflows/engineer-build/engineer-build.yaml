@@ -85,7 +85,7 @@ nodes:
                     commit: { type: string }
                     into: { type: string }
                   required: [commit, into]
-            required: [status, summary, blocker, spec_conflict]
+            required: [status, summary, blocker, spec_conflict, moves]
 
         - id: consult
           display: { label: "Independent decision (Codex)" }

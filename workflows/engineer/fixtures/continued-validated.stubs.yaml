@@ -18,7 +18,7 @@ check__context: { ui: true }
 place: { moved: true, status: placed, findings: "Moved 910ff25380 to sidebar-files-shell." }
 integrate: { ran: true, passed: true, log: "/i.log" }
 snapshot: { sha: abc999, clean: true, problems: "" }
-reuse: { hit: true, saved: '{"code_review":{"complete":true,"clean":true,"blocking":0,"report":"/r.md"},"requirements":{"items":[]},"tests":{"problems":[]},"qa":{"ran":true,"passed":true,"report":"/qa.md","problem":""},"consolidate":{"decision":"accept","contradictions":false,"findings":"","summary":"fine"},"judge":null}', note: "The validation of run old, round 2, judged this code; it is not repeated." }
+reuse: { hit: true, saved: '{"code_review":{"complete":true,"clean":true,"blocking":0,"report":"/r.md"},"requirements":{"items":[{"id":"R1","status":"met","evidence":"test/calc.test.js"}]},"tests":{"problems":[]},"qa":{"ran":true,"passed":true,"report":"/qa.md","problem":""},"consolidate":{"decision":"accept","contradictions":false,"findings":"","summary":"fine"},"judge":null}', note: "The validation of run old, round 2, judged this code; it is not repeated.", fingerprint: "f00d" }
 verdict: { decision: accept, findings: "/f.md", summary: "fine" }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"], single_fallback: false, note: "" }
 ship__evidence: { attached: 2, error: "" }

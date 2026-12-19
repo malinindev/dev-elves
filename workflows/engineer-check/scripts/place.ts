@@ -108,46 +108,59 @@ function place(): { status: Status; findings: string } {
     writeFileSync(layersFile, JSON.stringify(layerTipsNow.map((tip, k) => ({ name: all[k].name, tip })), null, 2));
   };
 
-  // Each move: its commit goes to the end of the pull request that holds `into`.
-  const notes: string[] = [];
+  // A move that names no commit of this run, or no earlier one, goes back to the fixer, and leaves
+  // the pending list so that a corrected one replaces it.
+  const valid = pending.filter(m => {
+    const at = position.get(resolve(m.commit));
+    const intoAt = position.get(resolve(m.into));
+    return at !== undefined && intoAt !== undefined && intoAt < at;
+  });
+  if (valid.length < pending.length) {
+    const wrong = pending.filter(m => !valid.includes(m)).map(m => `${m.commit} (fixes ${m.into})`);
+    write({ ...read(), moves: valid });
+    return { status: 'failed', findings: `These moves name no commit of this branch, or no earlier commit than the fix: ${wrong.join(', ')}. List each fix with the earlier commit of this run it fixes, by its current hash.` };
+  }
+
+  // Each move, oldest fix first: its commit goes to the end of the pull request where the commit it
+  // fixes ends up, so a fix of a fix follows it.
   const target = new Map<string, number>();
-  for (const move of pending) {
-    const commit = resolve(move.commit);
-    const into = resolve(move.into);
-    const at = position.get(commit);
-    const intoAt = position.get(into);
-    if (at === undefined) notes.push(`${move.commit} is not a commit of this branch: not moved.`);
-    else if (intoAt === undefined || intoAt >= at) notes.push(`${short(commit)}: ${move.into} is not an earlier commit of this run: not moved.`);
-    else if (layerOf(intoAt) < layerOf(at)) target.set(commit, layerOf(intoAt));
+  const at = (ref: string) => position.get(resolve(ref))!;
+  for (const move of [...valid].sort((a, b) => at(a.commit) - at(b.commit))) {
+    const into = target.get(resolve(move.into)) ?? layerOf(at(move.into));
+    if (into < layerOf(at(move.commit))) target.set(resolve(move.commit), into);
   }
   const layers = tips.map((_, k) => k).concat(tips.length);
   const order = layers.flatMap(k => list.filter(sha => (target.get(sha) ?? layerOf(position.get(sha)!)) === k));
   const emptied = layers.filter(k => !order.some(sha => (target.get(sha) ?? layerOf(position.get(sha)!)) === k));
-  if (emptied.length) return finish('failed', `Moving the fixes would leave pull request ${all[emptied[0]].name} with no commits. ${notes.join(' ')}`.trim(), false);
-  const first = order.findIndex((sha, i) => sha !== list[i]);
-  if (first < 0) {
-    record(tips);
-    return finish('nothing', notes.join(' '), true);
-  }
+  if (emptied.length) return finish('failed', `Moving the fixes would leave pull request ${all[emptied[0]].name} with no commits.`, false);
 
   // The new history from the first commit that moves, each commit applied as git cherry-pick would.
-  const fresh = new Map<string, string>();
-  let parent = first === 0 ? base : order[first - 1];
-  for (const sha of order.slice(first)) {
-    const merged = tryGit('merge-tree', '--write-tree', `--merge-base=${sha}^`, parent, sha);
-    if (merged.status !== 0) {
-      const moved = [...target.keys()].map(short).join(', ');
-      return finish('failed', `Moving ${moved} to the pull requests of the commits they fix conflicts at ${short(sha)} (${git('show', '-s', '--format=%s', sha)}):\n${merged.stdout.trim()}\nMake each fix apply at the end of its pull request, or fix it there another way.`, false);
-    }
-    parent = recommit(sha, merged.stdout.split('\n')[0].trim(), parent);
-    fresh.set(sha, parent);
-  }
+  // A fix that already follows the commits of its pull request moves only the boundary.
   const head = list.at(-1)!;
-  if (tree(parent) !== tree(head)) return finish('failed', 'Moving the fixes would change the code at the top of the stack, so nothing moved.', false);
+  const first = order.findIndex((sha, i) => sha !== list[i]);
+  const fresh = new Map<string, string>();
+  let parent = head;
+  if (first >= 0) {
+    parent = first === 0 ? base : order[first - 1];
+    for (const sha of order.slice(first)) {
+      const merged = tryGit('merge-tree', '--write-tree', `--merge-base=${sha}^`, parent, sha);
+      if (merged.status !== 0) {
+        const moved = [...target.keys()].map(short).join(', ');
+        return finish('failed', `Moving ${moved} to the pull requests of the commits they fix conflicts at ${short(sha)} (${git('show', '-s', '--format=%s', sha)}):\n${merged.stdout.trim()}\nMake each fix apply at the end of its pull request, or fix it there another way.`, false);
+      }
+      parent = recommit(sha, merged.stdout.split('\n')[0].trim(), parent);
+      fresh.set(sha, parent);
+    }
+    if (tree(parent) !== tree(head)) return finish('failed', 'Moving the fixes would change the code at the top of the stack, so nothing moved.', false);
+  }
   const newTips = tips.map((_, k) => {
     const last = order.filter(sha => (target.get(sha) ?? layerOf(position.get(sha)!)) === k).at(-1)!;
     return fresh.get(last) ?? last;
   });
+  if (newTips.every((tip, k) => tip === tips[k])) {
+    record(tips);
+    return finish('nothing', '', true);
+  }
   const changed = tips.map((_, k) => k).filter(k => tree(newTips[k]) !== tree(tips[k]));
 
   // Each pull request whose code changed passes the project's checks before anything moves.
@@ -160,7 +173,8 @@ function place(): { status: Status; findings: string } {
     let failure = '';
     try {
       for (const k of changed) {
-        const out = tryGit('checkout', '--quiet', '--detach', newTips[k]);
+        // Forced: a check that rewrote a tracked file leaves nothing behind for the next one.
+        const out = tryGit('checkout', '--quiet', '--force', '--detach', newTips[k]);
         if (out.status !== 0) {
           failure = `Cannot check out pull request ${all[k].name} with the moved fixes: ${out.stderr.trim()}`;
           break;
@@ -186,7 +200,7 @@ function place(): { status: Status; findings: string } {
   const applied = spawnSync('git', ['update-ref', '-m', 'engineering-workflows: move fixes to their pull requests', '--stdin'], { input: `${updates.join('\n')}\n`, encoding: 'utf8' });
   if (applied.status !== 0) return finish('failed', `The branches could not move to the new history: ${applied.stderr.trim()}`, false);
   const lines = [...target.entries()].map(([sha, k]) => `${short(sha)} (${git('show', '-s', '--format=%s', sha)}) to ${all[k].name}`);
-  return finish('placed', [`Moved ${lines.join('; ')}.`, changed.length ? `Checked: ${changed.map(k => all[k].name).join(', ')}.` : '', ...notes].filter(Boolean).join(' '), true);
+  return finish('placed', [`Moved ${lines.join('; ')}.`, changed.length ? `Checked: ${changed.map(k => all[k].name).join(', ')}.` : ''].filter(Boolean).join(' '), true);
 }
 
 // Never throws: a failed step would end the whole validation loop.

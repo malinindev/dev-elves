@@ -15,7 +15,6 @@ import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import type { State } from '../../.shared/build-state.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
-import { placingFile, restoreBranch } from '../../.shared/placing.ts';
 import { fingerprint, QA_SETTINGS, type Saved, savedFile } from '../../.shared/saved-validation.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
@@ -71,9 +70,11 @@ function unadoptable(base: string): string {
 type Outcome = { node_id: string; state: string; output?: Record<string, unknown> | null; loop_group_path?: { groupId: string; iteration: number }[] };
 
 /**
- * Keeps the validation the adopted run finished last, when it is whole: the last round of the
- * final checks has every check's output (the judge's when the checks disagreed), on a clean commit
- * that passed the project's checks. Archon's node outcomes of that run say what each step returned.
+ * Keeps the validation the adopted run finished last: its latest whole round of the final checks,
+ * which has every check's output (the judge's when the checks disagreed), a finished review and,
+ * when QA was due, a QA run, on a clean commit that passed the project's checks. A run is stopped
+ * by hand, so the round after it may have only begun. Archon's node outcomes of that run say what
+ * each step returned.
  */
 function keepValidation() {
   const dir = join(adopted, '.archon', 'node-outcomes');
@@ -82,30 +83,40 @@ function keepValidation() {
   if (!latest) return;
   const nodes = (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes.filter(n => n.node_id.startsWith('check__rounds.'));
   const round = (n: Outcome) => n.loop_group_path?.find(p => p.groupId === 'check__rounds')?.iteration ?? 0;
-  const last = Math.max(0, ...nodes.map(round));
-  const at = (id: string) => nodes.find(n => n.node_id === `check__rounds.${id}` && round(n) === last);
+  for (const last of [...new Set(nodes.map(round))].sort((a, b) => b - a)) {
+    if (keepRound(nodes.filter(n => round(n) === last), last)) return;
+  }
+}
+
+/** Keeps one round of the adopted run's final checks when it is whole; says whether it did. */
+function keepRound(nodes: Outcome[], last: number): boolean {
+  const at = (id: string) => nodes.find(n => n.node_id === `check__rounds.${id}`);
   const done = (id: string) => (at(id)?.state === 'completed' ? (at(id)?.output ?? null) : null);
   const previous = savedFile(adopted);
-  // A round that took an earlier validation itself passes that one on.
-  if (done('reuse')?.hit === true && existsSync(previous)) {
+  const keep = (write: () => void) => {
     mkdirSync(join(artifacts, 'check'), { recursive: true });
-    cpSync(previous, savedFile(artifacts));
-    return;
-  }
+    write();
+    return true;
+  };
+  // A round that took an earlier validation itself passes that one on.
+  if (done('reuse')?.hit === true) return existsSync(previous) && keep(() => cpSync(previous, savedFile(artifacts)));
   const snapshot = done('snapshot');
   const consolidate = done('consolidate');
   const skipped = (id: string) => !at(id) || at(id)?.state === 'skipped';
   const whole =
     done('integrate')?.passed === true && snapshot?.clean === true && consolidate !== null &&
-    ['code-review', 'requirements', 'tests'].every(id => done(id) !== null) &&
-    (done('qa__finish') !== null || skipped('qa__finish')) &&
+    done('code-review')?.complete === true && done('requirements') !== null && done('tests') !== null &&
+    (done('qa__finish')?.ran === true || skipped('qa__finish')) &&
     (consolidate.contradictions === true ? done('judge') !== null : skipped('judge')) &&
     (skipped('fix') || done('fix')?.status === 'complete');
   const tree = whole ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${String(snapshot?.sha)}^{tree}`], { encoding: 'utf8' }).stdout.trim() : '';
-  if (!tree) return;
+  if (!tree) return false;
+  // The round recorded what it judged; a round of a pack before 0.9.7 did not, and is judged by
+  // the documents it hands over.
+  const recorded = done('reuse')?.fingerprint;
   const inputs = record(basename(adopted))?.metadata?.inputs ?? {};
   const saved: Saved = {
-    fingerprint: fingerprint(artifacts, tree, Object.fromEntries(QA_SETTINGS.map(name => [name, inputs[name] ?? '']))),
+    fingerprint: typeof recorded === 'string' && recorded ? recorded : fingerprint(artifacts, tree, Object.fromEntries(QA_SETTINGS.map(name => [name, inputs[name] ?? '']))),
     run: basename(adopted),
     round: last,
     outputs: {
@@ -117,14 +128,11 @@ function keepValidation() {
       judge: done('judge'),
     },
   };
-  mkdirSync(join(artifacts, 'check'), { recursive: true });
-  writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
+  return keep(() => writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2)));
 }
 
 /** Takes over the adopted run's plan, research, build state, blind QA evidence and last validation. */
 function adopt() {
-  // A check stopped while it had a pull request's commit checked out leaves the checkout there.
-  restoreBranch(placingFile(adopted));
   // The build folder with its state, its reports and each unit's history, which later decisions read.
   for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'plan', 'qa', 'build']) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true });

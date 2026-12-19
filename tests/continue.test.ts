@@ -69,7 +69,11 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
 }
 
 /** The node outcomes Archon wrote for a run whose final checks ran `rounds` rounds and stopped at the verdict. */
-function validated(old: string, sha: string, options: { contradictions?: boolean; judged?: boolean; reused?: boolean } = {}) {
+function validated(
+  old: string,
+  sha: string,
+  options: { contradictions?: boolean; judged?: boolean; reused?: boolean; nextBegun?: boolean; reviewIncomplete?: boolean; qaNotRun?: boolean; fingerprint?: string } = {},
+) {
   const node = (id: string, output: unknown, round = 1, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
   const nodes = [
     node('integrate', { ran: true, passed: false, log: '/old.log' }, 1),
@@ -79,13 +83,16 @@ function validated(old: string, sha: string, options: { contradictions?: boolean
     ...(options.reused
       ? [node('reuse', { hit: true, saved: '{}', note: '' }, 2)]
       : [
-          node('code-review', { complete: true, clean: true, blocking: 0, report: '/r.md' }, 2),
+          ...(options.fingerprint ? [node('reuse', { hit: false, saved: '', note: '', fingerprint: options.fingerprint }, 2)] : []),
+          node('code-review', { complete: !options.reviewIncomplete, clean: true, blocking: 0, report: '/r.md' }, 2),
           node('requirements', { items: [{ id: 'R1', status: 'met', evidence: 'x' }] }, 2),
           node('tests', { problems: [] }, 2),
-          node('qa__finish', { ran: true, passed: true, report: '/qa.md', problem: '' }, 2),
+          node('qa__finish', options.qaNotRun ? { ran: false, passed: false, report: '', problem: 'tool-missing' } : { ran: true, passed: true, report: '/qa.md', problem: '' }, 2),
           node('consolidate', { decision: 'accept', contradictions: Boolean(options.contradictions), findings: '', summary: 'fine' }, 2),
           node('judge', options.judged ? { decision: 'accept', findings: '', summary: 'judged' } : null, 2, options.judged ? 'completed' : 'skipped'),
         ]),
+    // The person stopped the run as the next round's fix began.
+    ...(options.nextBegun ? [node('fix', null, 3, 'running')] : []),
   ];
   writeJson(join(old, '.archon', 'node-outcomes', 'a.json'), { run_id: 'old', first_failed_node: null, nodes });
 }
@@ -247,6 +254,35 @@ describe('a run continued after its final checks takes the validation they finis
     writeJson(join(run.old, 'check', 'saved.json'), { fingerprint: 'f', run: 'first', round: 3, outputs: {} });
     run.start('Go on.');
     expect(JSON.parse(readFileSync(join(run.artifacts, 'check', 'saved.json'), 'utf8'))).toMatchObject({ run: 'first', round: 3 });
+  });
+
+  test('a run stopped as the next round began keeps the round before it', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work, { nextBegun: true });
+    run.start('Go on.');
+    expect(JSON.parse(readFileSync(join(run.artifacts, 'check', 'saved.json'), 'utf8'))).toMatchObject({ round: 2 });
+    expect(reuse(run.artifacts, run.dir)).toMatchObject({ hit: true });
+  });
+
+  test('a review that did not finish, or QA that did not run, is not kept', () => {
+    for (const option of [{ reviewIncomplete: true }, { qaNotRun: true }]) {
+      const run = earlierRun({ blocked: false });
+      validated(run.old, run.work, option);
+      run.start('Go on.');
+      expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+    }
+  });
+
+  test('what the round recorded it judged counts: a document changed after it is validated again', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work, { fingerprint: String(reuse(run.old, run.dir)?.fingerprint) });
+    run.start('Go on.');
+    expect(reuse(run.artifacts, run.dir)).toMatchObject({ hit: true });
+    const changed = earlierRun({ blocked: false });
+    validated(changed.old, changed.work, { fingerprint: String(reuse(changed.old, changed.dir)?.fingerprint) });
+    writeFileSync(join(changed.old, 'doc.md'), '# Plan\n\n- R1. Sidebar, changed after the round.\n');
+    changed.start('Go on.');
+    expect(reuse(changed.artifacts, changed.dir)).toMatchObject({ hit: false });
   });
 
   test('a blocked build keeps no validation', () => {
