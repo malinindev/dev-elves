@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { outcomes, PACK, runScript, scratch } from './helpers.ts';
@@ -527,16 +527,26 @@ describe('blind QA start', () => {
     if (result.output?.problem) stop();
     return { ...result, dir, artifacts, stop };
   }
-  test('the tester signs in by names whose values only the browser gets, and has the fixture files', () => {
+  test('the tester signs in by names whose values only the browser gets, and has copies of the fixture files', () => {
     const seeded = join(scratch(), 'seeded');
-    const result = start({ login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', fixtures: 'fixtures', seed: `echo seeded > "${seeded}"` }, { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
-    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(result.dir, 'fixtures', 'pdf', 'one.pdf') });
+    const result = start({ login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo "as $QA_EMAIL"` }, { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
+    const files = join(result.artifacts, 'qa', 'files');
+    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(files, 'fixtures', 'pdf', 'one.pdf') });
+    expect(readFileSync(join(files, 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
-    const config = join(result.artifacts, 'qa', 'playwright.json');
+    expect(readFileSync(join(result.artifacts, 'qa', 'seed.log'), 'utf8')).toBe('as <secret QA_EMAIL>\n');
+    // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
+    const configDir = readFileSync(join(result.artifacts, 'qa', 'browser-config'), 'utf8').trim();
+    expect(configDir.startsWith(result.artifacts)).toBe(false);
+    const config = join(configDir, 'playwright.json');
     expect(JSON.parse(readFileSync(config, 'utf8')).secrets).toEqual({ QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
     expect(statSync(config).mode & 0o777).toBe(0o600);
+    expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
+    // The browser starts in the copies' folder, its only root, so the files it may upload are the copies.
+    const browser = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
+    expect(browser.args.slice(3)).toEqual([files, join(result.dir, 'bin', 'playwright-mcp'), '--config', config, '--ignore-roots']);
     result.stop();
-    expect(existsSync(config)).toBe(false);
+    expect(existsSync(configDir)).toBe(false);
   });
   test('a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment\'s fault', () => {
     expect(start({ login: 'Use $QA_EMAIL.' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('QA_EMAIL') });
@@ -684,6 +694,13 @@ describe('delivery verified against GitHub', () => {
     expect(problem).toMatch(/ship\/refusal-\d+\.md$/);
     expect(readFileSync(problem, 'utf8')).toBe('src/a.ts:3 comment retells the code');
     expect(existsSync(join(s.artifacts, 'ship', 'refusal.md'))).toBe(false);
+  });
+  test('a push a gate refused after the pull requests were published is refused too, with the pull requests kept', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    writeFileSync(join(s.artifacts, 'ship', 'refusal.md'), 'CHANGELOG.md is not updated');
+    const output = deliver(s, 0, false, s.head, '', { status: 'failed', residuals: 'the gate refused the fix of a bot comment' });
+    expect(output).toMatchObject({ status: 'refused', pr_urls: s.prs.map(p => p.url) });
+    expect(readFileSync(String(output?.problem), 'utf8')).toBe('CHANGELOG.md is not updated');
   });
   test('a pull request GitHub shows closed fails the delivery', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);

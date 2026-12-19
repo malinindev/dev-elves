@@ -7,11 +7,12 @@
 // the apps. A start that fails is a QA result, not a node failure: the verdict decides who is at
 // fault. A sign-in variable, a fixture folder or seed data that is missing is the environment's.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
-import { MCP_FILE, PIDS_FILE, stopApp } from '../../.shared/qa-app.ts';
+import { CONFIG_DIR_FILE, MCP_FILE, PIDS_FILE, stopApp } from '../../.shared/qa-app.ts';
 import { fixtureFiles, loginSecrets, loginText } from '../../.shared/qa-env.ts';
 
 type App = { name: string; paths: string[]; start: string; ready: string };
@@ -90,15 +91,37 @@ async function startApp(app: App, guard: string): Promise<{ url: string } | { er
   return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${readFileSync(logFile, 'utf8').slice(-3000)}` };
 }
 
-/** Browser servers for the QA agent, one per device: `playwright` (desktop), `playwright-mobile`. */
-function browsers(mcp: string, config: string): Record<string, { command: string; args: string[] }> | string {
+/**
+ * Browser servers for the QA agent, one per device: `playwright` (desktop), `playwright-mobile`.
+ * Each starts in `files`, its only workspace root: a file it may upload is a copy there (or its own
+ * output in the QA folder), never the code under test or the config that holds the secrets.
+ */
+function browsers(devices: string[], mcp: string, config: string, files: string): Record<string, { command: string; args: string[] }> {
+  const server = (...extra: string[]) => ({ command: 'sh', args: ['-c', 'cd "$1" && shift && exec "$@"', 'sh', files, mcp, '--config', config, '--ignore-roots', ...extra] });
+  return Object.fromEntries(devices.map(d => (d === 'desktop' ? ['playwright', server()] : ['playwright-mobile', server('--mobile')])));
+}
+
+/** The devices of qa_devices, or what is wrong with it. */
+function deviceList(): string[] | string {
   const devices = input('devices').split(',').map(d => d.trim()).filter(Boolean);
   const unknown = devices.filter(d => d !== 'desktop' && d !== 'mobile');
-  if (devices.length === 0 || unknown.length) return `qa_devices must list desktop, mobile or both, not "${input('devices')}"`;
-  return Object.fromEntries(devices.map(d => (d === 'desktop'
-    ? ['playwright', { command: mcp, args: ['--config', config] }]
-    : ['playwright-mobile', { command: mcp, args: ['--config', config, '--mobile'] }])));
+  return devices.length === 0 || unknown.length ? `qa_devices must list desktop, mobile or both, not "${input('devices')}"` : devices;
 }
+
+/** Copies the fixture files into `files`, under their paths in the repository; returns the copies. */
+function stageFixtures(fixtures: string[], files: string): string[] {
+  rmSync(files, { recursive: true, force: true });
+  mkdirSync(files, { recursive: true });
+  return fixtures.map(file => {
+    const copy = join(files, relative(process.cwd(), file));
+    mkdirSync(dirname(copy), { recursive: true });
+    copyFileSync(file, copy);
+    return copy;
+  });
+}
+
+/** The text with each secret's value replaced by its name. */
+const redact = (text: string, secrets: Record<string, string>) => Object.entries(secrets).reduce((out, [name, value]) => out.replaceAll(value, `<secret ${name}>`), text);
 
 async function start() {
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
@@ -110,9 +133,8 @@ async function start() {
 
   const mcp = Bun.which('playwright-mcp');
   if (!mcp) return fail('tool-missing', 'playwright-mcp is not installed on this machine: run toolchain/setup.sh');
-  const config = join(dir, 'playwright.json');
-  const servers = browsers(mcp, config);
-  if (typeof servers === 'string') return fail('not-configured', servers);
+  const devices = deviceList();
+  if (typeof devices === 'string') return fail('not-configured', devices);
   // Archon does not end processes a finished node left behind, so each app ends itself after two
   // hours even if the run is cancelled before the stop step.
   const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
@@ -123,7 +145,7 @@ async function start() {
   const { secrets, missing } = loginSecrets(login);
   if (missing.length) return fail('environment', `qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
   const fixtures = fixtureFiles(input('fixtures'));
-  if (fixtures.missing.length) return fail('environment', `qa_fixtures names folders the checkout does not have: ${fixtures.missing.join(', ')}.`);
+  if (fixtures.problems.length) return fail('environment', `qa_fixtures: ${fixtures.problems.join(' ')}`);
 
   // Each round's evidence stands alone: an earlier round's recordings move aside.
   const earlier = readdirSync(dir).filter(f => /\.(webm|mp4|png|yml)$/.test(f));
@@ -136,9 +158,10 @@ async function start() {
   // The data the scenarios need, made again each round, so a retry starts from a known state.
   const seed = input('seed').trim();
   if (seed) {
-    const seeded = spawnSync(guard, ['--kill-after=30s', '10m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    writeFileSync(join(dir, 'seed.log'), `${seeded.stdout ?? ''}${seeded.stderr ?? ''}`);
-    if (seeded.status !== 0) return fail('environment', `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${`${seeded.stdout ?? ''}${seeded.stderr ?? ''}`.slice(-3000)}`);
+    const seeded = spawnSync(guard, ['--kill-after=30s', '5m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const log = redact(`${seeded.stdout ?? ''}${seeded.stderr ?? ''}`, secrets);
+    writeFileSync(join(dir, 'seed.log'), log);
+    if (seeded.status !== 0) return fail('environment', `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}`);
   }
   const running: string[] = [];
   for (const app of appsForChange(apps)) {
@@ -150,9 +173,15 @@ async function start() {
     running.push(apps.length === 1 ? started.url : `${app.name}: ${started.url}`);
   }
 
-  // The sign-in values ride in the browser's config as secrets: the tester types a name, the
-  // browser fills in the value, and every answer it gets shows the name instead. The file is the
-  // owner's alone and the stop step deletes it.
+  const files = join(dir, 'files');
+  const staged = stageFixtures(fixtures.files, files);
+  // The browser's config holds the sign-in secrets: the tester types a name, the browser fills in
+  // the value, and its answers show the name instead. The config lives outside the artifacts and
+  // the files the browser may upload, readable by the owner alone, and the stop step deletes it.
+  const configDir = mkdtempSync(join(tmpdir(), 'ew-qa-'));
+  writeFileSync(CONFIG_DIR_FILE(), configDir);
+  const config = join(configDir, 'playwright.json');
+  const servers = browsers(devices, mcp, config, files);
   writeFileSync(config, JSON.stringify({
     // A tester can use the clipboard; headless Chromium refuses it unless granted.
     browser: {
@@ -172,7 +201,7 @@ async function start() {
     devices: Object.keys(servers).map(s => (s === 'playwright' ? 'desktop' : 'mobile')).join(','),
     scenarios,
     login: loginText(login),
-    fixtures: fixtures.files.join('\n'),
+    fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${staged.length} files of qa_fixtures)`] : [])].join('\n'),
     problem: '',
     error: '',
   });

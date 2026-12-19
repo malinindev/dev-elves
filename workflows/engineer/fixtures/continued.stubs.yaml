@@ -12,7 +12,7 @@ verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 2, total: 2 }
 build__result: { status: done, summary: "2 units built. Review loops: whole change: clean after 3 rounds." }
 check__context: { ui: true }
-next: { finished: false, phase: review, findings: "/a/check/findings-1.md", fix_moves: "[]", fixes_left: true, retries_left: true, qa_retry_left: true, integration: "", task: check-fixes-1, profile: comprehensive, start: abc555, scope: "Review the fixes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
+next: { finished: false, phase: review, findings: "/a/check/findings-1.md", fix_moves: "[]", fixes_left: true, retries_left: true, integration: "", task: check-fixes-1, profile: comprehensive, start: abc555, scope: "Review the fixes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
 review-round: { complete: true, clean: true, blocking: 0, minor: 1, report: "/r/03/findings.md", list: "/r/03/findings.json", serious: "[]", round: 1, last: false }
 apply: { finished: true }
 check__open-remarks: { updated: 1, failed: [] }

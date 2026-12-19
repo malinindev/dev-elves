@@ -22,7 +22,6 @@ function verdict(overrides: Record<string, unknown> = {}, doc = '- R1. Resets.\n
     ui: false,
     fixes_left: true,
     retries_left: true,
-    qa_retry_left: true,
     fingerprint: 'f1',
     saved: '',
     ...overrides,
@@ -124,9 +123,9 @@ describe('validation gates for UI changes', () => {
   test('QA that could carry out no scenario runs once more, then is a remark, never a fix of the code', () => {
     const environment = { ran: false, passed: false, report: 'qa/report.md', problem: 'environment' };
     const first = verdict({ ui: true, qa: environment });
-    expect(first.output).toMatchObject({ decision: 'retry-qa', summary: expect.stringContaining('could not carry out any scenario') });
+    expect(first.output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('could not carry out any scenario') });
     expect(existsSync(join(first.artifacts, 'check', 'saved.json'))).toBe(false);
-    const again = verdict({ ui: true, qa: environment, qa_retry_left: false });
+    const again = verdict({ ui: true, qa: environment, retries_left: false });
     expect(again.output).toMatchObject({ decision: 'accept', summary: 'Validated, with open remarks.' });
     expect(remarks(again.artifacts)).toEqual([expect.stringContaining('It ran again with its apps and data made again')]);
   });
@@ -264,7 +263,7 @@ describe('the steps of the final check', () => {
     expect(remarks(artifacts)).toEqual(['Codex did not answer']);
   });
 
-  test('a push a gate refused is fixed and published again; past two fixes the run is not published', () => {
+  test('a push a gate refused is fixed apart from check_rounds and published again; past two fixes the run is not published', () => {
     const artifacts = setup();
     const refusal = join(artifacts, 'ship', 'refusal-1.md');
     mkdirSync(join(artifacts, 'ship'), { recursive: true });
@@ -273,17 +272,32 @@ describe('the steps of the final check', () => {
     pick(artifacts, '1');
     record(artifacts, 'validate', { verdict: accept, shipped: refused }, '1');
     const first = state(artifacts);
-    expect(first).toMatchObject({ phase: 'fix', gate_fixes: 1 });
+    expect(first).toMatchObject({ phase: 'fix', gate_fixes: 1, fix_origin: 'gate' });
     expect(readFileSync(first.findings, 'utf8')).toContain(`It is in ${refusal}`);
-    for (const fixes of [1, 2]) {
+    for (const round of [1, 2]) {
       pick(artifacts, '1');
+      commit(artifacts, `gate-fix-${round}`);
       record(artifacts, 'fix', { fixed: { status: 'complete', summary: 'fixed', blocker: '', moves: [] } }, '1');
-      expect(state(artifacts)).toMatchObject({ phase: 'validate', fixes });
-      pick(artifacts, '1');
+      expect(state(artifacts)).toMatchObject({ phase: 'review', fixes: 0, loop: { key: `gate-fixes-${round}` } });
+      // The review loop over the fix ends clean, and the change is validated and pushed again.
+      writeJson(join(artifacts, 'check', 'state.json'), { ...state(artifacts), phase: 'validate', loop: { ...state(artifacts).loop, phase: 'done' } });
+      expect(pick(artifacts, '1')).toMatchObject({ phase: 'validate', fixes_left: true });
       record(artifacts, 'validate', { verdict: accept, shipped: refused }, '1');
     }
     expect(state(artifacts)).toMatchObject({ phase: 'done', outcome: 'not-published', gate_fixes: 2 });
     expect(result(artifacts)).toMatchObject({ status: 'not-published', pr_urls: [], reason: expect.stringContaining('refused the push again after 2 fixes') });
+  });
+
+  test('the same code a gate refused is never pushed again: a fix that changed nothing ends the run', () => {
+    for (const fixed of [{ status: 'complete', summary: 'every finding judged wrong, Codex agrees', blocker: '', moves: [] }, { status: 'blocked', summary: '', blocker: 'cannot be fixed', moves: [] }]) {
+      const artifacts = setup();
+      pick(artifacts);
+      record(artifacts, 'validate', { verdict: accept, shipped: { ...ready(), status: 'refused', pr_urls: [], problem: '/a/ship/refusal-1.md' } });
+      pick(artifacts);
+      record(artifacts, 'fix', { fixed });
+      expect(state(artifacts)).toMatchObject({ phase: 'done', outcome: 'not-published', fixes: 0 });
+      expect(result(artifacts)).toMatchObject({ status: 'not-published', reason: expect.stringContaining('left the code as the gate refused it') });
+    }
   });
 
   test('a delivery that could not publish fails', () => {

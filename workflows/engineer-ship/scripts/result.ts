@@ -6,7 +6,8 @@
 // moved after validation, beyond the learnings commit, is validated again. A regression is a test
 // this run broke in a lower layer than the one whose CI shows it: the next round fixes it there.
 // Once pull requests are published, what this check finds wrong is an open remark, not a failure.
-// A push a gate of the repository refused is `refused`, with the gate's output for the fix.
+// A push a gate of the repository refused, at any step, is `refused`, with the gate's output for
+// the fix.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -124,8 +125,9 @@ function refusal(): string {
 }
 
 let status = 'ready';
-const refused = published.status === 'refused';
-const problem = published.status === 'published' ? deliveryProblem() : refused ? refusal() : '';
+// The publisher, the learnings step or the babysitter saves what a gate refused at the push.
+const refused = published.status === 'refused' || existsSync(join(artifacts, 'ship', 'refusal.md'));
+const problem = refused ? refusal() : published.status === 'published' ? deliveryProblem() : '';
 // A pull request GitHub shows closed or merged delivers nothing: the run failed to deliver.
 if (refused) status = 'refused';
 else if (published.status !== 'published' || !prs.length || closed) status = 'failed';

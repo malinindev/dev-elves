@@ -7,6 +7,11 @@ Capture what a reviewer caught or what turned out different from what was believ
 qualifies, capture nothing: that is the right answer.
 
 When files changed, commit them in one commit, naming the files, and push the branch (for a
-stack, `gh stack push`). Change only the documents the skill writes, never code. Return
-`changed: true` when you committed something, and `files`: the paths that commit changed (an empty
-list when none).
+stack, `gh stack push`). Change only the documents the skill writes, never code.
+
+When a gate of the repository refuses the push, never get around it (no `--no-verify`, no setting
+that turns it off, no second push): write its whole output, as it gave it, to
+`$ARTIFACTS_DIR/ship/refusal.md` and leave the commit local.
+
+Return `changed: true` when you committed something, and `files`: the paths that commit changed (an
+empty list when none).

@@ -184,7 +184,7 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
   const qaRounds = outcomes().filter(n => n.state !== 'skipped' && n.node_id.startsWith('check__rounds.qa__')).map(iterationIn('check__rounds'));
   for (const r of rounds) {
     const recorded = done('reuse', r)?.fingerprint;
-    const qa = done('qa__finish', r) as { ran?: boolean; problem?: string } | null;
+    const qa = done('qa__finish', r) as { ran?: boolean; problem?: string; report?: string } | null;
     if (done('integrate', r)?.passed !== true || done('snapshot', r)?.clean !== true || !done('requirements', r)) continue;
     if (typeof recorded !== 'string' || !recorded) continue;
     if (qa?.ran === true && qaRounds.some(q => q > r)) continue;
@@ -192,11 +192,20 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
     if (!qa && qaRounds.includes(r)) continue;
     // Nor is QA this machine could not run, or a UI change's round with no QA at all.
     if (qa && ['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem ?? '')) continue;
+    // Before pack 0.11 a round whose every check was blocked counted as failed QA.
+    if (qa?.problem === 'failed' && allBlocked(qa.report ?? '')) continue;
     if (!qa && ui) continue;
     const saved: Saved = { fingerprint: recorded, run: basename(adopted), round: r, outputs: { requirements: done('requirements', r), qa } };
     writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
     return;
   }
+}
+
+/** Whether every check of a QA report was blocked, which is a broken environment, not a result. */
+function allBlocked(report: string): boolean {
+  if (!report || !existsSync(report)) return false;
+  const statuses = [...readFileSync(report, 'utf8').matchAll(/^- \*\*[^*]+: ([A-Z ]+)\*\*/gm)].map(match => match[1]);
+  return statuses.length > 0 && statuses.every(status => status === 'BLOCKED');
 }
 
 /** Takes over the adopted run's plan, research, build and final check, and gives the note to the work ahead. */

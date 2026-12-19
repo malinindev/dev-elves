@@ -4,10 +4,10 @@
 // change to a fix while the check_rounds setting allows one; past that, and for what no fix can
 // settle (QA that cannot run here, a stack that cannot be told apart), it becomes an open remark and
 // the change is delivered with it. An unclean checkout or committed planning documents are never
-// delivered: past the fixes, the run stops. A check that could not judge runs once more. Blind QA
-// that could carry out no scenario judged nothing: the environment failed, so QA runs once more,
-// its apps and data made again, and then it is an open remark, never a fix of the code. A
-// validation of the same code and documents is taken instead of repeated.
+// delivered: past the fixes, the run stops. A check that could not judge runs once more: the
+// requirements check, or blind QA that could carry out no scenario (the environment failed, and
+// the next round starts its apps and makes its data again); after that it is an open remark, never
+// a fix of the code. A validation of the same code and documents is taken instead of repeated.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, runId } from 'archon:script';
@@ -31,7 +31,6 @@ const placed = parse<Placed>(input('place'));
 const ui = input('ui') === 'true';
 const fixesLeft = input('fixes_left') === 'true';
 const retriesLeft = input('retries_left') === 'true';
-const qaRetryLeft = input('qa_retry_left') === 'true';
 
 // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
 const idLines = (text: string, prefix: string) =>
@@ -57,7 +56,7 @@ function judge(): { fix: string[]; open: string[]; again: string; environment: s
     return { fix, open, again: '', environment: '' };
   }
   const environment = ui && qa?.problem === 'environment' ? `Blind QA could not carry out any scenario in this environment, so it judged nothing (${qa.report}). Check qa_login, qa_fixtures and qa_seed_command with /setup-repo.` : '';
-  if (environment && !qaRetryLeft) open.push(`${environment} It ran again with its apps and data made again, with the same result.`);
+  if (environment && !retriesLeft) open.push(`${environment} It ran again with its apps and data made again, with the same result.`);
   if (ui && (!qa || qa.problem === 'not-configured')) open.push(`The change touches UI, but blind QA has no app to start, so it did not run: ${qa?.report ? `see ${qa.report}` : 'qa_start_command and qa_apps are empty'}. Run /setup-repo to set them.`);
   else if (ui && qa?.problem === 'tool-missing') open.push(`Blind QA cannot run on this machine, so it did not run: ${qa.report}`);
   else if (ui && qa?.problem === 'no-scenarios') open.push('The change touches UI, but the plan has no acceptance scenario a tester can check in the app, so blind QA did not run.');
@@ -93,10 +92,9 @@ if (!saved && !again && integrate.passed && snapshot.clean && requirements && qa
 }
 mkdirSync(join(artifacts, 'check'), { recursive: true });
 const file = join(artifacts, 'check', `findings-${Date.now()}.md`);
-let decision: 'accept' | 'fix' | 'revalidate' | 'retry-qa' | 'stop';
+let decision: 'accept' | 'fix' | 'revalidate' | 'stop';
 if (fix.length && fixesLeft) decision = 'fix';
-else if (again && retriesLeft) decision = 'revalidate';
-else if (environment && qaRetryLeft) decision = 'retry-qa';
+else if ((again || environment) && retriesLeft) decision = 'revalidate';
 else if (!snapshot.clean) decision = 'stop';
 else decision = 'accept';
 // A saved validation that needs to run again is dropped, or the next round would take it again.
@@ -109,8 +107,7 @@ writeFileSync(file, [...fix.map(f => `- ${f}`), again].filter(Boolean).join('\n'
 const summaries = {
   accept: `Validated${open.length || fix.length || again ? ', with open remarks' : ''}.`,
   fix: fix[0]?.split('\n')[0] ?? '',
-  revalidate: again,
-  'retry-qa': environment,
+  revalidate: again || environment,
   stop: `Not delivered: ${snapshot.problems.split('\n')[0]} No fix of the final check is left for it.`,
 };
 emit({ decision, findings: file, summary: summaries[decision].slice(0, 300) });

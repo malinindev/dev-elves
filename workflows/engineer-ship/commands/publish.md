@@ -67,8 +67,9 @@ or a hook of Claude Code or Codex that stops a push command. When one refuses:
   push of the same commits, even when the gate lets a repeated push through.
 - Do not fix what it found here: the run fixes it, reviews the fix and publishes again.
 - Write its whole output, as it gave it, to `$ARTIFACTS_DIR/ship/refusal.md`, push nothing more,
-  and return `status: refused`, naming the gate in `note`. When some pull requests were opened
-  before the refusal, write `prs.json` for them as below.
+  and return `status: refused`, naming the gate in `note`. Write no `prs.json`, even when some
+  pull requests were opened before the refusal: the next publish finds them as a first publish
+  does and pushes to them.
 
 ## Always
 

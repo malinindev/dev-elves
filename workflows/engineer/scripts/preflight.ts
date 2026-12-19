@@ -120,12 +120,19 @@ export function publishGates(root = '.'): { kind: string; where: string }[] {
   return gates;
 }
 
-/** The gates the settings do not name in publish_gates, one line each. */
-export function unlistedGates(listed: string, root = '.'): string[] {
+/**
+ * The gates the settings do not cover, one line each: a gate publish_gates does not name, or named
+ * gates with no integration_command to hold their checks.
+ */
+export function unlistedGates(listed: string, integration: string, root = '.'): string[] {
   const named = listed.split(/[,\s]+/).filter(Boolean);
-  return publishGates(root)
+  const unlisted = publishGates(root)
     .filter(gate => !named.includes(gate.kind))
     .map(gate => `The repository gates pushes with a ${gate.kind} hook (${gate.where}), which publish_gates does not name: run /setup-repo, which folds its check into integration_command, so the final check catches what it would refuse at the push.`);
+  const uncovered = named.length && !integration.trim()
+    ? [`publish_gates names ${named.join(', ')}, but integration_command is empty, so nothing checks before the push what the gates refuse: run /setup-repo.`]
+    : [];
+  return [...unlisted, ...uncovered];
 }
 
 /** What blind QA lacks to sign in and add files, one line each; nothing when QA is not set up. */
@@ -135,9 +142,7 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   const { missing } = loginSecrets(input('qa_login'), env);
   if (missing.length) problems.push(`qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
   const folders = input('qa_fixtures').trim();
-  const fixtures = fixtureFiles(folders, root);
-  if (fixtures.missing.length) problems.push(`qa_fixtures names folders the checkout does not have: ${fixtures.missing.join(', ')}.`);
-  else if (folders && !fixtures.files.length) problems.push(`qa_fixtures names folders with no files: ${folders}.`);
+  problems.push(...fixtureFiles(folders, root).problems.map(problem => `qa_fixtures: ${problem}`));
   return problems;
 }
 
@@ -150,7 +155,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 if (import.meta.main) {
   const commands = [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
   const problems = [...(await machineProblems()), ...qaProblems()];
-  const gates = unlistedGates(input('publish_gates'));
+  const gates = unlistedGates(input('publish_gates'), input('integration_command'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {
     const failing = await failingChecks(commands);

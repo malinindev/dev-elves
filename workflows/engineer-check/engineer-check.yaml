@@ -58,7 +58,6 @@ nodes:
               fix_moves: { type: string }
               fixes_left: { type: boolean }
               retries_left: { type: boolean }
-              qa_retry_left: { type: boolean }
               integration: { type: string }
               task: { type: string }
               profile: { type: string, enum: [comprehensive, final] }
@@ -70,7 +69,7 @@ nodes:
               code: { type: string }
               checks: { type: string }
               note: { type: string }
-            required: [finished, phase, findings, fix_moves, fixes_left, retries_left, qa_retry_left, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
+            required: [finished, phase, findings, fix_moves, fixes_left, retries_left, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
 
         - id: fix-findings
           display: { label: "Fix findings" }
@@ -305,14 +304,13 @@ nodes:
             ui: $context.output.ui
             fixes_left: $next.output.fixes_left
             retries_left: $next.output.retries_left
-            qa_retry_left: $next.output.qa_retry_left
             requirements: { from: $requirements.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false
             properties:
-              decision: { type: string, enum: [accept, fix, revalidate, retry-qa, stop] }
+              decision: { type: string, enum: [accept, fix, revalidate, stop] }
               findings: { type: string }
               summary: { type: string }
             required: [decision, findings, summary]
@@ -382,10 +380,14 @@ nodes:
     script: |
       import { readFileSync } from 'node:fs';
       const nodes = JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')).nodes;
-      // QA a validation took from an earlier one counts too: its hook may not have run yet.
-      const ran = nodes.some(n => n.state === 'completed' && (
-        (n.node_id.endsWith('qa__finish') && n.output?.ran === true) ||
-        (n.node_id.endsWith('.reuse') && n.output?.hit === true && JSON.parse(n.output.saved).qa?.ran === true)));
+      // The last round's QA decides: QA it ran, or QA it took from an earlier validation, whose
+      // hook may not have run yet. An earlier round's QA judged code that changed since.
+      const round = n => n.loop_group_path?.at(-1)?.iteration ?? 0;
+      const qa = nodes
+        .filter(n => n.state === 'completed' && (n.node_id.endsWith('qa__finish') || (n.node_id.endsWith('.reuse') && n.output?.hit === true)))
+        .sort((a, b) => round(a) - round(b))
+        .at(-1);
+      const ran = qa?.node_id.endsWith('qa__finish') ? qa.output?.ran === true : qa ? JSON.parse(qa.output.saved).qa?.ran === true : false;
       console.log(JSON.stringify({ ran }));
     output_format:
       type: object

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeTools, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -307,7 +307,7 @@ describe('a run that goes on from an earlier one', () => {
 describe('the final check of a run from an earlier pack', () => {
   // The node outcomes of a final check that ran two rounds: the second fixed what the first found
   // and stopped after its fix, before placing it.
-  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean; qaProblem?: string; noQa?: boolean } = {}) {
+  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean; qaProblem?: string; qaReport?: string; noQa?: boolean } = {}) {
     const node = (id: string, output: unknown, round: number, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
     writeJson(join(run.old, 'check', 'findings-1.md'), 'R1 not met');
     const nodes = [
@@ -317,7 +317,7 @@ describe('the final check of a run from an earlier pack', () => {
       node('code-review', { complete: true, clean: false, blocking: 1, report: '/r.md' }, 1),
       ...(options.noRequirements ? [] : [node('requirements', { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] }, 1)]),
       { node_id: 'check__context', state: 'completed', output: { ui: true }, loop_group_path: [] },
-      ...(options.noQa ? [] : options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: !options.qaProblem, passed: !options.qaProblem, report: '/qa.md', problem: options.qaProblem ?? '' }, 1)]),
+      ...(options.noQa ? [] : options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: !options.qaProblem, passed: !options.qaProblem, report: options.qaReport ?? '/qa.md', problem: options.qaProblem ?? '' }, 1)]),
       node('round', { next: 'fix', findings: '/elsewhere/check/findings-1.md', round: 1 }, 1),
       node('fix', { status: 'complete', summary: 'fixed', blocker: '', moves: [{ commit: run.work, into: run.base }] }, 2),
       ...(options.placed ? [node('place', { moved: true, status: 'placed', findings: '' }, 2)] : []),
@@ -424,6 +424,21 @@ describe('the final check of a run from an earlier pack', () => {
     }
   });
 
+  test('a round whose every QA check was blocked, which an earlier pack called failed QA, is not kept', () => {
+    const kept = (lines: string) => {
+      const run = earlierRun();
+      oldBuild(run, false);
+      const report = join(run.old, 'qa', 'report.md');
+      mkdirSync(join(run.old, 'qa'), { recursive: true });
+      writeFileSync(report, `# Blind QA\n\n0 of 2 scenarios passed.\n\n${lines}\n`);
+      stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint), qaProblem: 'failed', qaReport: report });
+      run.start('');
+      return existsSync(join(run.artifacts, 'check', 'saved.json'));
+    };
+    expect(kept('- **AE1 (desktop): BLOCKED**. The upload was refused.\n- **AE2 (desktop): BLOCKED**. Same.')).toBe(false);
+    expect(kept('- **AE1 (desktop): FAIL**. The total is wrong.\n- **AE2 (desktop): BLOCKED**. Needs AE1.')).toBe(true);
+  });
+
   test('a round whose blind QA started and did not finish is not kept', () => {
     const run = earlierRun();
     oldBuild(run, false);
@@ -524,7 +539,9 @@ describe('the preflight of a run', () => {
     expect(refused.output).toBeNull();
     expect(refused.stderr).toContain('a claude-pretooluse hook (.claude/settings.json, PreToolUse), which publish_gates does not name');
     expect(refused.stderr).toContain('a git-pre-push hook');
-    expect(preflight('true', {}, { publish_gates: 'claude-pretooluse,git-pre-push' }).output).toEqual({ ready: true });
+    const named = { publish_gates: 'claude-pretooluse,git-pre-push' };
+    expect(preflight('true', {}, named).stderr).toContain('publish_gates names claude-pretooluse, git-pre-push, but integration_command is empty');
+    expect(preflight('true', {}, { ...named, integration_command: 'true' }).output).toEqual({ ready: true });
     const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' });
     expect(continued.output).toEqual({ ready: true });
     expect(continued.stderr).toContain('Warning: The repository gates pushes with a claude-pretooluse hook');
@@ -536,7 +553,13 @@ describe('the preflight of a run', () => {
     const qa = { qa_start_command: 'node server.js', qa_login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', qa_fixtures: 'fixtures' };
     const refused = preflight('true', { QA_EMAIL: 'qa@example.com' }, qa);
     expect(refused.stderr).toContain('qa_login names QA_PASSWORD, which the run\'s environment does not set');
-    expect(refused.stderr).toContain('qa_fixtures names folders with no files: fixtures.');
+    expect(refused.stderr).toContain('qa_fixtures: fixtures has no files.');
+    const outside = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: '../elsewhere, /etc, absent' });
+    expect(outside.stderr).toContain('qa_fixtures: ../elsewhere is outside the repository.');
+    expect(outside.stderr).toContain('qa_fixtures: /etc is outside the repository.');
+    expect(outside.stderr).toContain('qa_fixtures: absent is not a folder of the checkout.');
+    symlinkSync('/etc/hostname', join(preflight.dir, 'fixtures', 'linked'));
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, qa).stderr).toContain('qa_fixtures: fixtures has no files.');
     writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');
     expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, qa).output).toEqual({ ready: true });
     expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });

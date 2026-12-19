@@ -87,7 +87,9 @@ the pull request whose commit broke it.
   documentation (`--help`, its README, the project's docs about it) whether it exits non-zero
   when it finds something. A tool that exits 0 either way counts as passed whatever it found, so
   wrap it: keep its output in a file, print it into the log, and fail on what it reports, such
-  as `R=$(mktemp) && pnpm -s check-rules > "$R" && cat "$R" && jq -e '(.violations | length) == 0' "$R" > /dev/null`.
+  as `R=$(mktemp) && trap 'rm -f "$R"' EXIT && pnpm -s check-rules > "$R" && cat "$R" && jq -e '.violations == [] and .failures == []' "$R" > /dev/null`.
+  Compare with the empty list, not a length: the wrapper must also fail when the tool printed
+  nothing, broken output or output without the field.
 - **Gates on the push.** Find what checks a push before it leaves, and read each one's script:
   git `pre-commit` and `pre-push` hooks (`git rev-parse --git-path hooks`, or the tool that installs
   them: husky, lefthook, pre-commit), and `PreToolUse` hooks on the shell tool in
@@ -96,7 +98,9 @@ the pull request whose commit broke it.
   `integration_command`, scoped to the change as the gate scopes it (wrapped as above when its
   tool exits 0 on findings), and name the kinds found in `publish_gates`, comma-separated:
   `git-pre-commit`, `git-pre-push`, `claude-pretooluse`, `codex-pretooluse`. A run refuses to
-  start when the repository has a gate this list does not name.
+  start when the repository has a gate this list does not name, or names gates while
+  `integration_command` is empty. Tell the user every such hook you found and what its script
+  checks, also one that turned out to stop nothing: the run sees only that a hook is there.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
@@ -126,12 +130,14 @@ the pull request whose commit broke it.
     `$NAME` of an environment variable, never its value: `Sign in at /login with $QA_EMAIL and
     $QA_PASSWORD. Sharing: $QA_EMAIL_2 and $QA_PASSWORD_2.` Tell the user to put the values in
     `<repo>/.archon/.env` (kept out of git: add it to `.git/info/exclude` unless ignored) or
-    `~/.archon/.env`; a run refuses to start while one is unset. Leave it out for an app with no
-    sign-in.
+    `~/.archon/.env`; a run refuses to start while one is unset. When the project shows no way to
+    sign in but the app has one, ask the user which variables hold a tester's account (names
+    only, never the values). Leave it out for an app with no sign-in.
   - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such
-    as the e2e suite's test PDFs, comma-separated, relative to the repository.
+    as the e2e suite's test PDFs, comma-separated, inside the repository. QA gives the tester
+    copies of the first 200 files, without hidden files and symbolic links.
   - `qa_seed_command`: the command that makes the data the scenarios need (accounts, shared
-    folders), when the e2e suite has one; it runs before each QA round.
+    folders), when the e2e suite has one; it runs before each QA round, for at most 5 minutes.
 - `qa_devices`: `desktop,mobile` when the project's docs require the mobile version to work (an
   emulated phone checks every scenario too); otherwise leave it out, and QA checks the desktop.
 - `review_bots`: the bots that review pull requests here, which delivery asks to review each

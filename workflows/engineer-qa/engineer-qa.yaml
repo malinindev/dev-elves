@@ -19,7 +19,8 @@ nodes:
     display: { label: "Start" }
     script: start
     runtime: bun
-    timeout: 600000
+    # The seed takes up to 5 minutes, and each app up to 5 more.
+    timeout: 1800000
     with:
       command: $INPUTS.qa_start_command
       ready_path: $INPUTS.qa_ready_path
