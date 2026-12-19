@@ -160,6 +160,21 @@ describe('a run that goes on from an earlier one', () => {
     gated.start('');
     expect(gated.check()).toMatchObject({ phase: 'validate', outcome: '', fixes: 3, gate_fixes: 0 });
 
+    // Code a gate refused, handed over as it was, is fixed before it is pushed again.
+    const unchanged = earlierRun();
+    newBuild(unchanged, 'done');
+    const refusal = join(unchanged.old, 'ship', 'refusal-1.md');
+    mkdirSync(join(unchanged.old, 'ship'), { recursive: true });
+    writeFileSync(refusal, 'src/a.ts:3 comment retells the code');
+    const refusedTree = unchanged.git('rev-parse', 'HEAD^{tree}');
+    writeJson(join(unchanged.old, 'check', 'state.json'), { phase: 'done', outcome: 'not-published', reason: 'gate', fixes: 3, gate_fixes: 2, refused_trees: [refusedTree], refusal, token: 't', applied: ['t'] });
+    unchanged.start('Also rename the helper.');
+    const check = unchanged.check();
+    expect(check).toMatchObject({ phase: 'fix', fix_origin: 'gate', gate_fixes: 1, fixes: 3 });
+    const findings = readFileSync(check.findings, 'utf8');
+    expect(findings).toContain(`It is in ${join(unchanged.artifacts, 'ship', 'refusal-1.md')}`);
+    expect(findings).toContain('Also rename the helper.');
+
     const reviewing = earlierRun();
     newBuild(reviewing, 'done');
     const loop = { key: 'check-fixes-1', scope: 'whole change', start: reviewing.base, goal: 'g', phase: 'review', round: 1, report: '', list: '', previous: '', code: null, profile: 'final', confirming: false, checks: '', before: '', fix_failures: 0, note: '' };
@@ -439,6 +454,18 @@ describe('the final check of a run from an earlier pack', () => {
     expect(kept('- **AE1 (desktop): FAIL**. The total is wrong.\n- **AE2 (desktop): BLOCKED**. Needs AE1.')).toBe(true);
   });
 
+  test('a validation a 0.10 run saved whose every QA check was blocked is not taken', () => {
+    const run = earlierRun();
+    newBuild(run, 'done');
+    const report = join(run.old, 'qa', 'report.md');
+    mkdirSync(join(run.old, 'qa'), { recursive: true });
+    writeFileSync(report, '# Blind QA\n\n- **AE1 (desktop): BLOCKED**. Upload refused.\n');
+    writeJson(join(run.old, 'check', 'saved.json'), { fingerprint: 'f', run: 'old', round: 1, outputs: { requirements: { items: [] }, qa: { ran: true, passed: false, report, problem: 'failed' } } });
+    writeJson(join(run.old, 'check', 'state.json'), { phase: 'done', outcome: 'failed', reason: 'push refused', fixes: 3, token: 't', applied: ['t'] });
+    run.start('');
+    expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+  });
+
   test('a round whose blind QA started and did not finish is not kept', () => {
     const run = earlierRun();
     oldBuild(run, false);
@@ -537,14 +564,16 @@ describe('the preflight of a run', () => {
     writeFileSync(join(preflight.dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const refused = preflight('true');
     expect(refused.output).toBeNull();
-    expect(refused.stderr).toContain('a claude-pretooluse hook (.claude/settings.json, PreToolUse), which publish_gates does not name');
-    expect(refused.stderr).toContain('a git-pre-push hook');
-    const named = { publish_gates: 'claude-pretooluse,git-pre-push' };
-    expect(preflight('true', {}, named).stderr).toContain('publish_gates names claude-pretooluse, git-pre-push, but integration_command is empty');
-    expect(preflight('true', {}, { ...named, integration_command: 'true' }).output).toEqual({ ready: true });
+    const id = `claude-pretooluse:${createHash('sha256').update('scripts/gate.sh').digest('hex').slice(0, 8)}`;
+    expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, PreToolUse: scripts/gate.sh)`);
+    expect(refused.stderr).toContain('does not name as git-pre-push');
+    expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).output).toEqual({ ready: true });
+    // A second hook of a kind already named is a gate of its own.
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
+    expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).stderr).toContain('PreToolUse: scripts/other.sh');
     const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' });
     expect(continued.output).toEqual({ ready: true });
-    expect(continued.stderr).toContain('Warning: The repository gates pushes with a claude-pretooluse hook');
+    expect(continued.stderr).toContain(`Warning: The repository gates pushes with a hook publish_gates does not name as ${id}`);
   });
 
   test('blind QA that cannot sign in or lacks its files refuses the run', () => {
@@ -558,6 +587,12 @@ describe('the preflight of a run', () => {
     expect(outside.stderr).toContain('qa_fixtures: ../elsewhere is outside the repository.');
     expect(outside.stderr).toContain('qa_fixtures: /etc is outside the repository.');
     expect(outside.stderr).toContain('qa_fixtures: absent is not a folder of the checkout.');
+    mkdirSync(join(preflight.dir, 'outside', 'pdf'), { recursive: true });
+    writeFileSync(join(preflight.dir, 'outside', 'pdf', 'x.pdf'), 'x');
+    symlinkSync(join(preflight.dir, 'outside'), join(preflight.dir, 'via-link'));
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: 'via-link/pdf' }).output).toEqual({ ready: true });
+    symlinkSync('/etc', join(preflight.dir, 'etc-link'));
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: 'etc-link/ssl' }).stderr).toContain('qa_fixtures: etc-link/ssl is outside the repository.');
     symlinkSync('/etc/hostname', join(preflight.dir, 'fixtures', 'linked'));
     expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, qa).stderr).toContain('qa_fixtures: fixtures has no files.');
     writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');

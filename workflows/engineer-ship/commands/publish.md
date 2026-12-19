@@ -69,7 +69,8 @@ or a hook of Claude Code or Codex that stops a push command. When one refuses:
 - Write its whole output, as it gave it, to `$ARTIFACTS_DIR/ship/refusal.md`, push nothing more,
   and return `status: refused`, naming the gate in `note`. Write no `prs.json`, even when some
   pull requests were opened before the refusal: the next publish finds them as a first publish
-  does and pushes to them.
+  does and pushes to them. Leave the checkout on the branch that holds all the commits (the top
+  of the stack), as it was before you pushed: the fix starts from there.
 
 ## Always
 

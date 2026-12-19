@@ -25,8 +25,8 @@ An upper-case name in it, such as `QA_PASSWORD`, is a secret: type that name exa
 see the value; answers show `<secret>QA_PASSWORD</secret>` in its place. Use the second account
 only where a scenario needs another person, such as sharing.
 
-Files you may add, one path per line (empty: none). A file under `scenarios/<ID>/` is the one that
-scenario names, written out in its `file` block:
+Files you may add, one path per line (empty: none). A file under `scenarios/<ID>/` is one that
+scenario names:
 
 $start.output.fixtures
 
@@ -34,10 +34,11 @@ Add a file the way a user does: open the app's file chooser (click its upload or
 then pass one of these paths to `browser_file_upload`. Never drop file data onto the page and
 never use any other file. A scenario that needs a kind of file none of these is: `blocked`.
 
-Before the scenarios, on each device: open the app and, when the scenarios need it, sign in and
-add one file. When that fails, the environment is broken, not the app under test: do not try the
-scenarios, mark every one `blocked`, and say in `summary` exactly what failed (the page, the
-message, the step).
+Before the scenarios, on each device: open the app and, when the scenarios need it, sign in. When
+that fails, the environment is broken, not the app under test: do not try the scenarios, mark
+every one `blocked`, and say in `summary` exactly what failed (the page, the message, the step).
+Adding a file is part of the scenarios, not of this check: a file the app refuses is what a
+scenario judges.
 
 For each scenario, in order, on each device:
 

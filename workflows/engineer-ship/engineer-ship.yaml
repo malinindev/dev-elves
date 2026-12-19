@@ -79,10 +79,27 @@ nodes:
         files: { type: array, items: { type: string } }
       required: [changed, files]
 
-  - id: babysit
-    display: { label: "CI and bot reviews" }
+  # A push a gate refused while the learnings were saved stops the delivery here: babysitting would
+  # push again, and the run fixes what the gate found first.
+  - id: refused
+    display: { label: "Push refused" }
     depends_on: [once, compound]
     trigger_rule: none_failed_min_one_success
+    runtime: bun
+    script: |
+      import { existsSync } from 'node:fs';
+      console.log(JSON.stringify({ refused: existsSync(`${process.env.ARTIFACTS_DIR}/ship/refusal.md`) }));
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        refused: { type: boolean }
+      required: [refused]
+
+  - id: babysit
+    display: { label: "CI and bot reviews" }
+    depends_on: [refused]
+    when: "$refused.output.refused == 'false'"
     command: babysit
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
@@ -105,7 +122,7 @@ nodes:
 
   - id: result
     display: { label: "Result" }
-    depends_on: [publish, once, compound, babysit]
+    depends_on: [publish, once, compound, refused, babysit]
     trigger_rule: all_done
     script: result
     runtime: bun

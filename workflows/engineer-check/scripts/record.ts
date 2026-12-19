@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { discardTo, type Move } from '../../.shared/build-state.ts';
-import { readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { gateFindings, readCheck, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap, startLoop } from '../../.shared/review-loop.ts';
 
@@ -70,6 +70,8 @@ if (phase === 'done' || state.applied.includes(state.token)) {
       state.fix_failures = 0;
       if (!gate) state.fixes += 1;
       addMoves(fixed.moves);
+      // New code gets its own retry of a validation that judges nothing.
+      if (head() !== state.fix_base) state.retries = 0;
       if (head() === state.fix_base) {
         // A fix that changed no code meets the same code again: one more validation, for what it may
         // have amended in the documents, and then what stays open is a remark, not another fix.
@@ -110,7 +112,6 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     const verdict = parse<Verdict>('verdict');
     const shipped = parse<Shipped>('shipped');
     if (shipped?.pr_urls.length) state.pr_urls = shipped.pr_urls;
-    if (shipped && shipped.status !== 'refused' && shipped.status !== 'failed') state.refused_tree = '';
     // What each delivery left unanswered (bot comments, bots that did not answer) stays open, also
     // when a later delivery follows: it requests no review a bot already had its rounds of. A
     // regression's residuals are its diagnosis, which goes to the fix.
@@ -124,7 +125,7 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     } else if (verdict.decision === 'stop') {
       done('failed', verdict.summary);
     } else if (shipped?.status === 'refused') {
-      state.refused_tree = tree();
+      state.refused_trees = [...new Set([...state.refused_trees, tree()])];
       state.refusal = shipped.problem;
       if (state.gate_fixes < MAX_GATE_FIXES) {
         state.gate_fixes += 1;
@@ -145,6 +146,7 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     } else if (shipped.moved && state.deliveries + 1 < MAX_DELIVERIES) {
       // Delivery changed the code (a fix for CI or a bot's comment): it is validated again.
       state.deliveries += 1;
+      state.retries = 0;
     } else if (shipped.problem && !shipped.moved && !state.redelivered) {
       // GitHub does not show what the delivery should have made: one more delivery, after a
       // validation that takes the last one of the same code.
@@ -160,22 +162,13 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   } else {
     refuse(`unknown phase ${phase}`);
   }
-  // A push the gate refused is never repeated with the same code: a gate may let a second push of
-  // the same commits through. A fix that could not change the code ends the run here.
-  if (state.phase === 'validate' && state.refused_tree && tree() === state.refused_tree) {
+  // Code a gate refused is never pushed again: a gate may let a second push of the same commits
+  // through. A fix that left the code as it was refused, now or earlier, ends the run here.
+  if (state.phase === 'validate' && state.refused_trees.includes(tree())) {
     done('not-published', `The fix of what a gate of the repository refused left the code as the gate refused it, so it is not pushed again. What the gate found: ${state.refusal}`);
   }
   writeCheck(state);
   emit({ finished: state.phase === 'done' });
-}
-
-/** The findings a fix gets for a push a gate of the repository refused: the gate's output. */
-function gateFindings(refusal: string): string {
-  const file = join(artifacts, 'check', `findings-${Date.now()}.md`);
-  mkdirSync(join(artifacts, 'check'), { recursive: true });
-  const output = existsSync(refusal) ? `It is in ${refusal}: read all of it.` : `It said:\n\n${refusal}`;
-  writeFileSync(file, `A gate of the repository (a git hook, or a hook of Claude Code or Codex on the push) refused the push of the pull requests, so nothing is published yet. Fix every finding it names, in the commits that wrote those lines, as the rules of this step say: each fix moves to the pull request of the commit it fixes. Fix each class of finding across the whole change, not only the lines named. A finding you judge wrong is kept only as the rules of this step say for a dispute. Never turn the gate off or get around it. ${output}\n`);
-  return file;
 }
 
 /** The findings a fix gets for a test CI found broken in a lower pull request of the stack. */

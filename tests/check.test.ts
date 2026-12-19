@@ -300,6 +300,40 @@ describe('the steps of the final check', () => {
     }
   });
 
+  test('code any earlier refusal named is never pushed again, also when a later fix goes back to it', () => {
+    const artifacts = setup();
+    const refused = { ...ready(), status: 'refused', pr_urls: [], problem: '/a/ship/refusal-1.md' };
+    const fix = { fixed: { status: 'complete', summary: 'fixed', blocker: '', moves: [] } };
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: refused });
+    pick(artifacts);
+    commit(artifacts, 'b');
+    record(artifacts, 'fix', fix);
+    writeJson(join(artifacts, 'check', 'state.json'), { ...state(artifacts), phase: 'validate', loop: { ...state(artifacts).loop, phase: 'done' } });
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: refused });
+    pick(artifacts);
+    git(artifacts, 'revert', '--no-edit', 'HEAD');
+    record(artifacts, 'fix', fix);
+    expect(state(artifacts)).toMatchObject({ phase: 'review' });
+    writeJson(join(artifacts, 'check', 'state.json'), { ...state(artifacts), phase: 'review', loop: { ...state(artifacts).loop, phase: 'done' } });
+    pick(artifacts);
+    record(artifacts, 'review', { reviewed: review(artifacts, 0) });
+    expect(state(artifacts)).toMatchObject({ phase: 'done', outcome: 'not-published' });
+  });
+
+  test('a validation that judged nothing gets its retry again once the code changes', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: 'QA could not start' } });
+    expect(pick(artifacts)).toMatchObject({ retries_left: false });
+    record(artifacts, 'validate', { verdict: { decision: 'fix', findings: '/f.md', summary: 'R1 not met' } });
+    pick(artifacts);
+    commit(artifacts, 'fix');
+    record(artifacts, 'fix', { fixed: { status: 'complete', summary: 'fixed', blocker: '', moves: [] } });
+    expect(state(artifacts)).toMatchObject({ retries: 0 });
+  });
+
   test('a delivery that could not publish fails', () => {
     const artifacts = setup();
     pick(artifacts);

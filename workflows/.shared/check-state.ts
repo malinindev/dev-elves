@@ -14,16 +14,17 @@ export type CheckState = {
   applied: string[];
   /** Fixes of validation findings so far, of the `check_rounds` the setting allows. */
   fixes: number;
-  /** Validations that judged nothing (a check that could not complete, blind QA that could carry out no scenario), and deliveries whose code moved. */
+  /** Validations of the same code that judged nothing (a check that could not complete, blind QA that could carry out no scenario); a change of the code starts it anew. */
   retries: number;
+  /** Deliveries whose code moved. */
   deliveries: number;
   /** Whether a delivery GitHub did not confirm was already made once more. */
   redelivered: boolean;
   /** Fixes of what a gate of the repository refused at the push, apart from `fixes`: without them nothing is published. */
   gate_fixes: number;
-  /** Whether the fix under way answers a gate's refusal, and the code tree the gate refused with its output; empty once published. */
+  /** Whether the fix under way answers a gate's refusal; every code tree a gate refused, never pushed again; the last refusal's output. */
   fix_origin: 'validation' | 'gate';
-  refused_tree: string;
+  refused_trees: string[];
   refusal: string;
   fix_failures: number;
   /** The findings file the next fix works from, and where its commits start. */
@@ -46,12 +47,22 @@ export const fixedMoves = (state: CheckState): FixedMoves => (state.fix_moves ==
 const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'check', 'state.json');
 
 export const checkStart = (): CheckState => ({
-  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, deliveries: 0, redelivered: false, gate_fixes: 0, fix_origin: 'validation', refused_tree: '', refusal: '', fix_failures: 0, findings: '', fix_base: '',
+  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, deliveries: 0, redelivered: false, gate_fixes: 0, fix_origin: 'validation', refused_trees: [], refusal: '', fix_failures: 0, findings: '', fix_base: '',
   fix_moves: null, loop: null, pr_urls: [], outcome: '', reason: '',
 });
 
 export function readCheck(): CheckState {
   return existsSync(file()) ? { ...checkStart(), ...(JSON.parse(readFileSync(file(), 'utf8')) as Partial<CheckState>) } : checkStart();
+}
+
+/** The findings a fix gets for a push a gate of the repository refused: the gate's output. */
+export function gateFindings(refusal: string): string {
+  const dir = join(process.env.ARTIFACTS_DIR ?? '', 'check');
+  const file = join(dir, `findings-${Date.now()}.md`);
+  mkdirSync(dir, { recursive: true });
+  const output = existsSync(refusal) ? `It is in ${refusal}: read all of it.` : `It said:\n\n${refusal}`;
+  writeFileSync(file, `A gate of the repository (a git hook, or a hook of Claude Code or Codex on the push) refused the push of the pull requests, so the change is not published as it is. Fix every finding it names, in the commits that wrote those lines, as the rules of this step say: each fix moves to the pull request of the commit it fixes. Fix each class of finding across the whole change, not only the lines named. A finding you judge wrong is kept only as the rules of this step say for a dispute. Never turn the gate off or get around it. ${output}\n`);
+  return file;
 }
 
 export function writeCheck(state: CheckState) {

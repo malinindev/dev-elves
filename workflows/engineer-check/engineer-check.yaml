@@ -380,14 +380,15 @@ nodes:
     script: |
       import { readFileSync } from 'node:fs';
       const nodes = JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')).nodes;
-      // The last round's QA decides: QA it ran, or QA it took from an earlier validation, whose
-      // hook may not have run yet. An earlier round's QA judged code that changed since.
+      // The last validation decides: QA it ran, or QA it took from an earlier validation, whose
+      // hook may not have run yet. An earlier validation's QA judged code that changed since.
       const round = n => n.loop_group_path?.at(-1)?.iteration ?? 0;
-      const qa = nodes
-        .filter(n => n.state === 'completed' && (n.node_id.endsWith('qa__finish') || (n.node_id.endsWith('.reuse') && n.output?.hit === true)))
-        .sort((a, b) => round(a) - round(b))
-        .at(-1);
-      const ran = qa?.node_id.endsWith('qa__finish') ? qa.output?.ran === true : qa ? JSON.parse(qa.output.saved).qa?.ran === true : false;
+      const done = nodes.filter(n => n.state === 'completed');
+      const last = Math.max(-1, ...done.filter(n => n.node_id.endsWith('.integrate')).map(round));
+      const inLast = suffix => done.find(n => round(n) === last && n.node_id.endsWith(suffix));
+      const reused = inLast('.reuse');
+      const ran = inLast('qa__finish')?.output?.ran === true ||
+        (reused?.output?.hit === true && JSON.parse(reused.output.saved).qa?.ran === true);
       console.log(JSON.stringify({ ran }));
     output_format:
       type: object

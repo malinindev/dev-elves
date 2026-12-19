@@ -17,9 +17,11 @@ Where things are:
   printed when it refused the push: `$ARTIFACTS_DIR/ship/refusal-*.md` (may be absent)
 - hook warnings: `$ARTIFACTS_DIR/hooks.log` (may be absent)
 
-When the final check's `outcome` is `not-published`, the run stopped before publishing: the outcome
-line says so, which gate refused, how many times the run fixed what it found, what is still
-refused (from the last refusal file), and the local branches that hold the code.
+When the final check's `outcome` is `not-published`, a gate kept the run's last code from GitHub:
+the outcome line says so, which gate refused, how many times the run fixed what it found, what is
+still refused (from the last refusal file), and the local branches that hold the code. Pull
+requests may be open from an earlier push (`gh pr list --head <branch> --state open` for each
+local branch): name them, and say that they lack the refused commits.
 
 Write `$ARTIFACTS_DIR/report.md`: the outcome in one line; the pull requests; what was built,
 unit by unit; how it was verified (checks, review loops, QA with the scenario results); every

@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
+import { SCENARIO_FILES } from '../../.shared/saved-validation.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
 type Scenario = { id: string; title: string; steps: string; files?: { name: string; content: string }[] };
@@ -60,14 +61,10 @@ function approved(plan: Extracted) {
   writeFileSync(join(artifacts, 'plan', 'slices.json'), JSON.stringify(slices, null, 2));
   writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
   writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(plan.scenarios.map(s => s.id)));
-  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(scenarioText).join('\n'));
+  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
+  const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
+  if (files.length) writeFileSync(join(artifacts, SCENARIO_FILES), JSON.stringify(files, null, 2));
   emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
-}
-
-/** A scenario as the tester reads it, with the files it adds written out in `file` blocks, which QA makes into files. */
-function scenarioText(s: Scenario): string {
-  const files = (s.files ?? []).map(f => `\n\`\`\`file ${f.name}\n${f.content.replace(/\n$/, '')}\n\`\`\`\n`).join('');
-  return `## ${s.id}: ${s.title}\n\n${s.steps}\n${files}`;
 }
 
 const fail = (reason: string) => emit({ status: 'blocked', reason, units: 0, stack: false, digest: '' });

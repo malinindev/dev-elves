@@ -87,20 +87,23 @@ the pull request whose commit broke it.
   documentation (`--help`, its README, the project's docs about it) whether it exits non-zero
   when it finds something. A tool that exits 0 either way counts as passed whatever it found, so
   wrap it: keep its output in a file, print it into the log, and fail on what it reports, such
-  as `R=$(mktemp) && trap 'rm -f "$R"' EXIT && pnpm -s check-rules > "$R" && cat "$R" && jq -e '.violations == [] and .failures == []' "$R" > /dev/null`.
-  Compare with the empty list, not a length: the wrapper must also fail when the tool printed
-  nothing, broken output or output without the field.
+  as `R=$(mktemp) && trap 'rm -f "$R"' EXIT && pnpm -s check-rules > "$R" && cat "$R" && jq -se 'length > 0 and all(.[]; .violations == [] and .failures == [])' "$R" > /dev/null`.
+  Compare with the empty list, not a length, and read the whole output (`-s`): the wrapper must
+  also fail when the tool printed nothing, broken output, output without the field, or several
+  reports of which only the last is clean.
 - **Gates on the push.** Find what checks a push before it leaves, and read each one's script:
   git `pre-commit` and `pre-push` hooks (`git rev-parse --git-path hooks`, or the tool that installs
   them: husky, lefthook, pre-commit), and `PreToolUse` hooks on the shell tool in
   `.claude/settings.json`, `.claude/settings.local.json` and `.codex/hooks.json`. A gate the run
   first meets at the push refuses it after hours of work, so put each gate's check into
   `integration_command`, scoped to the change as the gate scopes it (wrapped as above when its
-  tool exits 0 on findings), and name the kinds found in `publish_gates`, comma-separated:
-  `git-pre-commit`, `git-pre-push`, `claude-pretooluse`, `codex-pretooluse`. A run refuses to
-  start when the repository has a gate this list does not name, or names gates while
-  `integration_command` is empty. Tell the user every such hook you found and what its script
-  checks, also one that turned out to stop nothing: the run sees only that a hook is there.
+  tool exits 0 on findings), and name every hook in `publish_gates`, comma-separated, also one
+  whose script turned out to stop nothing: `git-pre-commit`, `git-pre-push`, and for each hook
+  command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
+  id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
+  (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`). A run refuses
+  to start while the repository has a hook this list does not name, and its message gives the id.
+  Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without

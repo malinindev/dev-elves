@@ -6,6 +6,7 @@
 // settings must name once /setup-repo folded their checks into integration_command, and checks
 // that blind QA can sign in and has its files.
 import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
@@ -92,7 +93,7 @@ export async function machineProblems(): Promise<string[]> {
   return problems;
 }
 
-type Hook = { matcher?: string };
+type Hook = { matcher?: string; hooks?: { command?: string }[] };
 /** Whether a hook entry runs before the agent's shell tool (`Bash` in Claude Code and Codex). */
 const onShell = (entry: Hook) => {
   if (!entry.matcher || entry.matcher === '*') return true;
@@ -103,36 +104,37 @@ const onShell = (entry: Hook) => {
   }
 };
 
-/** The gates a push from this checkout passes, by kind, each with where it is set. */
-export function publishGates(root = '.'): { kind: string; where: string }[] {
-  const gates: { kind: string; where: string }[] = [];
+type Gate = { id: string; where: string };
+/**
+ * The gates a push from this checkout passes, each with where it is set. A git hook is named by
+ * its kind (`git-pre-push`); a hook of Claude Code or Codex by its kind and its command, as the
+ * first 8 characters of the command's SHA-256 (`claude-pretooluse:1a2b3c4d`), so a second hook of
+ * the same kind, or a changed command, is a gate the settings do not cover yet.
+ */
+export function publishGates(root = '.'): Gate[] {
+  const gates: Gate[] = [];
   const hooks = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' }).stdout.trim();
   for (const hook of ['pre-commit', 'pre-push']) {
     const file = resolve(root, hooks, hook);
-    if (hooks && existsSync(file) && (statSync(file).mode & 0o111) !== 0) gates.push({ kind: `git-${hook}`, where: file });
+    if (hooks && existsSync(file) && (statSync(file).mode & 0o111) !== 0) gates.push({ id: `git-${hook}`, where: file });
   }
   const configs = [['claude-pretooluse', '.claude/settings.json'], ['claude-pretooluse', '.claude/settings.local.json'], ['codex-pretooluse', '.codex/hooks.json']];
   for (const [kind, file] of configs) {
     const path = resolve(root, file);
     const entries = existsSync(path) ? json<{ hooks?: { PreToolUse?: Hook[] } }>(readFileSync(path, 'utf8'), {}).hooks?.PreToolUse ?? [] : [];
-    if (entries.some(onShell)) gates.push({ kind, where: `${file}, PreToolUse` });
+    for (const command of entries.filter(onShell).flatMap(entry => (entry.hooks ?? []).map(h => h.command ?? ''))) {
+      gates.push({ id: `${kind}:${createHash('sha256').update(command).digest('hex').slice(0, 8)}`, where: `${file}, PreToolUse: ${command}` });
+    }
   }
   return gates;
 }
 
-/**
- * The gates the settings do not cover, one line each: a gate publish_gates does not name, or named
- * gates with no integration_command to hold their checks.
- */
-export function unlistedGates(listed: string, integration: string, root = '.'): string[] {
+/** The gates publish_gates does not name, one line each. */
+export function unlistedGates(listed: string, root = '.'): string[] {
   const named = listed.split(/[,\s]+/).filter(Boolean);
-  const unlisted = publishGates(root)
-    .filter(gate => !named.includes(gate.kind))
-    .map(gate => `The repository gates pushes with a ${gate.kind} hook (${gate.where}), which publish_gates does not name: run /setup-repo, which folds its check into integration_command, so the final check catches what it would refuse at the push.`);
-  const uncovered = named.length && !integration.trim()
-    ? [`publish_gates names ${named.join(', ')}, but integration_command is empty, so nothing checks before the push what the gates refuse: run /setup-repo.`]
-    : [];
-  return [...unlisted, ...uncovered];
+  return publishGates(root)
+    .filter(gate => !named.includes(gate.id))
+    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into integration_command, so the final check catches what it would refuse at the push.`);
 }
 
 /** What blind QA lacks to sign in and add files, one line each; nothing when QA is not set up. */
@@ -155,7 +157,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 if (import.meta.main) {
   const commands = [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
   const problems = [...(await machineProblems()), ...qaProblems()];
-  const gates = unlistedGates(input('publish_gates'), input('integration_command'));
+  const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {
     const failing = await failingChecks(commands);

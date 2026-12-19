@@ -12,12 +12,15 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
-import { CONFIG_DIR_FILE, MCP_FILE, PIDS_FILE, stopApp } from '../../.shared/qa-app.ts';
+import { CONFIG_DIR_FILE, CONFIG_DIR_PREFIX, MCP_FILE, PIDS_FILE, RUNTIME_DIR, stopApp } from '../../.shared/qa-app.ts';
 import { fixtureFiles, loginSecrets, loginText } from '../../.shared/qa-env.ts';
+import { SCENARIO_FILES } from '../../.shared/saved-validation.ts';
 
 type App = { name: string; paths: string[]; start: string; ready: string };
 
 const READY_TIMEOUT_MS = 5 * 60_000;
+// The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
+const DEADLINE = Date.now() + 25 * 60_000;
 const dir = join(process.env.ARTIFACTS_DIR ?? '', 'qa');
 
 function freePort(): Promise<number> {
@@ -65,10 +68,10 @@ function appsForChange(apps: App[]): App[] {
   return touched.length ? touched : apps;
 }
 
-async function startApp(app: App, guard: string): Promise<{ url: string } | { error: string }> {
+async function startApp(app: App, guard: string, deadline: number, redacted: (text: string) => string): Promise<{ url: string } | { error: string }> {
   const port = await freePort();
   const url = `http://localhost:${port}`;
-  const logFile = join(dir, `app-${app.name}.log`);
+  const logFile = join(RUNTIME_DIR(), `app-${app.name}.log`);
   const log = openSync(logFile, 'a');
   // In the run's environment, as the project's checks run (.shared/run-checks.ts).
   const child = spawn(guard, ['--kill-after=30s', '2h', 'bash', '-c', app.start], {
@@ -80,15 +83,15 @@ async function startApp(app: App, guard: string): Promise<{ url: string } | { er
   appendFileSync(PIDS_FILE(), `${child.pid}\n`);
 
   const ready = `${url}${app.ready}`;
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
+  const until = Math.min(Date.now() + READY_TIMEOUT_MS, deadline);
+  while (Date.now() < until) {
     try {
-      if ((await fetch(ready)).status < 500) return { url };
+      if ((await fetch(ready, { signal: AbortSignal.timeout(Math.max(1000, Math.min(10_000, until - Date.now()))) })).status < 500) return { url };
     } catch {
       await Bun.sleep(1000);
     }
   }
-  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${readFileSync(logFile, 'utf8').slice(-3000)}` };
+  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s, or before the QA start step ran out of time. Its log ends with:\n${redacted(readFileSync(logFile, 'utf8').slice(-3000))}` };
 }
 
 /**
@@ -121,18 +124,21 @@ function stageFixtures(fixtures: string[], files: string): string[] {
 }
 
 /**
- * Writes the files the scenarios add, from their `file` blocks, to `<files>/scenarios/<ID>/`;
- * returns their paths. A block's name is a file name only, never a path.
+ * Writes the text files the scenarios add, exactly as the plan gives them, to
+ * `<files>/scenarios/<ID>/<name>`; returns their paths. A name is a file name only, never a path,
+ * and a scenario's second file of the same name is left out.
  */
-function stageScenarioFiles(scenarios: string, files: string): string[] {
-  return scenarios.split(/^(?=## )/m).flatMap(section => {
-    const id = /^## ([^:\n]+):/.exec(section)?.[1].trim().replace(/[^\w.-]/g, '_') ?? '';
-    return id ? [...section.matchAll(/^```file ([^\n]+)\n([\s\S]*?)^```$/gm)].map(([, name, content]) => {
-      const file = join(files, 'scenarios', id, basename(name.trim()).replace(/^\.+/, '') || 'file');
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, content);
-      return file;
-    }) : [];
+function stageScenarioFiles(files: string): string[] {
+  const listed = join(process.env.ARTIFACTS_DIR ?? '', SCENARIO_FILES);
+  if (!existsSync(listed)) return [];
+  const written = new Set<string>();
+  return (JSON.parse(readFileSync(listed, 'utf8')) as { scenario: string; name: string; content: string }[]).flatMap(f => {
+    const file = join(files, 'scenarios', f.scenario.replace(/[^\w.-]/g, '_'), basename(f.name.trim()).replace(/^\.+/, '') || 'file');
+    if (written.has(file)) return [];
+    written.add(file);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, f.content);
+    return [file];
   });
 }
 
@@ -171,17 +177,18 @@ async function start() {
     for (const file of earlier) renameSync(join(dir, file), join(aside, file));
   }
   stopApp();
+  mkdirSync(RUNTIME_DIR(), { recursive: true });
   // The data the scenarios need, made again each round, so a retry starts from a known state.
   const seed = input('seed').trim();
   if (seed) {
     const seeded = spawnSync(guard, ['--kill-after=30s', '5m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     const log = redact(`${seeded.stdout ?? ''}${seeded.stderr ?? ''}`, secrets);
-    writeFileSync(join(dir, 'seed.log'), log);
+    writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
     if (seeded.status !== 0) return fail('environment', `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}`);
   }
   const running: string[] = [];
   for (const app of appsForChange(apps)) {
-    const started = await startApp(app, guard);
+    const started = await startApp(app, guard, DEADLINE, text => redact(text, secrets));
     if ('error' in started) {
       stopApp();
       return fail('app-failed', started.error);
@@ -190,12 +197,14 @@ async function start() {
   }
 
   const files = join(dir, 'files');
-  const staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(scenarios, files)];
+  const staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files)];
   // The browser's config holds the sign-in secrets: the tester types a name, the browser fills in
   // the value, and its answers show the name instead. The config lives outside the artifacts and
   // the files the browser may upload, readable by the owner alone, and the stop step deletes it.
-  const configDir = mkdtempSync(join(tmpdir(), 'ew-qa-'));
+  const configDir = mkdtempSync(join(tmpdir(), CONFIG_DIR_PREFIX));
   writeFileSync(CONFIG_DIR_FILE(), configDir);
+  // Gone after two hours, as the apps are, even when the run is cancelled before the stop step.
+  spawn('sh', ['-c', 'sleep 7200; rm -f "$1/playwright.json"; rmdir "$1"', 'sh', configDir], { detached: true, stdio: 'ignore' }).unref();
   const config = join(configDir, 'playwright.json');
   const servers = browsers(devices, mcp, config, files);
   writeFileSync(config, JSON.stringify({

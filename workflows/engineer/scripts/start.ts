@@ -9,11 +9,11 @@
 // stays reviewed, and a validation of the same code is taken. The person's note goes to the work
 // still ahead: the next unit, the review loop under way, or a fix of the final check.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
-import { checkStart, readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { checkStart, gateFindings, readCheck, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { startLoop } from '../../.shared/review-loop.ts';
@@ -190,10 +190,8 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
     if (qa?.ran === true && qaRounds.some(q => q > r)) continue;
     // Blind QA that started in this round and did not finish is no validation of it.
     if (!qa && qaRounds.includes(r)) continue;
-    // Nor is QA this machine could not run, or a UI change's round with no QA at all.
-    if (qa && ['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem ?? '')) continue;
-    // Before pack 0.11 a round whose every check was blocked counted as failed QA.
-    if (qa?.problem === 'failed' && allBlocked(qa.report ?? '')) continue;
+    // Nor is QA that could not run, or a UI change's round with no QA at all.
+    if (qa && !qaJudged(qa)) continue;
     if (!qa && ui) continue;
     const saved: Saved = { fingerprint: recorded, run: basename(adopted), round: r, outputs: { requirements: done('requirements', r), qa } };
     writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
@@ -201,11 +199,15 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
   }
 }
 
-/** Whether every check of a QA report was blocked, which is a broken environment, not a result. */
-function allBlocked(report: string): boolean {
-  if (!report || !existsSync(report)) return false;
-  const statuses = [...readFileSync(report, 'utf8').matchAll(/^- \*\*[^*]+: ([A-Z ]+)\*\*/gm)].map(match => match[1]);
-  return statuses.length > 0 && statuses.every(status => status === 'BLOCKED');
+/**
+ * Whether blind QA judged the change: not when this machine could not run it, nor when every check
+ * was blocked, which before pack 0.11 counted as failed QA; its own report is all that tells.
+ */
+function qaJudged(qa: { problem?: string; report?: string }): boolean {
+  if (['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem ?? '')) return false;
+  if (qa.problem !== 'failed' || !qa.report || !existsSync(qa.report)) return true;
+  const statuses = [...readFileSync(qa.report, 'utf8').matchAll(/^- \*\*[^*]+: ([A-Z ]+)\*\*/gm)].map(match => match[1]);
+  return !(statuses.length > 0 && statuses.every(status => status === 'BLOCKED'));
 }
 
 /** Takes over the adopted run's plan, research, build and final check, and gives the note to the work ahead. */
@@ -220,6 +222,10 @@ function adopt(note: string) {
     const file = join(artifacts, name);
     if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(adopted, artifacts));
   }
+  // A validation an earlier run saved is taken only if its QA judged the change.
+  const saved = savedFile(artifacts);
+  const savedQa = existsSync(saved) ? (JSON.parse(readFileSync(saved, 'utf8')) as Saved).outputs.qa : null;
+  if (savedQa && !qaJudged(savedQa)) rmSync(saved);
   // A published run goes on from its top pull request's branch, at GitHub's copy: delivery may
   // have pushed fixes there that the branch Archon hands over does not have.
   const prsFile = join(artifacts, 'ship', 'prs.json');
@@ -265,6 +271,10 @@ function adopt(note: string) {
   // A final check that failed to deliver, or that a gate kept from publishing, goes on from its last
   // validation, with its gate fixes anew.
   if (check.phase === 'done' && (check.outcome === 'failed' || check.outcome === 'not-published')) Object.assign(check, { phase: 'validate', outcome: '', reason: '', gate_fixes: 0 });
+  // Code a gate refused is fixed before it is validated and pushed again.
+  if (check.phase === 'validate' && check.refused_trees.includes(git('rev-parse', 'HEAD^{tree}'))) {
+    Object.assign(check, { phase: 'fix', findings: gateFindings(check.refusal), fix_base: '', fix_origin: 'gate', gate_fixes: 1 });
+  }
   if (note) noteToCheck(check, note);
   writeCheck(check);
 }

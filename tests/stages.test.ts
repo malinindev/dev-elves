@@ -46,7 +46,8 @@ describe('plan result', () => {
   test('a scenario carries the text files it adds, which QA makes into files', () => {
     const scenarios = [{ id: 'AE2', title: 'bad line', steps: 'Import bad-line.csv. See an error.', files: [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }] }];
     const { artifacts } = run('small', 'auto', plan([], undefined, scenarios));
-    expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toBe('## AE2: bad line\n\nImport bad-line.csv. See an error.\n\n```file bad-line.csv\nitem,amount\nPizza;24\n```\n');
+    expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toBe('## AE2: bad line\n\nImport bad-line.csv. See an error.\n');
+    expect(JSON.parse(readFileSync(join(artifacts, 'qa', 'scenario-files.json'), 'utf8'))).toEqual([{ scenario: 'AE2', name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }]);
   });
   test('a large plan ships as a stack', () => {
     expect(run('large', 'auto').result).toMatchObject({ stack: true });
@@ -512,7 +513,7 @@ describe('blind QA result', () => {
 });
 
 describe('blind QA start', () => {
-  function start(inputs: Record<string, string>, env: Record<string, string> = {}, scenarios = '## AE1: a\n\nsteps\n') {
+  function start(inputs: Record<string, string>, env: Record<string, string> = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles: unknown[] = []) {
     const dir = scratch();
     execFileSync('git', ['init', '-q'], { cwd: dir });
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
@@ -520,6 +521,7 @@ describe('blind QA start', () => {
     const artifacts = join(dir, 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    if (scenarioFiles.length) writeFileSync(join(artifacts, 'qa', 'scenario-files.json'), JSON.stringify(scenarioFiles));
     mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
     writeFileSync(join(dir, 'fixtures', 'pdf', 'one.pdf'), 'pdf');
     const bin = join(dir, 'bin');
@@ -539,9 +541,9 @@ describe('blind QA start', () => {
     expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(files, 'fixtures', 'pdf', 'one.pdf') });
     expect(readFileSync(join(files, 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
-    expect(readFileSync(join(result.artifacts, 'qa', 'seed.log'), 'utf8')).toBe('as <secret QA_EMAIL>\n');
+    expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('as <secret QA_EMAIL>\n');
     // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
-    const configDir = readFileSync(join(result.artifacts, 'qa', 'browser-config'), 'utf8').trim();
+    const configDir = readFileSync(join(result.artifacts, 'qa-runtime', 'browser-config'), 'utf8').trim();
     expect(configDir.startsWith(result.artifacts)).toBe(false);
     const config = join(configDir, 'playwright.json');
     expect(JSON.parse(readFileSync(config, 'utf8')).secrets).toEqual({ QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
@@ -553,11 +555,27 @@ describe('blind QA start', () => {
     result.stop();
     expect(existsSync(configDir)).toBe(false);
   });
-  test('the files a scenario writes out are files the tester may add, a name never a path', () => {
-    const result = start({}, {}, '## AE2: bad line\n\nImport bad-line.csv.\n\n```file bad-line.csv\nitem,amount\nPizza;24\n```\n\n## AE5: markup\n\n```file ../../escape.csv\n<b>x</b>,5\n```\n');
+  test('the stop step removes only a browser config folder of its own', () => {
+    const result = start({});
+    const elsewhere = scratch();
+    writeFileSync(join(elsewhere, 'keep'), 'x');
+    writeFileSync(join(result.artifacts, 'qa-runtime', 'browser-config'), elsewhere);
+    result.stop();
+    expect(existsSync(join(elsewhere, 'keep'))).toBe(true);
+  });
+  test('the files the scenarios add are files the tester may add, exactly as given, a name never a path', () => {
+    const contents = ['item,amount\nPizza;24', '', '## Notes: not a scenario\n```\n'];
+    const listed = [
+      { scenario: 'AE2', name: 'bad-line.csv', content: contents[0] },
+      { scenario: 'AE2', name: 'empty.csv', content: contents[1] },
+      { scenario: 'AE5', name: '../../escape.md', content: contents[2] },
+      { scenario: 'AE5', name: 'escape.md', content: 'second of the same name' },
+    ];
+    const result = start({}, {}, '## AE2: bad line\n\nsteps\n', listed);
     const files = join(result.artifacts, 'qa', 'files', 'scenarios');
-    expect(String(result.output?.fixtures).split('\n')).toEqual([join(files, 'AE2', 'bad-line.csv'), join(files, 'AE5', 'escape.csv')]);
-    expect(readFileSync(join(files, 'AE2', 'bad-line.csv'), 'utf8')).toBe('item,amount\nPizza;24\n');
+    const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', 'empty.csv'), join(files, 'AE5', 'escape.md')];
+    expect(String(result.output?.fixtures).split('\n')).toEqual(staged);
+    expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);
     result.stop();
   });
   test('a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment\'s fault', () => {

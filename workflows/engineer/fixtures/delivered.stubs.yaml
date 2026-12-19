@@ -31,6 +31,7 @@ ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], 
 ship__evidence: { attached: 0, error: "" }
 ship__once: { first: true }
 ship__compound: { changed: false, files: [] }
+ship__refused: { refused: false }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
 ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
 apply: { finished: true }
