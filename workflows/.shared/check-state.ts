@@ -3,7 +3,8 @@
 // CI found; `review` runs revmux's "fix until clean" loop over the commits of that fix, after which
 // the change is validated again. A file in the run's artifacts, written atomically; like the
 // build's, each iteration gets a token at `pick` and `record` applies it once.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Move } from './build-state.ts';
 import type { Loop } from './review-loop.ts';
@@ -71,6 +72,21 @@ export function addRefusal(refusal: Refusal) {
   mkdirSync(dirname(refusalsFile()), { recursive: true });
   writeFileSync(`${refusalsFile()}.tmp`, JSON.stringify([...refusals(), refusal], null, 2));
   renameSync(`${refusalsFile()}.tmp`, refusalsFile());
+}
+/**
+ * Records the refusal a delivery step saved in `ship/refusal.md` against the code checked out now,
+ * keeping the gate's output under a name of its own; without that file, the note stands for it.
+ * The file goes only once the refusal is on record, so a run stopped in between records it again.
+ */
+export function recordRefusal(note: string): string {
+  const ship = join(process.env.ARTIFACTS_DIR ?? '', 'ship');
+  const saved = join(ship, 'refusal.md');
+  const kept = join(ship, `refusal-${Date.now()}.md`);
+  if (existsSync(saved)) copyFileSync(saved, kept);
+  const output = existsSync(kept) ? kept : note;
+  addRefusal({ tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(), refusal: output });
+  rmSync(saved, { force: true });
+  return output;
 }
 /** The gate's output for the code tree it refused, or an empty string when it refused none. */
 export const refusalOf = (tree: string) => refusals().filter(r => r.tree === tree).at(-1)?.refusal ?? '';

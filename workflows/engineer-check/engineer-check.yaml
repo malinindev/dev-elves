@@ -388,8 +388,10 @@ nodes:
       const last = Math.max(-1, ...done.filter(n => n.node_id.endsWith('.integrate')).map(round));
       const inLast = suffix => done.find(n => round(n) === last && n.node_id.endsWith(suffix));
       const reused = inLast('.reuse');
-      const ran = inLast('qa__finish')?.output?.ran === true ||
-        (reused?.output?.hit === true && JSON.parse(reused.output.saved).qa?.ran === true);
+      // QA counts only for code that passed the checks in a clean checkout, as the verdict judges it.
+      const judged = inLast('.integrate')?.output?.passed === true && inLast('.snapshot')?.output?.clean === true;
+      const ran = judged && (inLast('qa__finish')?.output?.ran === true ||
+        (reused?.output?.hit === true && JSON.parse(reused.output.saved).qa?.ran === true));
       console.log(JSON.stringify({ ran }));
     output_format:
       type: object

@@ -177,6 +177,19 @@ describe('a run that goes on from an earlier one', () => {
     expect(findings).toContain(`It is in ${join(unchanged.artifacts, 'ship', 'refusal-1.md')}`);
     expect(findings).toContain('Also rename the helper.');
 
+    // Stopped after the publisher saved the gate's output and before delivery recorded it.
+    const pending = earlierRun();
+    newBuild(pending, 'done');
+    mkdirSync(join(pending.old, 'ship'), { recursive: true });
+    writeFileSync(join(pending.old, 'ship', 'refusal.md'), 'src/b.ts:1 retells the code');
+    writeJson(join(pending.old, 'check', 'state.json'), { phase: 'validate', fixes: 1, retried: 'f1', token: 't', applied: [] });
+    pending.start('');
+    const recorded = JSON.parse(readFileSync(join(pending.artifacts, 'ship', 'refused.json'), 'utf8')) as { tree: string; refusal: string }[];
+    expect(recorded).toEqual([{ tree: pending.git('rev-parse', 'HEAD^{tree}'), refusal: expect.stringMatching(/ship\/refusal-\d+\.md$/) }]);
+    expect(readFileSync(recorded[0].refusal, 'utf8')).toBe('src/b.ts:1 retells the code');
+    expect(existsSync(join(pending.artifacts, 'ship', 'refusal.md'))).toBe(false);
+    expect(pending.check()).toMatchObject({ phase: 'fix', fix_origin: 'gate', gate_fixes: 1, retried: '' });
+
     const reviewing = earlierRun();
     newBuild(reviewing, 'done');
     const loop = { key: 'check-fixes-1', scope: 'whole change', start: reviewing.base, goal: 'g', phase: 'review', round: 1, report: '', list: '', previous: '', code: null, profile: 'final', confirming: false, checks: '', before: '', fix_failures: 0, note: '' };
@@ -573,6 +586,14 @@ describe('the preflight of a run', () => {
     // A second hook of a kind already named is a gate of its own.
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
     expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).stderr).toContain('PreToolUse: scripts/other.sh');
+    // A hook with no command is named by its settings, which the message does not show: they may hold a token.
+    const http = { type: 'http', url: 'https://gate.example/check', headers: { Authorization: 'Bearer s3cret' } };
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [http] }] } });
+    const httpId = `claude-pretooluse:${createHash('sha256').update(JSON.stringify(http)).digest('hex').slice(0, 8)}`;
+    const unnamed = preflight('true', {}, { publish_gates: 'git-pre-push' }).stderr;
+    expect(unnamed).toContain(`as ${httpId} (.claude/settings.json, PreToolUse: a http hook)`);
+    expect(unnamed).not.toContain('s3cret');
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }] } });
     const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' });
     expect(continued.output).toEqual({ ready: true });
     expect(continued.stderr).toContain(`Warning: The repository gates pushes with a hook publish_gates does not name as ${id}`);

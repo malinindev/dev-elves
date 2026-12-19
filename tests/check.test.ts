@@ -133,6 +133,8 @@ describe('validation gates for UI changes', () => {
     const again = verdict({ ui: true, qa: environment, retried: 'f1' });
     expect(again.output).toMatchObject({ decision: 'accept', summary: 'Validated, with open remarks.' });
     expect(remarks(again.artifacts)).toEqual([expect.stringContaining('It ran again with its apps and data made again')]);
+    // Kept, so a redelivery of the same code takes it instead of running QA a third time.
+    expect(existsSync(join(again.artifacts, 'check', 'saved.json'))).toBe(true);
   });
   test('an unmet requirement is fixed before QA that could not run is tried again', () => {
     const qa = { ran: false, passed: false, report: 'r', problem: 'environment' };

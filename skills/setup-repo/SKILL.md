@@ -101,7 +101,8 @@ the pull request whose commit broke it.
   whose script turned out to stop nothing: `git-pre-commit`, `git-pre-push`, and for each hook
   command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
   id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
-  (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`). A run refuses
+  (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`); for a hook with
+  no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. A run refuses
   to start while the repository has a hook this list does not name, and its message gives the id.
   Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:

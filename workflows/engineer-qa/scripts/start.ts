@@ -149,6 +149,8 @@ function stageScenarioFiles(files: string): string[] {
 const redact = (text: string, secrets: Record<string, string>) => Object.entries(secrets).reduce((out, [name, value]) => out.replaceAll(value, `<secret ${name}>`), text);
 
 async function start() {
+  // Until this round tests the code, no recording here is evidence of it.
+  rmSync(join(dir, 'tested-tree'), { force: true });
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
   const fail = (problem: string, error: string) => emit({ apps: '', devices: '', scenarios, login: '', fixtures: '', problem, error });
   const apps = configuredApps();

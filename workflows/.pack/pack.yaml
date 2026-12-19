@@ -62,7 +62,8 @@ inputs:
       The gates on the way to a push that /setup-repo found and folded into integration_command,
       so the final check catches what they would refuse: git-pre-commit, git-pre-push, and each
       hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
-      codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256. A run refuses
+      codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's compact JSON for a hook
+      with no command). A run refuses
       to start when the repository has a gate this list does not name, and names the id. A push a
       gate refuses anyway is fixed and published again.
 

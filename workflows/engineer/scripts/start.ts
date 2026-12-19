@@ -13,7 +13,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
-import { checkStart, gateFindings, readCheck, refusalOf, writeCheck } from '../../.shared/check-state.ts';
+import { checkStart, gateFindings, readCheck, recordRefusal, refusalOf, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { startLoop } from '../../.shared/review-loop.ts';
@@ -244,6 +244,8 @@ function adopt(note: string) {
     const moved = fetched && (rewritten || spawnSync('git', ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']).status === 0);
     if (!moved) refuse(`Run ${basename(adopted)} published its pull requests, but the checkout cannot go to the top one's branch ${top} at GitHub's copy. Switch the checkout to it (\`git switch ${top}\`), bring it up to date, and adopt the run again.`);
   }
+  // A refusal a delivery step saved before the run stopped is recorded now, against the code it refused.
+  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate of the repository refused the push.');
   if (!exists()) return;
   const stored = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as { blocked?: string; loops?: unknown };
   const fromOldPack = !stored.loops;
@@ -268,6 +270,8 @@ function adopt(note: string) {
   write(state);
   if (fromOldPack) adoptOldCheck();
   const check = readCheck();
+  // The person who continued the run may have fixed what kept blind QA from running: it gets its retry again.
+  check.retried = '';
   const lost = unrecordedMoves('check__rounds', ['fix-findings', 'fix-round'], 'apply');
   if (lost.length) check.fix_moves = [...(check.fix_moves ?? []), ...lost];
   // A final check that failed to deliver, or that a gate kept from publishing, goes on from its last

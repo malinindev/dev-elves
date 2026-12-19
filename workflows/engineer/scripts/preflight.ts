@@ -122,9 +122,12 @@ export function publishGates(root = '.'): Gate[] {
   for (const [kind, file] of configs) {
     const path = resolve(root, file);
     const entries = existsSync(path) ? json<{ hooks?: { PreToolUse?: Hook[] } }>(readFileSync(path, 'utf8'), {}).hooks?.PreToolUse ?? [] : [];
-    // A hook that runs no command (one that calls a URL, say) is named by all it is set with.
-    for (const command of entries.filter(onShell).flatMap(entry => (entry.hooks ?? []).map(h => (typeof h.command === 'string' ? h.command : JSON.stringify(h))))) {
-      gates.push({ id: `${kind}:${createHash('sha256').update(command).digest('hex').slice(0, 8)}`, where: `${file}, PreToolUse: ${command}` });
+    // A hook that runs no command (one that calls a URL, say) is named by all it is set with, and
+    // shown by its type alone: its settings may hold a token.
+    for (const hook of entries.filter(onShell).flatMap(entry => entry.hooks ?? [])) {
+      const command = typeof hook.command === 'string' ? hook.command : '';
+      const id = createHash('sha256').update(command || JSON.stringify(hook)).digest('hex').slice(0, 8);
+      gates.push({ id: `${kind}:${id}`, where: `${file}, PreToolUse: ${command || `a ${String(hook.type ?? 'command-less')} hook`}` });
     }
   }
   return gates;

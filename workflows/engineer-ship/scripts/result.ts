@@ -9,10 +9,10 @@
 // A push a gate of the repository refused, at any step, is `refused`, with the gate's output for
 // the fix.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { addRefusal } from '../../.shared/check-state.ts';
+import { recordRefusal } from '../../.shared/check-state.ts';
 
 type Pr = { url: string; base: string; head: string };
 type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
@@ -121,13 +121,8 @@ function refusal(): string {
   // The checkout goes back to the top of the stack, which holds all the commits: babysitting may
   // have left it on a lower pull request's branch. The fix starts from there.
   const top = prs.at(-1)?.head;
-  if (top) git('checkout', '--quiet', top);
-  const saved = join(artifacts, 'ship', 'refusal.md');
-  const kept = join(artifacts, 'ship', `refusal-${Date.now()}.md`);
-  if (existsSync(saved)) renameSync(saved, kept);
-  const output = existsSync(kept) ? kept : `A gate of the repository refused the push: ${published.note}`;
-  addRefusal({ tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(), refusal: output });
-  return output;
+  if (top && git('checkout', '--quiet', top).status !== 0) throw new Error(`A gate refused the push, and the checkout cannot go back to the top branch ${top}: ${git('status', '--short').stdout}`);
+  return recordRefusal(`A gate of the repository refused the push: ${published.note}`);
 }
 
 let status = 'ready';

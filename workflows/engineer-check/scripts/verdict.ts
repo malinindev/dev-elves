@@ -89,8 +89,10 @@ function judge(): { fix: string[]; open: string[]; again: string; environment: s
 
 const { fix, open, again, environment } = judge();
 // A fresh validation of clean, checked code is kept for a later round that judges the same code;
-// one whose blind QA could not run on this machine is not, so a later round runs it.
-const qaRan = !ui || !qa || !['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem);
+// one whose blind QA could not run on this machine is not, so a later round runs it. QA the
+// environment kept from running after its retry is kept too: a redelivery of the same code does
+// not run it a third time.
+const qaRan = !ui || !qa || !['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem) || Boolean(environment && !retriesLeft);
 if (!saved && !again && integrate.passed && snapshot.clean && requirements && qaRan) {
   const record: Saved = { fingerprint: input('fingerprint'), run: runId(), round: 0, outputs: { requirements, qa } };
   writeFileSync(savedFile(artifacts), JSON.stringify(record, null, 2));

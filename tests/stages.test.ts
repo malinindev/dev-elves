@@ -509,6 +509,9 @@ describe('blind QA result', () => {
     expect(output).toMatchObject({ ran: false, passed: false, problem: 'environment' });
     expect(readFileSync(String(output?.report), 'utf8')).toContain('QA could not carry out any scenario in this environment');
     expect(finish([blocked('AE1'), { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+    // An answer with no check at all, or only checks of no expected scenario, judged nothing either.
+    expect(finish([], undefined, [], [])).toMatchObject({ ran: false, problem: 'environment' });
+    expect(finish([{ id: 'X', device: 'desktop', status: 'fail', observed: '' }], undefined, [], [])).toMatchObject({ ran: false, problem: 'environment' });
   });
 });
 

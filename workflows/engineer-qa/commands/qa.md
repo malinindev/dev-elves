@@ -22,7 +22,9 @@ $start.output.login
 
 An upper-case name in it, such as `QA_PASSWORD`, is a secret: type that name exactly as the text
 (`browser_type`, or a field of `browser_fill_form`), and the browser fills in its value. You never
-see the value; answers show `<secret>QA_PASSWORD</secret>` in its place. Use the second account
+see the value; answers show `<secret>QA_PASSWORD</secret>` in its place. The video and screenshots
+show the screen as it is and go to the pull request: never make a password visible (no "show
+password" button), and type a secret only into the field it is for. Use the second account
 only where a scenario needs another person, such as sharing.
 
 Files you may add, one path per line (empty: none). A file under `scenarios/<ID>/` is one that
