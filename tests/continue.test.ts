@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
@@ -65,7 +65,35 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
   }
   const env = { ARCHON_CLI_COMMAND: JSON.stringify([join(bin, 'archon')]), PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude'), ADOPTED_RUN_DIR: old };
   const start = (task: string) => runScript('engineer/scripts/start.ts', { spec: 'null', task }, { artifacts: join(dir, 'artifacts'), cwd: dir, env });
-  return { artifacts: join(dir, 'artifacts'), base, start };
+  return { artifacts: join(dir, 'artifacts'), base, work, old, dir, start };
+}
+
+/** The node outcomes Archon wrote for a run whose final checks ran `rounds` rounds and stopped at the verdict. */
+function validated(old: string, sha: string, options: { contradictions?: boolean; judged?: boolean; reused?: boolean } = {}) {
+  const node = (id: string, output: unknown, round = 1, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
+  const nodes = [
+    node('integrate', { ran: true, passed: false, log: '/old.log' }, 1),
+    node('integrate', { ran: true, passed: true, log: '/l.log' }, 2),
+    node('snapshot', { sha, clean: true, problems: '' }, 2),
+    node('fix', { status: 'complete', summary: 'fixed', blocker: '' }, 2),
+    ...(options.reused
+      ? [node('reuse', { hit: true, saved: '{}', note: '' }, 2)]
+      : [
+          node('code-review', { complete: true, clean: true, blocking: 0, report: '/r.md' }, 2),
+          node('requirements', { items: [{ id: 'R1', status: 'met', evidence: 'x' }] }, 2),
+          node('tests', { problems: [] }, 2),
+          node('qa__finish', { ran: true, passed: true, report: '/qa.md', problem: '' }, 2),
+          node('consolidate', { decision: 'accept', contradictions: Boolean(options.contradictions), findings: '', summary: 'fine' }, 2),
+          node('judge', options.judged ? { decision: 'accept', findings: '', summary: 'judged' } : null, 2, options.judged ? 'completed' : 'skipped'),
+        ]),
+  ];
+  writeJson(join(old, '.archon', 'node-outcomes', 'a.json'), { run_id: 'old', first_failed_node: null, nodes });
+}
+
+/** The reuse step of the first validation round of the continued run. */
+function reuse(artifacts: string, cwd: string, previous = '') {
+  const settings = { qa_start_command: '', qa_apps: '', qa_devices: '', qa_ready_path: '' };
+  return runScript('engineer-check/scripts/reuse.ts', { previous, ...settings }, { artifacts, cwd }).output;
 }
 
 describe('a run that goes on from an earlier one', () => {
@@ -176,5 +204,55 @@ describe('the research of a run', () => {
     const missing = { ...classification, enough: false, missing: 'scope' };
     expect(result(saved, missing, artifacts)).toEqual({ ...missing, adopted: false });
     expect(JSON.parse(readFileSync(join(artifacts, 'research.json'), 'utf8'))).toEqual(missing);
+  });
+});
+
+describe('a run continued after its final checks takes the validation they finished', () => {
+  test('the last round of an unchanged checkout is taken, with its QA evidence', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work);
+    writeFileSync(join(run.old, 'build', 'carried.md'), 'No findings carried from the build.\n');
+    mkdirSync(join(run.old, 'qa'), { recursive: true });
+    writeFileSync(join(run.old, 'qa', 'AE1.webm'), 'video');
+    run.start('Go on to delivery.');
+    expect(readFileSync(join(run.artifacts, 'qa', 'AE1.webm'), 'utf8')).toBe('video');
+    const taken = reuse(run.artifacts, run.dir);
+    expect(taken).toMatchObject({ hit: true });
+    expect(JSON.parse(String(taken?.saved))).toMatchObject({ consolidate: { decision: 'accept' }, code_review: { clean: true }, qa: { passed: true }, judge: null });
+  });
+
+  test('only the first round takes it, and changed documents or code are validated again', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work);
+    run.start('Go on to delivery.');
+    expect(reuse(run.artifacts, run.dir, JSON.stringify({ next: 'fix', round: 1 }))).toMatchObject({ hit: false });
+    writeFileSync(join(run.artifacts, 'doc.md'), '# Plan\n\n- R1. Sidebar, changed.\n');
+    expect(reuse(run.artifacts, run.dir)).toMatchObject({ hit: false });
+  });
+
+  test('a round whose checks disagreed is taken only with the judge', () => {
+    const contradicted = earlierRun({ blocked: false });
+    validated(contradicted.old, contradicted.work, { contradictions: true });
+    contradicted.start('Go on.');
+    expect(existsSync(join(contradicted.artifacts, 'check', 'saved.json'))).toBe(false);
+    const judged = earlierRun({ blocked: false });
+    validated(judged.old, judged.work, { contradictions: true, judged: true });
+    judged.start('Go on.');
+    expect(JSON.parse(String(reuse(judged.artifacts, judged.dir)?.saved))).toMatchObject({ judge: { summary: 'judged' } });
+  });
+
+  test('a round that took an earlier validation passes that one on', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work, { reused: true });
+    writeJson(join(run.old, 'check', 'saved.json'), { fingerprint: 'f', run: 'first', round: 3, outputs: {} });
+    run.start('Go on.');
+    expect(JSON.parse(readFileSync(join(run.artifacts, 'check', 'saved.json'), 'utf8'))).toMatchObject({ run: 'first', round: 3 });
+  });
+
+  test('a blocked build keeps no validation', () => {
+    const run = earlierRun();
+    validated(run.old, run.work);
+    run.start('Go on.');
+    expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
   });
 });

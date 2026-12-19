@@ -1,8 +1,10 @@
 // The round's verdict. Mandatory checks are gates in code and cannot be argued away: a fix that
-// did not complete, failed project checks, an unclean checkout, an incomplete or unclean code
+// did not complete, fixes that could not move to their pull requests, failed project checks, an
+// unclean checkout, an incomplete or unclean code
 // review, an unmet or unchecked requirement, a major test-quality problem, and for a UI change,
 // blind QA that did not pass every scenario. Only when every gate holds does the consolidation (or the judge, when the
-// checks disagreed) decide.
+// checks disagreed) decide. A round that took an earlier run's validation of the same code reads
+// its checks' outputs from there, through the same gates.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
@@ -15,17 +17,21 @@ type Tests = { problems: { severity: string; where: string; problem: string }[] 
 type QA = { ran: boolean; passed: boolean; report: string; problem: string } | null;
 type Decided = { decision: 'accept' | 'fix' | 'blocked'; findings: string; summary: string } | null;
 type Fixed = { status: string; summary: string; blocker: string } | null;
+type Placed = { status: 'nothing' | 'placed' | 'failed' | 'blocked'; findings: string };
 
 const parse = <T>(text: string): T => (text && text !== 'null' ? JSON.parse(text) : null) as T;
+const saved = parse<Record<string, unknown> | null>(input('saved'));
+const checkOutput = <T>(name: string): T => (saved ? ((saved[name] ?? null) as T) : parse<T>(input(name)));
 const integrate = parse<Checked>(input('integrate'));
 const snapshot = parse<Snapshot>(input('snapshot'));
-const review = parse<Reviewed>(input('code_review'));
-const requirements = parse<Requirements>(input('requirements'));
-const tests = parse<Tests>(input('tests'));
-const qa = parse<QA>(input('qa'));
+const placed = parse<Placed>(input('place'));
+const review = checkOutput<Reviewed>('code_review');
+const requirements = checkOutput<Requirements>('requirements');
+const tests = checkOutput<Tests>('tests');
+const qa = checkOutput<QA>('qa');
 const ui = input('ui') === 'true';
-const judged = parse<Decided>(input('judge'));
-const decided = judged ?? parse<Decided>(input('consolidate'));
+const judged = checkOutput<Decided>('judge');
+const decided = judged ?? checkOutput<Decided>('consolidate');
 const fixed = parse<Fixed>(input('fixed'));
 
 // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
@@ -44,6 +50,8 @@ const documentIds = () => [...new Set([...documents.flatMap(text => idLines(text
 
 function gate(): { decision: 'fix' | 'blocked' | 'revalidate'; findings: string } | null {
   if (fixed?.status === 'blocked') return { decision: 'blocked', findings: `The fix could not go on: ${fixed.blocker}` };
+  if (placed?.status === 'blocked') return { decision: 'blocked', findings: placed.findings };
+  if (placed?.status === 'failed') return { decision: 'fix', findings: `The fixes could not move to the pull requests of the commits they fix: ${placed.findings}` };
   if (!integrate.passed) {
     const log = readFileSync(integrate.log, 'utf8').slice(-4000);
     return { decision: 'fix', findings: `The project's integration checks failed (${integrate.log}):\n\n${log}` };

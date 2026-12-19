@@ -7,13 +7,16 @@
 // over its branch, and this script copies its plan, research and build folder. Units that were
 // done stay done; a blocked unit starts again with fresh budgets, a full review and the person's
 // note. With no blocked unit (the run stopped in the final checks), the last unit opens again with
-// the note, and a check of the changes it makes.
+// the note, and a check of the changes it makes; the validation that run finished last is kept, and
+// the final checks take it when the code and documents it judged have not changed.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import type { State } from '../../.shared/build-state.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
+import { placingFile, restoreBranch } from '../../.shared/placing.ts';
+import { fingerprint, QA_SETTINGS, type Saved, savedFile } from '../../.shared/saved-validation.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const adopted = process.env.ADOPTED_RUN_DIR ?? '';
@@ -22,8 +25,14 @@ const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' 
 type RunRecord = {
   adopted_from_run_id?: string;
   checkout_baseline?: { commit?: string };
-  metadata?: { inputs?: { task?: string }; continuation?: { mode?: string } };
+  metadata?: { inputs?: Record<string, string>; continuation?: { mode?: string } };
 };
+
+/** Archon's record of a run, or null. */
+function record(id: string): RunRecord | null {
+  const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
+  return (answer.status === 0 ? JSON.parse(answer.stdout) : null) as RunRecord | null;
+}
 
 /**
  * Archon's record of the first run of the adopted chain (`archon workflow get`; the script API reads
@@ -35,8 +44,7 @@ type RunRecord = {
 function firstRun(): { base: string; task: string } {
   let id = basename(adopted);
   for (let hops = 0; hops < 20; hops += 1) {
-    const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
-    const run = (answer.status === 0 ? JSON.parse(answer.stdout) : null) as RunRecord | null;
+    const run = record(id);
     if (run?.adopted_from_run_id && (run.metadata?.continuation?.mode ?? 'adopt') === 'adopt') {
       id = run.adopted_from_run_id;
       continue;
@@ -60,10 +68,65 @@ function unadoptable(base: string): string {
   return '';
 }
 
-/** Takes over the adopted run's plan, research and build state. */
+type Outcome = { node_id: string; state: string; output?: Record<string, unknown> | null; loop_group_path?: { groupId: string; iteration: number }[] };
+
+/**
+ * Keeps the validation the adopted run finished last, when it is whole: the last round of the
+ * final checks has every check's output (the judge's when the checks disagreed), on a clean commit
+ * that passed the project's checks. Archon's node outcomes of that run say what each step returned.
+ */
+function keepValidation() {
+  const dir = join(adopted, '.archon', 'node-outcomes');
+  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => join(dir, f)) : [];
+  const latest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  if (!latest) return;
+  const nodes = (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes.filter(n => n.node_id.startsWith('check__rounds.'));
+  const round = (n: Outcome) => n.loop_group_path?.find(p => p.groupId === 'check__rounds')?.iteration ?? 0;
+  const last = Math.max(0, ...nodes.map(round));
+  const at = (id: string) => nodes.find(n => n.node_id === `check__rounds.${id}` && round(n) === last);
+  const done = (id: string) => (at(id)?.state === 'completed' ? (at(id)?.output ?? null) : null);
+  const previous = savedFile(adopted);
+  // A round that took an earlier validation itself passes that one on.
+  if (done('reuse')?.hit === true && existsSync(previous)) {
+    mkdirSync(join(artifacts, 'check'), { recursive: true });
+    cpSync(previous, savedFile(artifacts));
+    return;
+  }
+  const snapshot = done('snapshot');
+  const consolidate = done('consolidate');
+  const skipped = (id: string) => !at(id) || at(id)?.state === 'skipped';
+  const whole =
+    done('integrate')?.passed === true && snapshot?.clean === true && consolidate !== null &&
+    ['code-review', 'requirements', 'tests'].every(id => done(id) !== null) &&
+    (done('qa__finish') !== null || skipped('qa__finish')) &&
+    (consolidate.contradictions === true ? done('judge') !== null : skipped('judge')) &&
+    (skipped('fix') || done('fix')?.status === 'complete');
+  const tree = whole ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${String(snapshot?.sha)}^{tree}`], { encoding: 'utf8' }).stdout.trim() : '';
+  if (!tree) return;
+  const inputs = record(basename(adopted))?.metadata?.inputs ?? {};
+  const saved: Saved = {
+    fingerprint: fingerprint(artifacts, tree, Object.fromEntries(QA_SETTINGS.map(name => [name, inputs[name] ?? '']))),
+    run: basename(adopted),
+    round: last,
+    outputs: {
+      code_review: done('code-review'),
+      requirements: done('requirements'),
+      tests: done('tests'),
+      qa: done('qa__finish'),
+      consolidate,
+      judge: done('judge'),
+    },
+  };
+  mkdirSync(join(artifacts, 'check'), { recursive: true });
+  writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
+}
+
+/** Takes over the adopted run's plan, research, build state, blind QA evidence and last validation. */
 function adopt() {
+  // A check stopped while it had a pull request's commit checked out leaves the checkout there.
+  restoreBranch(placingFile(adopted));
   // The build folder with its state, its reports and each unit's history, which later decisions read.
-  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'plan', 'qa/scenarios.md', 'build']) {
+  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'plan', 'qa', 'build']) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true });
   }
   const note = input('task').trim();
@@ -88,6 +151,7 @@ function adopt() {
   }
   state.blocked = '';
   writeFileSync(file, JSON.stringify(state, null, 2));
+  if (finished) keepValidation();
 }
 
 const skipped = await writeStepMcp();

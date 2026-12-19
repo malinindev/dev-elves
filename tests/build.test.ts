@@ -426,3 +426,31 @@ describe('build loop edge cases', () => {
     expect(record(artifacts, '', {})).toMatchObject({ finished: true });
   });
 });
+
+describe('fixes of earlier commits, and a build that changed nothing', () => {
+  test("the implementer's moves are kept for the final check, by full commit, the latest move of a commit winning", () => {
+    const artifacts = setup();
+    const repo = join(artifacts, '..');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+    const broke = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'fix');
+    const fix = git('rev-parse', 'HEAD');
+    pick(artifacts);
+    const moving = (into: string) => JSON.stringify({ status: 'complete', summary: '', blocker: '', spec_conflict: '', moves: [{ commit: fix.slice(0, 10), into }] });
+    record(artifacts, 'U1', { implemented: moving('nowhere'), reviewed: flawedReview });
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: moving(broke.slice(0, 10)), checked: { ran: true, passed: true, log: '' }, reviewed: { complete: true, clean: true, report: '' } });
+    expect((state(artifacts) as State & { moves: unknown[] }).moves).toEqual([{ commit: fix, into: broke }]);
+    expect(readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8')).toContain('Moves for the final check');
+  });
+
+  test('a build that made no commit in this run says so, and one that did says it changed', () => {
+    const artifacts = setup();
+    const status = () => runScript('engineer-build/scripts/status.ts', {}, { artifacts }).output;
+    expect(status()).toMatchObject({ changed: false });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'U1'], { cwd: join(artifacts, '..') });
+    expect(status()).toMatchObject({ changed: true });
+  });
+});
+
+const flawedReview = { complete: true, clean: false, report: '/r/findings.md', serious: JSON.stringify([{ id: 'grounding-1', title: 'Null check missing' }]) };

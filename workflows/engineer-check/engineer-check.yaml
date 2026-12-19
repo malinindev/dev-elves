@@ -56,12 +56,43 @@ nodes:
               status: { type: string, enum: [complete, blocked, failed] }
               summary: { type: string }
               blocker: { type: string }
+              moves:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    commit: { type: string }
+                    into: { type: string }
+                  required: [commit, into]
             required: [status, summary, blocker]
+
+        # A fix of what an earlier commit broke moves to that commit's pull request; each pull
+        # request whose code changes passes the project's checks first.
+        - id: place
+          display: { label: "Fixes to their pull requests" }
+          depends_on: [fix]
+          trigger_rule: all_done
+          script: place
+          runtime: bun
+          timeout: 14400000
+          with:
+            base: $INPUTS.base
+            fixed: { from: $fix.output, if_skipped: null }
+            verify_command: $INPUTS.verify_command
+            integration_command: $INPUTS.integration_command
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              moved: { type: boolean }
+              status: { type: string, enum: [nothing, placed, failed, blocked] }
+              findings: { type: string }
+            required: [moved, status, findings]
 
         - id: integrate
           display: { label: "Integration checks" }
-          depends_on: [fix]
-          trigger_rule: all_done
+          depends_on: [place]
           script: check-command
           runtime: bun
           with:
@@ -95,10 +126,32 @@ nodes:
               problems: { type: string }
             required: [sha, clean, problems]
 
+        # A run continued after it stopped in validation takes that validation when the code and
+        # the documents it judged are the same.
+        - id: reuse
+          display: { label: "Earlier validation of this code" }
+          depends_on: [snapshot]
+          script: reuse
+          runtime: bun
+          with:
+            previous: $LOOP_PREV.round.output
+            qa_start_command: $INPUTS.qa_start_command
+            qa_apps: $INPUTS.qa_apps
+            qa_devices: $INPUTS.qa_devices
+            qa_ready_path: $INPUTS.qa_ready_path
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              hit: { type: boolean }
+              saved: { type: string }
+              note: { type: string }
+            required: [hit, saved, note]
+
         - id: code-review
           display: { label: "Code review (revmux)" }
-          depends_on: [snapshot]
-          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
+          depends_on: [reuse]
+          when: "$reuse.output.hit == 'false' && $integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
           script: revmux
           runtime: bun
           timeout: 3600000
@@ -125,8 +178,8 @@ nodes:
 
         - id: requirements
           display: { label: "Requirements (Codex)" }
-          depends_on: [snapshot]
-          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
+          depends_on: [reuse]
+          when: "$reuse.output.hit == 'false' && $integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
           command: requirements
           provider: codex
           effort: high
@@ -151,8 +204,8 @@ nodes:
         - id: tests
           display: { label: "Test quality" }
           context: fresh
-          depends_on: [snapshot]
-          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
+          depends_on: [reuse]
+          when: "$reuse.output.hit == 'false' && $integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
           command: tests
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-assistant', sonnet]
@@ -173,8 +226,8 @@ nodes:
             required: [problems]
 
         - id: qa
-          depends_on: [snapshot]
-          when: "$integrate.output.passed == 'true' && $snapshot.output.clean == 'true' && $context.output.ui == 'true'"
+          depends_on: [reuse]
+          when: "$reuse.output.hit == 'false' && $integrate.output.passed == 'true' && $snapshot.output.clean == 'true' && $context.output.ui == 'true'"
           include: engineer-qa
           with:
             base: $INPUTS.base
@@ -182,8 +235,9 @@ nodes:
         - id: consolidate
           display: { label: "Consolidate the checks" }
           context: fresh
-          depends_on: [integrate, snapshot, code-review, requirements, tests, qa]
+          depends_on: [integrate, snapshot, reuse, code-review, requirements, tests, qa]
           trigger_rule: all_done
+          when: "$reuse.output.hit == 'false'"
           command: consolidate
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-assistant', sonnet]
@@ -207,7 +261,7 @@ nodes:
           display: { label: "Independent judge" }
           context: fresh
           depends_on: [consolidate]
-          when: "$consolidate.output.contradictions == 'true'"
+          when: "$reuse.output.hit == 'false' && $consolidate.output.contradictions == 'true'"
           command: judge
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-judge', fable]
@@ -223,12 +277,14 @@ nodes:
 
         - id: verdict
           display: { label: "Verdict" }
-          depends_on: [fix, consolidate, judge]
+          depends_on: [fix, place, reuse, consolidate, judge]
           trigger_rule: none_failed_min_one_success
           script: verdict
           runtime: bun
           with:
             fixed: { from: $fix.output, if_skipped: null }
+            place: $place.output
+            saved: $reuse.output.saved
             integrate: $integrate.output
             snapshot: $snapshot.output
             ui: $context.output.ui
@@ -236,7 +292,7 @@ nodes:
             requirements: { from: $requirements.output, if_skipped: null }
             tests: { from: $tests.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
-            consolidate: $consolidate.output
+            consolidate: { from: $consolidate.output, if_skipped: null }
             judge: { from: $judge.output, if_skipped: null }
           output_format:
             type: object
@@ -299,7 +355,10 @@ nodes:
     script: |
       import { readFileSync } from 'node:fs';
       const nodes = JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')).nodes;
-      const ran = nodes.some(n => n.state === 'completed' && n.node_id.endsWith('qa__finish') && n.output?.ran === true);
+      // QA a continued run took from the earlier one counts too: its hook has not run yet.
+      const ran = nodes.some(n => n.state === 'completed' && (
+        (n.node_id.endsWith('qa__finish') && n.output?.ran === true) ||
+        (n.node_id.endsWith('.reuse') && n.output?.hit === true && JSON.parse(n.output.saved).qa?.ran === true)));
       console.log(JSON.stringify({ ran }));
     output_format:
       type: object

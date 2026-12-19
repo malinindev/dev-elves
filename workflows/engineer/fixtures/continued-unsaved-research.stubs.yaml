@@ -9,7 +9,7 @@ pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start:
 implement: { status: blocked, summary: "", blocker: "A test outside the unit fails on the start commit too", spec_conflict: "" }
 consult: { decision: stop, guidance: "Fix the foreign test first", spec_amendment: "" }
 record: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
-build__status: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
+build__status: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2, changed: true }
 build__result: { status: blocked, reason: "U1: A test outside the unit fails on the start commit too" }
 finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: A test outside the unit fails on the start commit too" }
 on-workflow-completed: { status: skipped }

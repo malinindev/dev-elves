@@ -76,6 +76,15 @@ nodes:
               summary: { type: string }
               blocker: { type: string }
               spec_conflict: { type: string }
+              moves: &moves
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    commit: { type: string }
+                    into: { type: string }
+                  required: [commit, into]
             required: [status, summary, blocker, spec_conflict]
 
         - id: consult
@@ -226,7 +235,7 @@ nodes:
             checked: { from: $verify.output, if_skipped: null }
             reviewed: { from: $review.output, if_skipped: null }
             fix_checked: { from: $fix-check.output, if_skipped: null }
-          output_format: &build-status
+          output_format:
             type: object
             additionalProperties: false
             properties:
@@ -241,12 +250,22 @@ nodes:
     depends_on: [units]
     script: status
     runtime: bun
-    output_format: *build-status
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        finished: { type: boolean }
+        blocked: { type: string }
+        done: { type: number }
+        total: { type: number }
+        changed: { type: boolean }
+      required: [finished, blocked, done, total, changed]
 
+  # A continued run whose reopened unit changed nothing keeps the simplified code it validated.
   - id: simplify
     display: { label: "Simplify" }
     depends_on: [status]
-    when: "$status.output.blocked == ''"
+    when: "$status.output.blocked == '' && $status.output.changed == 'true'"
     command: simplify
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-builder', sonnet]

@@ -32,9 +32,13 @@ export type Unit = {
 // A serious finding about documentation only, taken out of its unit: later units do not depend on
 // it, and the final check, which reviews the documents of the whole change, gets the list.
 export type Carried = { unit: string; id: string; title: string; file: string; report: string };
+// A commit of this run that fixes what an earlier commit (`into`) broke: the final check moves it
+// to the end of the pull request that holds `into`, so each pull request of a stack passes alone.
+export type Move = { commit: string; into: string };
 // `last_done`: the unit done last, which a continued run reopens after the final checks; a stack
-// builds its pull requests in order, so it need not be the plan's last unit.
-export type State = { units: Unit[]; blocked: string; token: string; applied: string[]; carried: Carried[]; last_done?: string };
+// builds its pull requests in order, so it need not be the plan's last unit. `moves`: those not
+// placed yet.
+export type State = { units: Unit[]; blocked: string; token: string; applied: string[]; carried: Carried[]; last_done?: string; moves?: Move[] };
 
 // Independent decisions a unit gets in all, a guard against a loop: each decision reads the unit's
 // history and stops it when an earlier decision was followed and the same problem stayed.
@@ -69,9 +73,15 @@ export function write(state: State) {
 }
 export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
+/** Adds moves to the pending ones; a later move of the same commit replaces the earlier one. */
+export function addMoves(state: State, moves: Move[]) {
+  const added = new Set(moves.map(m => m.commit));
+  state.moves = [...(state.moves ?? []).filter(m => !added.has(m.commit)), ...moves];
+}
+
 // The pull requests of a stack, bottom first, each the units it ships; empty for one pull request.
-type Slice = { name: string; units: string[] };
-const slices = (): Slice[] => {
+export type Slice = { name: string; units: string[] };
+export const slices = (): Slice[] => {
   const path = join(artifacts, 'plan', 'slices.json');
   return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Slice[]) : [];
 };
