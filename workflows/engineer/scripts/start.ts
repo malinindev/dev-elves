@@ -139,8 +139,14 @@ function adoptOldCheck() {
     addRemarks(WHOLE, [`The code review of the earlier run left critical or major findings open: ${String(review.report ?? 'see its report')}`]);
   }
   const carried = join(adopted, 'build', 'carried.md');
-  if (existsSync(carried) && readFileSync(carried, 'utf8').trim() && !readFileSync(carried, 'utf8').startsWith('No findings carried')) {
-    addRemarks(WHOLE, [`The earlier run carried these documentation findings to the end: ${readFileSync(carried, 'utf8').trim().slice(0, 2000)}`]);
+  const text = existsSync(carried) ? readFileSync(carried, 'utf8').trim() : '';
+  if (text && !text.startsWith('No findings carried')) {
+    // One remark a finding: a section `### <ID> (<unit>): <title>` with its `- Where:` line, or a line.
+    const sections = (/^### /m.test(text) ? text.split(/^### /m) : text.split('\n')).map(section => section.trim()).filter(Boolean);
+    addRemarks(WHOLE, sections.map(section => {
+      const where = /^- Where: (.+)$/m.exec(section)?.[1];
+      return `The earlier run carried this documentation finding to the end: ${section.split('\n')[0]}${where ? ` (${where})` : ''}`;
+    }));
   }
   if (judged && git('rev-parse', `${judged}^{tree}`) !== git('rev-parse', 'HEAD^{tree}')) {
     // The fixes since that review answered the findings of each round from it on.

@@ -407,11 +407,18 @@ describe('the final check of a run from an earlier pack', () => {
   test('what its last code review left open, and the documentation findings it carried, become remarks', () => {
     const run = earlierRun();
     oldBuild(run, false);
-    writeFileSync(join(run.old, 'build', 'carried.md'), '- [major] The README names a removed flag.\n');
+    writeFileSync(
+      join(run.old, 'build', 'carried.md'),
+      '### bugs-1 (U5): The README names a removed flag\n\n- Where: README.md\n- Report: /r/01/findings.md\n\n### bugs-2 (U6): The guide names a missing store\n\n- Where: docs/ui.md\n- Report: /r/02/findings.md\n',
+    );
     stoppedAfterFix(run, { judged: run.work, placed: true });
     run.start('');
     const texts = (JSON.parse(readFileSync(join(run.artifacts, 'remarks.json'), 'utf8')) as { text: string }[]).map(r => r.text);
-    expect(texts).toEqual(['The code review of the earlier run left critical or major findings open: /r.md', 'The earlier run carried these documentation findings to the end: - [major] The README names a removed flag.']);
+    expect(texts).toEqual([
+      'The code review of the earlier run left critical or major findings open: /r.md',
+      'The earlier run carried this documentation finding to the end: bugs-1 (U5): The README names a removed flag (README.md)',
+      'The earlier run carried this documentation finding to the end: bugs-2 (U6): The guide names a missing store (docs/ui.md)',
+    ]);
   });
 
   test('fixes no completed code review judged go through the review loop from the commit the first one started on', () => {
