@@ -8,7 +8,7 @@ import { runScript, scratch, writeJson } from './helpers.ts';
  * A checkout that started at `base` and holds a unit's earlier work, an Archon CLI that names the
  * item and recorded the earlier run's start, and the earlier run.
  */
-function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false, superseding = false, lastDone = '' } = {}) {
+function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false, superseding = false, lastDone = '', token = '' } = {}) {
   const dir = scratch();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
@@ -50,7 +50,8 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
       { id: 'U2', title: 'two', depends_on: ['U1'], status: blocked ? 'pending' : 'done', rounds: 1, checks: 0, consults: 0, mode: 'fix', findings: '', guidance: '' },
     ],
     blocked: blocked ? 'U1: still failing project checks after 3 rounds.' : '',
-    token: 'U1-1',
+    // The last iteration's: on the blocked unit, or on the unit done last.
+    token: token || (blocked ? 'U1-1' : 'U2-2'),
     applied: ['U1-1'],
     ...(lastDone ? { last_done: lastDone } : {}),
   });
@@ -101,6 +102,14 @@ describe('a run that goes on from an earlier one', () => {
 
   test('a stack built in its own order reopens the unit done last, not the last in the plan', () => {
     const { artifacts, start } = earlierRun({ blocked: false, lastDone: 'U1' });
+    start('Merge origin/main.');
+    const state = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8'));
+    expect(state.units[0]).toMatchObject({ status: 'pending', mode: 'retry' });
+    expect(state.units[1]).toMatchObject({ status: 'done' });
+  });
+
+  test('a state from before `last_done` reopens the unit its last iteration worked on', () => {
+    const { artifacts, start } = earlierRun({ blocked: false, token: 'U1-1797649021939' });
     start('Merge origin/main.');
     const state = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8'));
     expect(state.units[0]).toMatchObject({ status: 'pending', mode: 'retry' });

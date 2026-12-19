@@ -77,8 +77,10 @@ function adopt() {
     const work = unit.start_sha ? ` The unit's earlier work since ${unit.start_sha} is in the checkout: go on from it.` : '';
     Object.assign(unit, fresh, { guidance: why + work, reviewed_sha: null });
   }
-  // A state an earlier pack version wrote has no `last_done`; it built in the plan's order.
-  const last = state.units.find(u => u.id === state.last_done) ?? state.units.at(-1);
+  // A state an earlier pack version wrote has no `last_done`: its last iteration's token,
+  // `<unit>-<time>`, names the unit done last.
+  const lastId = state.last_done ?? state.token.replace(/-\d+$/, '');
+  const last = state.units.find(u => u.id === lastId) ?? state.units.at(-1);
   if (note && finished && last) {
     // The run stopped in the final checks. What the note asks for is done as more of the last
     // unit, and only those changes are checked.
