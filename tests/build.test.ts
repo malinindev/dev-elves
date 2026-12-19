@@ -225,8 +225,8 @@ describe('build loop state', () => {
     record(artifacts, 'U1', { consulted_rounds: go('keep the request until the dataset caught up') });
     // The history the next decision reads: every round with its report and what stayed open, and the decision.
     const history = readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8').split('\n');
-    expect(history[0]).toBe('- Round 1: project checks passed; review, r; serious findings open: bugs-1');
-    expect(history[2]).toContain('- Round 3: project checks passed; check of the fix, ');
+    expect(history[0]).toBe('- Round 1: project checks not run; review, r; serious findings open: bugs-1');
+    expect(history[2]).toContain('- Round 3: project checks not run; check of the fix, ');
     expect(history[2]).toContain('U1-fix-check-3.md; serious findings open: bugs-1');
     expect(history[3]).toBe('- Decision 1 (the rounds ran out): continue. keep the request until the dataset caught up');
     const next = pick(artifacts);
@@ -282,6 +282,7 @@ describe('build loop state', () => {
       pick(artifacts);
       record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: `/${round}.log` }, fix_checked: { resolved: [], findings: [] } });
     }
+    expect(readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8')).toContain('- Round 3: project checks failed, /3.log; check of the fix, ');
     expect(state(artifacts).units[0]).toMatchObject({ status: 'pending', mode: 'consult', rounds: 0, checks: 3 });
     expect(pick(artifacts)).toMatchObject({ mode: 'consult', serious: '[]', findings: "The project's checks failed after this unit. Read the log: /3.log" });
     record(artifacts, 'U1', { consulted_rounds: { decision: 'stop', guidance: 'the suite needs a database', spec_amendment: '' } });

@@ -157,7 +157,8 @@ if (!input('unit')) {
       unit.serious = [];
     }
     const open = unit.serious.map(f => f.id).join(', ') || 'none';
-    history(`Round ${iteration}: project checks ${passed ? 'passed' : `failed, ${checked?.log}`}; ${step}; serious findings open: ${open}${unit.status === 'done' ? '; unit done' : ''}`);
+    const checks = !checked?.ran ? 'not run' : passed ? 'passed' : `failed, ${checked.log}`;
+    history(`Round ${iteration}: project checks ${checks}; ${step}; serious findings open: ${open}${unit.status === 'done' ? '; unit done' : ''}`);
     // Two budgets of the same size: rounds that fix review findings, and rounds that fix failing
     // project checks. Once one is spent, an independent consultant decides on each further round.
     if (unit.status === 'pending' && (unit.rounds >= limit || unit.checks >= limit)) {
