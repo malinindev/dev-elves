@@ -26,7 +26,8 @@ if (commands.length === 0) {
   for (const command of commands) {
     const result = spawnSync('bash', ['-lc', command], { encoding: 'utf8', timeout: Math.max(deadline - Date.now(), 1), maxBuffer: 256 * 1024 * 1024 });
     output += `$ ${command}\n${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? `\n${result.error.message}` : ''}\n`;
-    if (result.status !== 0) {
+    // A command killed at the deadline can still exit 0 from its own signal handler.
+    if (result.error || result.status !== 0) {
       passed = false;
       break;
     }

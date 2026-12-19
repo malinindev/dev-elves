@@ -380,6 +380,14 @@ describe('a stack of pull requests', () => {
     expect(state(artifacts)).toMatchObject({ last_done: 'U1' });
   });
 
+  test('a unit already started goes on before a lower slice starts: a continued run picks up where it stopped', () => {
+    const artifacts = setup(units.slice(0, 2));
+    writeJson(join(artifacts, 'plan', 'slices.json'), [{ name: 'a', units: ['U2'] }, { name: 'b', units: ['U1'] }]);
+    const saved = state(artifacts);
+    writeJson(join(artifacts, 'build', 'state.json'), { ...saved, units: saved.units.map(u => (u.id === 'U1' ? { ...u, start_sha: 'abc', mode: 'retry' } : u)) });
+    expect(pickWith(artifacts)).toMatchObject({ unit: 'U1', mode: 'retry' });
+  });
+
   test('one pull request has no checks of the whole task in the build', () => {
     const artifacts = setup();
     writeJson(join(artifacts, 'plan', 'slices.json'), []);

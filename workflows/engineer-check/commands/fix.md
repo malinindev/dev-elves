@@ -29,9 +29,10 @@ Rules for this run, on top of the skill's own:
 - A failure in a test this task did not change, which the change does not cause (it fails the same
   way on the commit the run started from, $INPUTS.base, run the same way), is not this task's:
   never change that test, its timeouts, its expectations or its skips. Return `blocked` with the
-  tests and that evidence in `blocker`. A test that passes on $INPUTS.base and fails on HEAD, or
-  one this task added, was broken by this run, whichever unit did it: find the commit (for example `git bisect run` over
-  only the failing tests) and fix the cause, production code included.
+  tests and that evidence in `blocker`. Any other failing test (it passes on $INPUTS.base or fails
+  there another way, or this task added or changed it) was broken by this run, whichever unit did
+  it: find the commit (for example `git bisect run` over only the failing tests) and fix the
+  cause, production code included.
 - When a finding needs an architecture decision, get an independent opinion first:
   `codex exec --sandbox read-only "<the question, with the files involved>"`, follow it, and note
   the decision in `summary`.

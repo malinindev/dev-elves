@@ -77,14 +77,19 @@ const slices = (): Slice[] => {
 };
 const sliceOf = (all: Slice[], id: string) => all.findIndex(slice => slice.units.includes(id));
 
-/** The next unit whose dependencies are done, from the lowest slice first: a stack's pull requests get their units in order. */
+/**
+ * The next unit whose dependencies are done: a unit already started first, so a continued run
+ * goes on where it stopped, then from the lowest slice: a stack's pull requests get their units
+ * in order.
+ */
 export function nextUnit(state: State): Unit | undefined {
   const known = new Set(state.units.map(u => u.id));
   const done = new Set(state.units.filter(u => u.status === 'done').map(u => u.id));
   const ready = state.units.filter(u => u.status === 'pending' && u.depends_on.every(d => done.has(d) || !known.has(d)));
   const all = slices();
+  const rank = (u: Unit) => (u.start_sha ? -2 : sliceOf(all, u.id));
   // Stable: units of one slice keep the plan's order.
-  return ready.sort((a, b) => sliceOf(all, a.id) - sliceOf(all, b.id))[0];
+  return ready.sort((a, b) => rank(a) - rank(b))[0];
 }
 
 /**
