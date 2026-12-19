@@ -98,7 +98,8 @@ export function afterReview(loop: Loop, reviewed: Reviewed | null, cap: number):
     // revmux.ts already retried the round once. A degraded review is no verdict either way: the
     // loop ends without one, and what it could not settle is a remark, not a stop.
     end(loop, `the review could not complete after ${loop.round} rounds`);
-    return [`The code review (revmux) could not complete after a retry, so this code went on without a clean review. Its report: ${reviewed?.report || 'none'}`, ...failing, ...findingLines(reviewed?.list ?? '')];
+    const found = findingLines(reviewed?.list ?? '');
+    return [`The code review (revmux) could not complete, retried once when the time allowed, so this code went on without a clean review. Its report: ${reviewed?.report || 'none'}`, ...failing, ...found, ...minorLines(loop).filter(m => !found.includes(m))];
   }
   loop.round += 1;
   loop.previous = loop.list;
@@ -145,7 +146,7 @@ export function afterFix(loop: Loop, fixed: Fixed | null): { remarks: string[]; 
   const gatingIds = findings(loop.list).filter(gating).map(f => f.id);
   if (fixed.status === 'fixed' && !loop.checks && gatingIds.length > 0 && gatingIds.every(id => excluded.has(id))) {
     end(loop, `clean after ${loop.round} rounds: the rest is out of the goal's scope`);
-    return { remarks: minorLines(loop), undo: false };
+    return { remarks: [...findingLines(loop.list, gating).map(f => `${f}: out of the goal's scope, so it did not gate`), ...minorLines(loop)], undo: false };
   }
   // loop.md: the code gating count is not strictly lower than the round before's and one of its
   // findings repeats, so the fix is not landing. Checked here too, whatever the fixer decided.

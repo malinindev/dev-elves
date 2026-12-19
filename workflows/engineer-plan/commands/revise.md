@@ -12,6 +12,8 @@ minor ones when cheap. A fix that brings in a new mistake costs another round, s
 
 - Fix the class, not the instance: find every other place in the plan with the same problem
   (other units, folders, routes, screens) and fix them too.
+- The plan holds no code: no code blocks, snippets, signatures or diffs, also when a point
+  suggests one. Answer such a point with what the code must do, in words.
 - Change only what the point needs. Add no code detail it does not require (paths, line numbers,
   hook or function names): each one is a new claim that can be wrong. Check every claim you add
   against the code.

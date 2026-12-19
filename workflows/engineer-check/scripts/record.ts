@@ -32,8 +32,6 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   const limit = Number(input('check_rounds')) || 3;
   const fixesLeft = state.fixes < limit;
   const done = (outcome: 'published' | 'failed', reason: string) => {
-    // What the last delivery left unanswered (bot comments, bots that did not answer) stays open.
-    if (outcome === 'published') addRemarks(WHOLE, (parse<Shipped>('shipped')?.residuals ?? '').split('\n'));
     state.phase = 'done';
     state.outcome = outcome;
     state.reason = reason;
@@ -102,6 +100,10 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     const verdict = parse<Verdict>('verdict');
     const shipped = parse<Shipped>('shipped');
     if (shipped?.pr_urls.length) state.pr_urls = shipped.pr_urls;
+    // What each delivery left unanswered (bot comments, bots that did not answer) stays open, also
+    // when a later delivery follows: it requests no review a bot already had its rounds of. A
+    // regression's residuals are its diagnosis, which goes to the fix.
+    if (shipped && shipped.status !== 'regression') addRemarks(WHOLE, shipped.residuals.split('\n'));
     if (!verdict) {
       done('failed', 'Validation recorded no verdict.');
     } else if (verdict.decision === 'revalidate') {

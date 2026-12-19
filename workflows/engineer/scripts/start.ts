@@ -72,12 +72,32 @@ function unadoptable(base: string): string {
 
 type Outcome = { node_id: string; state: string; output?: Record<string, unknown> | null; loop_group_path?: { groupId: string; iteration: number }[] };
 
-/** What each step of the adopted run returned, from Archon's latest record of its node outcomes. */
+type Round = { loop_group_path: Outcome['loop_group_path']; nodes: { node_id: string; state: string; structured_output?: Record<string, unknown> | null }[] };
+let known: Outcome[] | null = null;
+/**
+ * What each step of the adopted run returned. The steps of its loops come from Archon's record of
+ * each iteration (`archon workflow get --verbose`), which holds a step that completed just before
+ * the run stopped; the rest, and a run Archon gives no such record of, from its latest snapshot of
+ * node outcomes, which Archon writes before each step.
+ */
 function outcomes(): Outcome[] {
+  if (known) return known;
   const dir = join(adopted, '.archon', 'node-outcomes');
   const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => join(dir, f)) : [];
   const latest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-  return latest ? (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes : [];
+  const snapshot = latest ? (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes : [];
+  const answer = spawnSync('archon', ['workflow', 'get', basename(adopted), '--verbose', '--json'], { encoding: 'utf8' });
+  let rounds: Round[] = [];
+  try {
+    rounds = answer.status === 0 ? ((JSON.parse(answer.stdout) as { loop_rounds?: Round[] }).loop_rounds ?? []) : [];
+  } catch {
+    rounds = [];
+  }
+  const recorded = rounds.flatMap(r => r.nodes.map(n => ({ node_id: n.node_id, state: n.state, output: n.structured_output ?? null, loop_group_path: r.loop_group_path })));
+  const key = (n: Outcome) => `${n.node_id}@${JSON.stringify(n.loop_group_path ?? [])}`;
+  const seen = new Set(recorded.map(key));
+  known = [...recorded, ...snapshot.filter(n => !seen.has(key(n)))];
+  return known;
 }
 const iterationIn = (group: string) => (n: Outcome) => n.loop_group_path?.find(p => p.groupId === group)?.iteration ?? 0;
 
@@ -152,15 +172,19 @@ function adoptOldCheck() {
  * recordings a later round moved aside is not kept either.
  */
 function keepValidation(rounds: number[], done: (id: string, r: number) => Record<string, unknown> | null) {
+  const ui = outcomes().some(n => n.node_id === 'check__context' && n.output?.ui === true);
   const qaRounds = outcomes().filter(n => n.state !== 'skipped' && n.node_id.startsWith('check__rounds.qa__')).map(iterationIn('check__rounds'));
   for (const r of rounds) {
     const recorded = done('reuse', r)?.fingerprint;
-    const qa = done('qa__finish', r) as { ran?: boolean } | null;
+    const qa = done('qa__finish', r) as { ran?: boolean; problem?: string } | null;
     if (done('integrate', r)?.passed !== true || done('snapshot', r)?.clean !== true || !done('requirements', r)) continue;
     if (typeof recorded !== 'string' || !recorded) continue;
     if (qa?.ran === true && qaRounds.some(q => q > r)) continue;
     // Blind QA that started in this round and did not finish is no validation of it.
     if (!qa && qaRounds.includes(r)) continue;
+    // Nor is QA this machine could not run, or a UI change's round with no QA at all.
+    if (qa && ['tool-missing', 'app-failed', 'incomplete'].includes(qa.problem ?? '')) continue;
+    if (!qa && ui) continue;
     const saved: Saved = { fingerprint: recorded, run: basename(adopted), round: r, outputs: { requirements: done('requirements', r), qa } };
     writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
     return;
@@ -178,6 +202,14 @@ function adopt(note: string) {
   for (const name of ['build/state.json', 'check/state.json', 'check/saved.json']) {
     const file = join(artifacts, name);
     if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(adopted, artifacts));
+  }
+  // A published run goes on from its top pull request's branch, at GitHub's copy: delivery may
+  // have pushed fixes there that the branch Archon hands over does not have.
+  const prsFile = join(artifacts, 'ship', 'prs.json');
+  const top = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { head: string }[]).at(-1)?.head : undefined;
+  if (top) {
+    const moved = [['checkout', '--quiet', top], ['fetch', '--quiet', 'origin', top], ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']].every(args => spawnSync('git', args).status === 0);
+    if (!moved) refuse(`Run ${basename(adopted)} published its pull requests, but the checkout cannot go to the top one's branch ${top} at GitHub's copy. Switch the checkout to it (\`git switch ${top}\`), bring it up to date, and adopt the run again.`);
   }
   if (!exists()) return;
   const stored = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as { blocked?: string; loops?: unknown };

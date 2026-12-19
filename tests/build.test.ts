@@ -125,6 +125,19 @@ describe('units', () => {
     expect(remarks(artifacts).map(r => r.text)).toEqual(['Unit U1 (one) made no commit: the implementer reported it complete with nothing to change. Already there.']);
   });
 
+  test('changes a unit still left uncommitted after its last attempt are removed, and that is a remark', () => {
+    const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
+    const loose = join(artifacts, '..', 'loose.txt');
+    for (let attempt = 0; attempt < 5 && state(artifacts).units[0].status !== 'done'; attempt += 1) {
+      pick(artifacts);
+      writeFileSync(loose, 'x');
+      record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U1');
+    }
+    expect(state(artifacts).units[0].status).toBe('done');
+    expect(existsSync(loose)).toBe(false);
+    expect(remarks(artifacts).map(r => r.text)[0]).toBe('Unit U1 (one) left changes uncommitted after its last attempt, and they were removed: ?? loose.txt.');
+  });
+
   test('a stuck implementer gets an independent decision: go on with guidance, or the unit is done with a remark', () => {
     const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
     const blocked = { status: 'blocked', summary: '', blocker: 'the API has no such field', spec_conflict: '' };
@@ -211,7 +224,7 @@ describe('the review loop of a pull request, by revmux\'s loop rules', () => {
     pick(artifacts);
     record(artifacts, 'fix', { fixed: fix({ code: 0, excluded: ['grounding-1'] }), checked: passed });
     expect(state(artifacts).loops[0]).toMatchObject({ phase: 'done', outcome: "clean after 1 rounds: the rest is out of the goal's scope" });
-    expect(remarks(artifacts).map(r => r.text)).toEqual(['[minor] Long name (b.ts)']);
+    expect(remarks(artifacts).map(r => r.text)).toEqual(["[major] Null check missing (a.ts): out of the goal's scope, so it did not gate", '[minor] Long name (b.ts)']);
   });
 
   test('a fix that reached code the review had not seen gets a comprehensive round again', () => {
@@ -306,12 +319,16 @@ describe('the review loop of a pull request, by revmux\'s loop rules', () => {
     expect(remarks(artifacts)[0].text).toContain('still open after the confirming round of a documentation fix');
   });
 
-  test('a review that could not complete ends the loop with a remark, not a stop', () => {
+  test('a review that could not complete ends the loop with a remark, not a stop, and keeps the minor findings so far', () => {
     const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
     toReview(artifacts);
+    record(artifacts, 'review', { reviewed: review(artifacts, [major, minor]) });
+    pick(artifacts);
+    record(artifacts, 'fix', { fixed: fix({ code: 1 }), checked: passed });
+    pick(artifacts);
     record(artifacts, 'review', { reviewed: review(artifacts, [major], false) });
     expect(state(artifacts).loops[0]?.phase).toBe('done');
-    expect(remarks(artifacts).map(r => r.text)).toEqual([expect.stringContaining('could not complete after a retry'), '[major] Null check missing (a.ts)']);
+    expect(remarks(artifacts).map(r => r.text)).toEqual([expect.stringContaining('could not complete, retried once'), '[major] Null check missing (a.ts)', '[minor] Long name (b.ts)']);
     expect(pick(artifacts)).toMatchObject({ finished: true });
   });
 

@@ -5,6 +5,7 @@ import { readCheck } from '../../.shared/check-state.ts';
 import { remarks } from '../../.shared/remarks.ts';
 
 const state = readCheck();
+const unsynced = JSON.parse(input('unsynced') || '[]') as string[];
 const open = remarks().length;
 const published = state.outcome === 'published';
 emit({
@@ -12,5 +13,6 @@ emit({
   pr_urls: state.pr_urls,
   remarks: open,
   reason: published ? '' : state.reason || 'The final check ended without delivering the change.',
-  summary: input('summary'),
+  // The person reads the remarks in the pull requests: one they could not be written into is named.
+  summary: [input('summary'), unsynced.length ? `The open remarks could not be written into ${unsynced.join('; ')}. They are in remarks.md.` : ''].filter(Boolean).join('\n\n'),
 });

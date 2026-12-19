@@ -94,7 +94,10 @@ function implemented(unit: State['units'][number], scope: string, result: Implem
     unit.findings = `The unit's changes are not committed: ${dirty.split('\n').join(', ')}. Commit what belongs to the unit and remove the rest.`;
     return;
   }
-  if (dirty) discardTo('HEAD');
+  if (dirty) {
+    discardTo('HEAD');
+    addRemarks(scope, [`Unit ${unit.id} (${unit.title}) left changes uncommitted after its last attempt, and they were removed: ${dirty.split('\n').join(', ')}.`]);
+  }
   if (unit.start_sha && execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() === unit.start_sha) {
     addRemarks(scope, [`Unit ${unit.id} (${unit.title}) made no commit: the implementer reported it complete with nothing to change. ${result.summary}`.trim()]);
   }

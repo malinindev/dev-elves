@@ -8,8 +8,7 @@ const met = { items: [{ id: 'R1', status: 'met', evidence: 'src/a.ts:1' }] };
 const qaPassed = { ran: true, passed: true, report: 'r', problem: '' };
 const remarks = (artifacts: string) => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8')) as { scope: string; text: string }[]).map(r => r.text) : []);
 
-function verdict(overrides: Record<string, unknown> = {}, doc = '- R1. Resets.\n') {
-  const artifacts = join(scratch(), 'artifacts');
+function verdict(overrides: Record<string, unknown> = {}, doc = '- R1. Resets.\n', artifacts = join(scratch(), 'artifacts')) {
   mkdirSync(join(artifacts, 'check'), { recursive: true });
   writeFileSync(join(artifacts, 'doc.md'), doc);
   const log = join(artifacts, 'integration.log');
@@ -33,6 +32,29 @@ function verdict(overrides: Record<string, unknown> = {}, doc = '- R1. Resets.\n
   const output = runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output;
   return { output, artifacts, findings: output?.findings ? readFileSync(String(output.findings), 'utf8') : '' };
 }
+
+describe('the snapshot of the judged commit', () => {
+  test('a planning document in the change is refused; one only its history holds is an open remark', () => {
+    const dir = scratch();
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'artifacts/\n');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    const base = git('rev-parse', 'HEAD');
+    mkdirSync(join(dir, 'docs', 'plans'), { recursive: true });
+    writeFileSync(join(dir, 'docs', 'plans', 'план.md'), 'plan');
+    writeFileSync(join(dir, 'docs', 'plans', 'kept.md'), 'plan');
+    git('add', '.');
+    git('commit', '-q', '-m', 'work');
+    const work = git('rev-parse', '--short', 'HEAD');
+    git('rm', '-q', 'docs/plans/план.md');
+    git('commit', '-q', '-m', 'drop a plan');
+    const artifacts = join(dir, 'artifacts');
+    const { output } = runScript('engineer-check/scripts/snapshot.ts', { base }, { artifacts, cwd: dir });
+    expect(output).toMatchObject({ clean: false, problems: 'Planning documents are committed and must not be: docs/plans/kept.md. Remove them from the branch.' });
+    expect(remarks(artifacts)).toEqual([`Commit ${work} added the planning document docs/plans/план.md, and a later commit deleted it: it stays in the pull request's history unless the pull request is squash-merged.`]);
+  });
+});
 
 describe('validation verdict', () => {
   test('green checks, a clean checkout and met requirements are accepted, with no remark', () => {
@@ -154,6 +176,12 @@ describe('a validation of the same code', () => {
     const taken = JSON.stringify({ requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] }, qa: null });
     expect(verdict({ requirements: null, saved: taken }).output).toMatchObject({ decision: 'fix' });
   });
+  test('a taken one that must run again is dropped, so the next round runs it', () => {
+    const { artifacts } = verdict();
+    const taken = JSON.stringify({ requirements: { items: [] }, qa: null });
+    expect(verdict({ requirements: null, saved: taken }, undefined, artifacts).output).toMatchObject({ decision: 'revalidate' });
+    expect(existsSync(join(artifacts, 'check', 'saved.json'))).toBe(false);
+  });
 });
 
 describe('the steps of the final check', () => {
@@ -194,12 +222,32 @@ describe('the steps of the final check', () => {
     expect(result(artifacts)).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1'], remarks: 0, reason: '', summary: 's' });
   });
 
+  test('pull requests the open remarks could not be written into are named in the summary', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready() });
+    const unsynced = JSON.stringify(['https://github.com/o/r/pull/1: HTTP 502']);
+    expect(runScript('engineer-check/scripts/result.ts', { summary: 's', unsynced }, { artifacts }).output).toMatchObject({
+      summary: 's\n\nThe open remarks could not be written into https://github.com/o/r/pull/1: HTTP 502. They are in remarks.md.',
+    });
+  });
+
   test("what delivery left unanswered becomes remarks, and the result is pr-with-remarks", () => {
     const artifacts = setup();
     pick(artifacts);
     record(artifacts, 'validate', { verdict: accept, shipped: ready({ residuals: 'Copilot did not answer' }) });
     expect(remarks(artifacts)).toEqual(['Copilot did not answer']);
     expect(result(artifacts)).toMatchObject({ status: 'pr-with-remarks', remarks: 1 });
+  });
+
+  test('what a delivery that changed the code left unanswered stays a remark, though another delivery follows', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ moved: true, note: 'fixed lint', residuals: 'Codex did not answer' }) });
+    expect(state(artifacts)).toMatchObject({ phase: 'validate', deliveries: 1 });
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready() });
+    expect(remarks(artifacts)).toEqual(['Codex did not answer']);
   });
 
   test('a delivery that could not publish fails', () => {
@@ -312,7 +360,7 @@ describe('the steps of the final check', () => {
     pick(artifacts);
     record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'needs-human', residuals: 'test y fails on the base too' }) });
     expect(result(artifacts)).toMatchObject({ status: 'pr-with-remarks', remarks: 2 });
-    expect(remarks(artifacts)).toEqual([expect.stringContaining('CI red in tests that are not'), 'test y fails on the base too']);
+    expect(remarks(artifacts)).toEqual(['test y fails on the base too', expect.stringContaining('CI red in tests that are not')]);
   });
 
   test('a delivery GitHub does not confirm is delivered once more, then its problem is a remark', () => {

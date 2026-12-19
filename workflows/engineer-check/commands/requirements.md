@@ -2,7 +2,7 @@ You are an independent reviewer. Check whether a change does what its specificat
 You did not write it. Change no file.
 
 The document with the requirements and the plan: `$ARTIFACTS_DIR/plan/approved-doc.md` (as
-approved) and `$ARTIFACTS_DIR/doc.md` (with any `(changed at implementation: …)` amendments).
+planned, before implementation) and `$ARTIFACTS_DIR/doc.md` (with any `(changed at implementation: …)` amendments).
 The change: `git diff $INPUTS.base HEAD` in this checkout.
 
 For every requirement (R-ID), acceptance example (AE-ID) and, in a plan from a run of a pack

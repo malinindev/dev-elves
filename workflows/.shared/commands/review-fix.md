@@ -29,15 +29,17 @@ Then decide:
 - `excluded`: the IDs of this round's gating findings that ask for what the goal puts out of scope.
   They do not gate and do not count in `code`. When every gating finding is excluded and the checks
   pass, change nothing and return `status: fixed`: the round was clean.
-- `repeated`: the IDs of this round's gating findings that are the same problem in the same place as
-  a gating finding of the round before, however they are worded. Compare with the round before
+- `repeated`: the IDs of this round's gating findings in executable code that are the same problem
+  in the same place as a gating finding of the round before, however they are worded. Prose
+  findings never count here: their one batch fix ends the loop by itself. Compare with the round before
   only, by mechanism and place: IDs are not stable across rounds.
 - When the round before had a count, this round's `code` is not lower than it, and `repeated` is not
   empty, the fixes are not landing. Change nothing and return `status: stalled` with those IDs.
 
 ## 2. Fix
 
-Otherwise fix every gating finding, and a minor one only when it sits next to a gating fix. When the
+Otherwise fix every gating finding, and a minor one only when it sits next to a gating fix. A
+`question` is the reviewers' open question, a decision for the author: never change code for it. When the
 checks fail, fix their cause too, whether a finding names it or not.
 
 - Before each commit, do the three checks of fix.md, in order: sweep the repository for the shape

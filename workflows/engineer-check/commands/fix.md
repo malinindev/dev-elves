@@ -30,7 +30,8 @@ Rules for this run, on top of the skill's own:
   end-to-end one), nor a run of every test that imports a changed file: CI runs those, split
   across machines, and delivery waits for it.
 - Answer every finding in `summary`: the file and change that settle it, or why you kept it,
-  checked against the diff of your commits. A finding about the code is not settled by a test
+  checked against the diff of your commits. Keeping one because you judge it wrong is a dispute:
+  ask Codex first, as below, and keep it only when Codex agrees, with its answer in `summary`. A finding about the code is not settled by a test
   alone, and a commit message names only what its diff contains. When a finding says a test cannot
   catch the bug, make the same change to the guarded code that the finding describes (or, when it
   describes none, break the code that guards against that bug), see the test fail for that reason,
@@ -57,8 +58,9 @@ Rules for this run, on top of the skill's own:
   failing check pass. Return `blocked` only when Codex says no change of the code or the document
   can settle it: nobody waits for a person, and the finding becomes an open remark of the pull
   requests.
-- Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`.
-  Leave the checkout clean.
+- Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`,
+  in any commit: one a later commit deletes is still published in the history. Leave the checkout
+  clean.
 
 Return `status` (`complete`, `blocked`, `failed`), `summary`, `blocker` (empty when none) and
 `moves` (an empty list when none).

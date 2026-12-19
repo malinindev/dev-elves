@@ -5,18 +5,18 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeTools, runScript, scratch, writeJson } from './helpers.ts';
 
-type Options = { withPlan?: boolean; published?: boolean; recorded?: boolean; chained?: boolean; superseding?: boolean; broken?: string[] };
+type Options = { withPlan?: boolean; published?: boolean; recorded?: boolean; chained?: boolean; superseding?: boolean; broken?: string[]; loopRounds?: unknown[] };
 
 /**
  * A checkout that started at `base` and holds the earlier run's work, an Archon CLI that names the
  * item and recorded the earlier run's start, the tools a preflight calls, and the earlier run's
  * artifacts with its plan. Its build state is the caller's.
  */
-function earlierRun({ withPlan = true, published = false, recorded = true, chained = false, superseding = false, broken = [] }: Options = {}) {
+function earlierRun({ withPlan = true, published = false, recorded = true, chained = false, superseding = false, broken = [], loopRounds }: Options = {}) {
   const dir = scratch();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
-  writeFileSync(join(dir, '.git', 'info', 'exclude'), 'artifacts/\nold-run/\nbin/\nclaude/\n');
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), 'artifacts/\nold-run/\nbin/\nclaude/\norigin.git/\n');
   git('commit', '-q', '--allow-empty', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
   writeFileSync(join(dir, 'u1.txt'), 'U1');
@@ -36,6 +36,7 @@ function earlierRun({ withPlan = true, published = false, recorded = true, chain
           checkout_baseline: { commit: base },
           metadata: { inputs: { task: 'Fix the sidebar' }, ...(superseding ? { continuation: { mode: 'supersede' } } : {}) },
           ...(superseding ? { adopted_from_run_id: 'replaced-run' } : {}),
+          ...(loopRounds ? { loop_rounds: loopRounds } : {}),
         }
       : {},
   );
@@ -52,7 +53,18 @@ function earlierRun({ withPlan = true, published = false, recorded = true, chain
   const old = join(dir, 'old-run');
   mkdirSync(old, { recursive: true });
   writeFileSync(join(old, 'doc.md'), '# Plan\n\n- R1. Sidebar.\n');
-  if (published) writeJson(join(old, 'ship', 'prs.json'), [{ url: 'https://github.com/o/r/pull/1', base: 'main', head: 'feature/ppw-373' }]);
+  if (published) {
+    writeJson(join(old, 'ship', 'prs.json'), [{ url: 'https://github.com/o/r/pull/1', base: 'main', head: 'feature/ppw-373' }]);
+    // GitHub's copy of the published branch holds a fix delivery pushed after the run's own branch.
+    const origin = join(dir, 'origin.git');
+    execFileSync('git', ['init', '-q', '--bare', origin]);
+    git('remote', 'add', 'origin', origin);
+    git('push', '-q', 'origin', `${work}:refs/heads/feature/ppw-373`);
+    git('branch', 'feature/ppw-373', work);
+    git('commit', '-q', '--allow-empty', '-m', 'delivery fix');
+    git('push', '-q', 'origin', 'HEAD:refs/heads/feature/ppw-373');
+    git('reset', '-q', '--hard', work);
+  }
   if (withPlan) {
     writeJson(join(old, 'plan', 'units.json'), [{ id: 'U1', title: 'one', depends_on: [] }, { id: 'U2', title: 'two', depends_on: ['U1'] }]);
     writeFileSync(join(old, 'plan', 'approved-doc.md'), '# Plan\n');
@@ -166,6 +178,17 @@ describe('a run that goes on from an earlier one', () => {
     expect(recorded.state().moves).toBeUndefined();
   });
 
+  test("moves a step listed in an iteration Archon recorded after its last snapshot are kept", () => {
+    const step = (id: string, iteration: number) => ({ node_id: `build__units.${id}`, state: 'completed', output: {}, loop_group_path: [{ groupId: 'build__units', iteration }] });
+    const probe = earlierRun();
+    const loopRounds = [{ loop_group_path: [{ groupId: 'build__units', iteration: 3 }], nodes: [{ node_id: 'build__units.implement', state: 'completed', structured_output: { status: 'complete', moves: [{ commit: probe.work, into: probe.base }] } }] }];
+    const run = earlierRun({ loopRounds });
+    oldBuild(run, true);
+    writeJson(join(run.old, '.archon', 'node-outcomes', 'a.json'), { nodes: [step('record', 2)] });
+    run.start('Go on.');
+    expect(run.state().moves).toHaveLength(1);
+  });
+
   test('moves a fix of the final check listed before the run stopped go to the next placement', () => {
     const run = earlierRun();
     newBuild(run, 'done');
@@ -222,9 +245,11 @@ describe('a run that goes on from an earlier one', () => {
     const findings = join(run.old, 'check', 'findings-1.md');
     writeJson(join(run.old, 'check', 'state.json'), { phase: 'validate', findings, pr_urls: ['https://github.com/o/r/pull/1'] });
     writeFileSync(findings, 'R1 not met');
-    run.start('');
+    expect(run.start('').output).toMatchObject({ adopted: true });
     expect(JSON.parse(readFileSync(join(run.artifacts, 'ship', 'prs.json'), 'utf8'))).toHaveLength(1);
     expect(run.check().findings).toBe(join(run.artifacts, 'check', 'findings-1.md'));
+    expect(run.git('rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/ppw-373');
+    expect(run.git('log', '-1', '--format=%s')).toBe('delivery fix');
   });
 
   test('a note on a fix under way is added to its findings, and the fix keeps where its commits start', () => {
@@ -254,7 +279,7 @@ describe('a run that goes on from an earlier one', () => {
 describe('the final check of a run from an earlier pack', () => {
   // The node outcomes of a final check that ran two rounds: the second fixed what the first found
   // and stopped after its fix, before placing it.
-  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean } = {}) {
+  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean; qaProblem?: string; noQa?: boolean } = {}) {
     const node = (id: string, output: unknown, round: number, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
     writeJson(join(run.old, 'check', 'findings-1.md'), 'R1 not met');
     const nodes = [
@@ -263,7 +288,8 @@ describe('the final check of a run from an earlier pack', () => {
       ...(options.fingerprint ? [node('reuse', { hit: false, saved: '', note: '', fingerprint: options.fingerprint }, 1)] : []),
       node('code-review', { complete: true, clean: false, blocking: 1, report: '/r.md' }, 1),
       ...(options.noRequirements ? [] : [node('requirements', { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] }, 1)]),
-      ...(options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: true, passed: true, report: '/qa.md', problem: '' }, 1)]),
+      { node_id: 'check__context', state: 'completed', output: { ui: true }, loop_group_path: [] },
+      ...(options.noQa ? [] : options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: !options.qaProblem, passed: !options.qaProblem, report: '/qa.md', problem: options.qaProblem ?? '' }, 1)]),
       node('round', { next: 'fix', findings: '/elsewhere/check/findings-1.md', round: 1 }, 1),
       node('fix', { status: 'complete', summary: 'fixed', blocker: '', moves: [{ commit: run.work, into: run.base }] }, 2),
       ...(options.placed ? [node('place', { moved: true, status: 'placed', findings: '' }, 2)] : []),
@@ -355,6 +381,16 @@ describe('the final check of a run from an earlier pack', () => {
       oldBuild(run, false);
       const fingerprint = 'laterQa' in option ? String(reuse(run.old, run.dir)?.fingerprint) : undefined;
       stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint, ...option });
+      run.start('');
+      expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+    }
+  });
+
+  test('a round of a UI change whose blind QA could not run on the machine, or had no QA, is not kept', () => {
+    for (const option of [{ qaProblem: 'tool-missing' }, { qaProblem: 'app-failed' }, { noQa: true }]) {
+      const run = earlierRun();
+      oldBuild(run, false);
+      stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint), ...option });
       run.start('');
       expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
     }

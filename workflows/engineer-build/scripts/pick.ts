@@ -36,7 +36,7 @@ if (at < 0) {
     pr.scope,
     loopStart(pr.units.flatMap(u => (u.start_sha ? [u.start_sha] : []))),
     [
-      `Pull request ${at + 1} of ${prs.length} of the plan in context/doc.md: units ${pr.units.map(u => `${u.id} (${u.title})`).join(', ')}, built to their requirements, the conditions of approval (AC-IDs) that touch them and the plan's verification contract.`,
+      `Pull request ${at + 1} of ${prs.length} of the plan in context/doc.md: units ${pr.units.map(u => `${u.id} (${u.title})`).join(', ')}, built to their requirements and the plan's verification contract, and, in a plan from a run before pack 0.10.0, the conditions of approval (AC-IDs) that touch them.`,
       'Judge it also by the repository rules its AGENTS.md files and rule documents set for the files it touches, and by its tests: each requirement has a test that would fail without it, and no test was weakened.',
       later.length ? `Out of scope, written down for every round: the units of the pull requests above this one, ${later.join(', ')}. Their absence here is no finding.` : '',
     ].filter(Boolean).join(' '),

@@ -6,7 +6,7 @@
 // the change is delivered with it. An unclean checkout or committed planning documents are never
 // delivered: past the fixes, the run stops. A check that could not judge runs once more. A
 // validation of the same code and documents is taken instead of repeated.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, runId } from 'archon:script';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
@@ -93,6 +93,8 @@ if (fix.length && fixesLeft) decision = 'fix';
 else if (again && retriesLeft) decision = 'revalidate';
 else if (!snapshot.clean) decision = 'stop';
 else decision = 'accept';
+// A saved validation that needs to run again is dropped, or the next round would take it again.
+if (decision === 'revalidate' && saved) rmSync(savedFile(artifacts), { force: true });
 if (decision === 'accept') {
   const unfixed = fix.map(f => `${f.split('\n')[0]} (no fix of the final check was left for it)`);
   addRemarks(WHOLE, [...open, ...unfixed, ...(again ? [`${again} It ran again and still did not judge them all.`] : [])]);

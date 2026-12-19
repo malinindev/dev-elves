@@ -409,6 +409,7 @@ nodes:
     script: result
     with:
       summary: $report.output.summary
+      unsynced: { from: $open-remarks.output.failed, if_skipped: [] }
     output_format:
       type: object
       additionalProperties: false

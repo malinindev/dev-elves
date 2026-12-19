@@ -36,7 +36,9 @@ deliveries before this one: `$ARTIFACTS_DIR/ship/bot-rounds.json` holds `{"round
 "critical": <whether the last round's answers carried a critical finding>}` (no file: none yet).
 Three rounds in all; past them, run another only while the last round's answers carry a critical
 finding (P0, P1 or `critical`). The skill answers what the bots raise: every comment gets a fix or a
-short reply, and its thread is resolved.
+short reply, and its thread is resolved. A comment you would answer without a fix because you judge
+it wrong is a dispute: ask Codex first (`codex exec --sandbox read-only "<the comment, your
+evidence, the files involved>"`), and fix it unless Codex agrees it is wrong.
 
 ## CI and comments
 
@@ -53,8 +55,12 @@ $INPUTS.base:
   `residuals` and return `needs-human`.
 - Otherwise this run broke them. On one pull request or the bottom one of a stack, fix them there,
   as the skill does. Higher in a stack, run them on the head of the pull request below too:
-  - They pass there, or do not exist there: this pull request broke them. Fix them here, as the
-    skill does; it rebuilds the pull requests above.
+  - They do not exist there (this pull request added them): run this pull request's version of
+    them on that head, with only the test files taken from this head (`git checkout <this head> --
+    <the test files>`, then restore them). They fail there the same way: a lower pull request
+    broke the code they test, as below. They pass: this pull request broke them.
+  - They pass there: this pull request broke them. Fix them here, as the skill does; it rebuilds
+    the pull requests above.
   - They fail there: a lower pull request broke them. Do not fix them here. Return `regression`,
     with the tests, how you ran them, the pull request and head commit whose CI shows them, and
     how they ended on the pull request below and on $INPUTS.base, in `residuals`. The next round

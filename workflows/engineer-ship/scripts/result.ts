@@ -47,7 +47,12 @@ if (babysat) {
   writeFileSync(file, JSON.stringify({ rounds: before.rounds + (babysat.bot_rounds ?? 0), critical: babysat.critical ?? false }));
 }
 
-const remote = prs.map(pr => view(pr.url));
+// A pull request is never left a draft: one the publisher opened as a draft is made ready here.
+const remote = prs.map(pr => {
+  const answer = view(pr.url);
+  if (!answer?.isDraft || answer.state !== 'OPEN') return answer;
+  return spawnSync('gh', ['pr', 'ready', pr.url]).status === 0 ? view(pr.url) : answer;
+});
 const layers = remote.every(r => r !== null) ? (remote as Remote[]) : [];
 if (layers.length) git('fetch', '--quiet', 'origin', baseBranch, ...layers.map(l => l.headRefName));
 
@@ -63,6 +68,7 @@ function syncLayers(branches: string[]): string {
   return diverged ? `the local ${diverged} has diverged from GitHub's` : '';
 }
 
+const closed = layers.find(l => l.state !== 'OPEN');
 const hasCi = existsSync('.github/workflows');
 const green = (c: Check) => (c.__typename === 'StatusContext' ? c.state === 'SUCCESS' : c.status === 'COMPLETED' && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion ?? ''));
 
@@ -70,7 +76,8 @@ function deliveryProblem(): string {
   const planned = Math.max(slices.length, 1);
   const fellBack = planned > 1 && prs.length === 1 && published.single_fallback && input('stack') !== 'always';
   if (prs.length !== planned && !fellBack) return `the plan has ${planned} pull requests, ${prs.length} were published`;
-  if (!layers.length || layers.some(l => l.state !== 'OPEN')) return `a pull request is not open or cannot be read: ${prs.map(p => p.url).join(', ')}`;
+  if (!layers.length) return `a pull request cannot be read: ${prs.map(p => p.url).join(', ')}`;
+  if (closed) return `${closed.headRefName} is ${closed.state.toLowerCase()}, not open`;
   const draft = layers.find(l => l.isDraft);
   if (draft) return `${draft.headRefName} is a draft`;
   for (const layer of taskKey ? layers : []) {
@@ -108,7 +115,8 @@ const movedNow = () => dirty() || changedFiles().some(file => !(learnings?.files
 
 let status = 'ready';
 const problem = published.status === 'published' ? deliveryProblem() : '';
-if (published.status !== 'published' || !prs.length) status = 'failed';
+// A pull request GitHub shows closed or merged delivers nothing: the run failed to deliver.
+if (published.status !== 'published' || !prs.length || closed) status = 'failed';
 else if (problem) status = 'needs-human'; else if (reported) status = babysat?.status ?? 'needs-human';
 else if (babysat?.status !== 'ready') {
   status = 'needs-human';
@@ -119,4 +127,4 @@ const top = layers.at(-1);
 const moved = movedNow();
 if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head().slice(0, 12)}${dirty() ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 
-emit({ status, pr_urls: prs.map(p => p.url), moved, problem: problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });
+emit({ status, pr_urls: prs.length ? prs.map(p => p.url) : published.pr_urls, moved, problem: problem ? `Delivery check: ${problem}.` : '', note: notes.filter(Boolean).join('\n'), residuals: residuals.filter(Boolean).join('\n') });

@@ -287,6 +287,16 @@ fi
     expect(existsSync(join(artifacts, 'revmux', 'tasks', 'pr-1', '03', 'findings.md'))).toBe(true);
   });
 
+  test("the reviewers' open questions are in the findings list, and never gate", () => {
+    const { review } = checkout(fake.replace('"findings":[]}', '"findings":[],"open_questions":["Should the cap apply to admins?",{"title":"Is the old flag still read?","file":"a.ts","line":3}]}'));
+    const { output } = review(unit);
+    expect(output).toMatchObject({ complete: true, clean: true, blocking: 0 });
+    expect(JSON.parse(read(output?.list))).toEqual([
+      { id: 'q1', severity: 'question', title: 'Should the cap apply to admins?', file: '', line: 0 },
+      { id: 'q2', severity: 'question', title: 'Is the old flag still read?', file: 'a.ts', line: 3 },
+    ]);
+  });
+
   test('the retry groups verification by reviewer, which a failure on long directory names cannot repeat', () => {
     // Fails as revmux did on three deep directories, unless verification is grouped by source.
     const { review } = checkout(fake.replace('else\n', 'elif [[ " $* " != *" --verify-group-by source "* ]]; then\n  echo "file name too long" >&2; exit 2\nelse\n'));
@@ -550,7 +560,8 @@ describe('delivery verified against GitHub', () => {
       prs.push({ url, base, head: layer.branch });
       base = layer.branch;
     });
-    writeFileSync(join(gh, 'gh'), `#!/usr/bin/env bash\ncat "${gh}/\${3##*/}.json"\n`, { mode: 0o755 });
+    // `gh pr ready` makes the pull request ready, unless the test left a file that refuses it.
+    writeFileSync(join(gh, 'gh'), `#!/usr/bin/env bash\nfile="${gh}/\${3##*/}.json"\nif [ "$2" = ready ]; then [ -e "${gh}/refuse-ready" ] && exit 1; sed -i 's/,"isDraft":true//' "$file"; exit 0; fi\ncat "$file"\n`, { mode: 0o755 });
     const artifacts = join(dir, 'artifacts');
     mkdirSync(join(artifacts, 'ship'), { recursive: true });
     mkdirSync(join(artifacts, 'plan'), { recursive: true });
@@ -588,11 +599,23 @@ describe('delivery verified against GitHub', () => {
   test('one pull request is accepted for a stack only when GitHub refused stacks', () => {
     expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2, true)).toMatchObject({ status: 'ready' });
   });
-  test('a draft pull request is a delivery problem', () => {
+  test('a draft pull request is made ready, and one GitHub keeps a draft is a delivery problem', () => {
+    const draft = () => {
+      const s = stack([{ branch: 'a', commits: 1 }]);
+      const file = join(s.gh, '1.json');
+      writeFileSync(file, readFileSync(file, 'utf8').replace('"state":"OPEN"', '"state":"OPEN","isDraft":true'));
+      return s;
+    };
+    expect(deliver(draft(), 0)).toMatchObject({ status: 'ready', problem: '' });
+    const kept = draft();
+    writeFileSync(join(kept.gh, 'refuse-ready'), '');
+    expect(deliver(kept, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: a is a draft.' });
+  });
+  test('a pull request GitHub shows closed fails the delivery', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     const file = join(s.gh, '1.json');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"state":"OPEN"', '"state":"OPEN","isDraft":true'));
-    expect(deliver(s, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: a is a draft.' });
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"state":"OPEN"', '"state":"CLOSED"'));
+    expect(deliver(s, 0)).toMatchObject({ status: 'failed', problem: 'Delivery check: a is closed, not open.' });
   });
   test('a layer that adds no commits is a delivery problem', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: b adds no commits over the layer below.' });

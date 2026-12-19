@@ -174,7 +174,14 @@ function review(): Output {
   // When neither attempt completed, both report what their reviewers found: a serious finding of
   // an incomplete review still has to reach the person or the next fix.
   const earlier = why && attempt !== first ? (first.report?.findings ?? []).map(f => ({ ...f, id: `first-${f.id}` })) : [];
-  const findings = [...(attempt.report?.findings ?? []), ...earlier];
+  // An open question is a decision for the author, not a defect: it never gates, and it reaches the
+  // pull request's open remarks with the round's minor findings.
+  const questions = (attempt.report?.open_questions ?? []).map((q, index): Finding => {
+    const fields = typeof q === 'object' && q !== null ? (q as Record<string, unknown>) : {};
+    const title = typeof q === 'string' ? q : String(fields.title ?? fields.question ?? fields.body ?? JSON.stringify(q));
+    return { id: `q${index + 1}`, severity: 'question', title, file: typeof fields.file === 'string' ? fields.file : undefined, line: typeof fields.line === 'number' ? fields.line : undefined };
+  });
+  const findings = [...(attempt.report?.findings ?? []), ...earlier, ...questions];
   const blocking = findings.filter(f => f.severity === 'critical' || f.severity === 'major');
   const log = join(attempt.dir, 'stderr.log');
   const text = (reason: string) => {
