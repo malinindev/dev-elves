@@ -4,7 +4,7 @@
 // the change is validated again. A file in the run's artifacts, written atomically; like the
 // build's, each iteration gets a token at `pick` and `record` applies it once.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Move } from './build-state.ts';
 import type { Loop } from './review-loop.ts';
 
@@ -14,18 +14,20 @@ export type CheckState = {
   applied: string[];
   /** Fixes of validation findings so far, of the `check_rounds` the setting allows. */
   fixes: number;
-  /** Validations of the same code that judged nothing (a check that could not complete, blind QA that could carry out no scenario); a change of the code starts it anew. */
-  retries: number;
+  /**
+   * The fingerprint of the last validation that judged nothing (a check that could not complete,
+   * blind QA that could carry out no scenario) and so ran again: one retry per fingerprint, so a
+   * change of the code, the documents or the QA settings gets its own.
+   */
+  retried: string;
   /** Deliveries whose code moved. */
   deliveries: number;
   /** Whether a delivery GitHub did not confirm was already made once more. */
   redelivered: boolean;
   /** Fixes of what a gate of the repository refused at the push, apart from `fixes`: without them nothing is published. */
   gate_fixes: number;
-  /** Whether the fix under way answers a gate's refusal; every code tree a gate refused, never pushed again; the last refusal's output. */
+  /** Whether the fix under way answers a gate's refusal (see `refusals`). */
   fix_origin: 'validation' | 'gate';
-  refused_trees: string[];
-  refusal: string;
   fix_failures: number;
   /** The findings file the next fix works from, and where its commits start. */
   findings: string;
@@ -47,13 +49,31 @@ export const fixedMoves = (state: CheckState): FixedMoves => (state.fix_moves ==
 const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'check', 'state.json');
 
 export const checkStart = (): CheckState => ({
-  phase: 'validate', token: '', applied: [], fixes: 0, retries: 0, deliveries: 0, redelivered: false, gate_fixes: 0, fix_origin: 'validation', refused_trees: [], refusal: '', fix_failures: 0, findings: '', fix_base: '',
+  phase: 'validate', token: '', applied: [], fixes: 0, retried: '', deliveries: 0, redelivered: false, gate_fixes: 0, fix_origin: 'validation', fix_failures: 0, findings: '', fix_base: '',
   fix_moves: null, loop: null, pr_urls: [], outcome: '', reason: '',
 });
 
 export function readCheck(): CheckState {
   return existsSync(file()) ? { ...checkStart(), ...(JSON.parse(readFileSync(file(), 'utf8')) as Partial<CheckState>) } : checkStart();
 }
+
+type Refusal = { tree: string; refusal: string };
+const refusalsFile = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'refused.json');
+
+/**
+ * Every push a gate of the repository refused, oldest first: the code tree it refused and the
+ * gate's output. Delivery writes it when the gate refuses, before anything else can stop the run,
+ * and code a gate refused is never pushed again: a gate may let a second push of the same commits
+ * through.
+ */
+export const refusals = (): Refusal[] => (existsSync(refusalsFile()) ? (JSON.parse(readFileSync(refusalsFile(), 'utf8')) as Refusal[]) : []);
+export function addRefusal(refusal: Refusal) {
+  mkdirSync(dirname(refusalsFile()), { recursive: true });
+  writeFileSync(`${refusalsFile()}.tmp`, JSON.stringify([...refusals(), refusal], null, 2));
+  renameSync(`${refusalsFile()}.tmp`, refusalsFile());
+}
+/** The gate's output for the code tree it refused, or an empty string when it refused none. */
+export const refusalOf = (tree: string) => refusals().filter(r => r.tree === tree).at(-1)?.refusal ?? '';
 
 /** The findings a fix gets for a push a gate of the repository refused: the gate's output. */
 export function gateFindings(refusal: string): string {

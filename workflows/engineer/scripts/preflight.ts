@@ -93,7 +93,7 @@ export async function machineProblems(): Promise<string[]> {
   return problems;
 }
 
-type Hook = { matcher?: string; hooks?: { command?: string }[] };
+type Hook = { matcher?: string; hooks?: Record<string, unknown>[] };
 /** Whether a hook entry runs before the agent's shell tool (`Bash` in Claude Code and Codex). */
 const onShell = (entry: Hook) => {
   if (!entry.matcher || entry.matcher === '*') return true;
@@ -122,7 +122,8 @@ export function publishGates(root = '.'): Gate[] {
   for (const [kind, file] of configs) {
     const path = resolve(root, file);
     const entries = existsSync(path) ? json<{ hooks?: { PreToolUse?: Hook[] } }>(readFileSync(path, 'utf8'), {}).hooks?.PreToolUse ?? [] : [];
-    for (const command of entries.filter(onShell).flatMap(entry => (entry.hooks ?? []).map(h => h.command ?? ''))) {
+    // A hook that runs no command (one that calls a URL, say) is named by all it is set with.
+    for (const command of entries.filter(onShell).flatMap(entry => (entry.hooks ?? []).map(h => (typeof h.command === 'string' ? h.command : JSON.stringify(h))))) {
       gates.push({ id: `${kind}:${createHash('sha256').update(command).digest('hex').slice(0, 8)}`, where: `${file}, PreToolUse: ${command}` });
     }
   }

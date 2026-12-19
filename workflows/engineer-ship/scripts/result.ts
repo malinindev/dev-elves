@@ -12,6 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { addRefusal } from '../../.shared/check-state.ts';
 
 type Pr = { url: string; base: string; head: string };
 type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
@@ -117,11 +118,16 @@ const movedNow = () => dirty() || changedFiles().some(file => !(learnings?.files
 
 /** The gate's output the publisher saved, kept under a name of its own; the publisher's note without one. */
 function refusal(): string {
+  // The checkout goes back to the top of the stack, which holds all the commits: babysitting may
+  // have left it on a lower pull request's branch. The fix starts from there.
+  const top = prs.at(-1)?.head;
+  if (top) git('checkout', '--quiet', top);
   const saved = join(artifacts, 'ship', 'refusal.md');
-  if (!existsSync(saved)) return `A gate of the repository refused the push: ${published.note}`;
   const kept = join(artifacts, 'ship', `refusal-${Date.now()}.md`);
-  renameSync(saved, kept);
-  return kept;
+  if (existsSync(saved)) renameSync(saved, kept);
+  const output = existsSync(kept) ? kept : `A gate of the repository refused the push: ${published.note}`;
+  addRefusal({ tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(), refusal: output });
+  return output;
 }
 
 let status = 'ready';

@@ -7,10 +7,10 @@
 // the apps. A start that fails is a QA result, not a node failure: the verdict decides who is at
 // fault. A sign-in variable, a fixture folder or seed data that is missing is the environment's.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
 import { CONFIG_DIR_FILE, CONFIG_DIR_PREFIX, MCP_FILE, PIDS_FILE, RUNTIME_DIR, stopApp } from '../../.shared/qa-app.ts';
 import { fixtureFiles, loginSecrets, loginText } from '../../.shared/qa-env.ts';
@@ -91,7 +91,7 @@ async function startApp(app: App, guard: string, deadline: number, redacted: (te
       await Bun.sleep(1000);
     }
   }
-  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s, or before the QA start step ran out of time. Its log ends with:\n${redacted(readFileSync(logFile, 'utf8').slice(-3000))}` };
+  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s, or before the QA start step ran out of time. Its log ends with:\n${redacted(readFileSync(logFile, 'utf8')).slice(-3000)}` };
 }
 
 /**
@@ -111,12 +111,13 @@ function deviceList(): string[] | string {
   return devices.length === 0 || unknown.length ? `qa_devices must list desktop, mobile or both, not "${input('devices')}"` : devices;
 }
 
-/** Copies the fixture files into `files`, under their paths in the repository; returns the copies. */
+/** Copies the fixture files into `<files>/repo/`, under their paths in the repository; returns the copies. */
 function stageFixtures(fixtures: string[], files: string): string[] {
   rmSync(files, { recursive: true, force: true });
   mkdirSync(files, { recursive: true });
   return fixtures.map(file => {
-    const copy = join(files, relative(process.cwd(), file));
+    if (!lstatSync(file).isFile()) throw new Error(`${file} is no longer a plain file`);
+    const copy = join(files, 'repo', relative(process.cwd(), file));
     mkdirSync(dirname(copy), { recursive: true });
     copyFileSync(file, copy);
     return copy;
@@ -125,20 +126,22 @@ function stageFixtures(fixtures: string[], files: string): string[] {
 
 /**
  * Writes the text files the scenarios add, exactly as the plan gives them, to
- * `<files>/scenarios/<ID>/<name>`; returns their paths. A name is a file name only, never a path,
- * and a scenario's second file of the same name is left out.
+ * `<files>/scenarios/<ID>/<name>`; returns their paths, and a line for each one left out: a name
+ * that is a path rather than a file name, or a scenario's second file of the same name.
  */
 function stageScenarioFiles(files: string): string[] {
   const listed = join(process.env.ARTIFACTS_DIR ?? '', SCENARIO_FILES);
   if (!existsSync(listed)) return [];
   const written = new Set<string>();
-  return (JSON.parse(readFileSync(listed, 'utf8')) as { scenario: string; name: string; content: string }[]).flatMap(f => {
-    const file = join(files, 'scenarios', f.scenario.replace(/[^\w.-]/g, '_'), basename(f.name.trim()).replace(/^\.+/, '') || 'file');
-    if (written.has(file)) return [];
+  return (JSON.parse(readFileSync(listed, 'utf8')) as { scenario: string; name: string; content: string }[]).map(f => {
+    const scenario = f.scenario.replace(/[^\w.-]/g, '_');
+    const file = join(files, 'scenarios', scenario, f.name);
+    if (!f.name || f.name === '.' || f.name === '..' || /[/\\\0]/.test(f.name)) return `(left out: "${f.name}" of ${f.scenario}, which is not a file name)`;
+    if (written.has(file)) return `(left out: a second "${f.name}" of ${f.scenario})`;
     written.add(file);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, f.content);
-    return [file];
+    return file;
   });
 }
 
@@ -168,7 +171,17 @@ async function start() {
   if (missing.length) return fail('environment', `qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
   const fixtures = fixtureFiles(input('fixtures'));
   if (fixtures.problems.length) return fail('environment', `qa_fixtures: ${fixtures.problems.join(' ')}`);
+  // Copied now, before the seed and the apps run and could change them.
+  const files = join(dir, 'files');
+  let staged: string[];
+  try {
+    staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files)];
+  } catch (error) {
+    return fail('environment', `The files for QA could not be copied: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
+  // The code this round tests: delivery attaches its recordings only to that code.
+  writeFileSync(join(dir, 'tested-tree'), execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim());
   // Each round's evidence stands alone: an earlier round's recordings move aside.
   const earlier = readdirSync(dir).filter(f => /\.(webm|mp4|png|yml)$/.test(f));
   if (earlier.length) {
@@ -196,15 +209,16 @@ async function start() {
     running.push(apps.length === 1 ? started.url : `${app.name}: ${started.url}`);
   }
 
-  const files = join(dir, 'files');
-  const staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files)];
   // The browser's config holds the sign-in secrets: the tester types a name, the browser fills in
   // the value, and its answers show the name instead. The config lives outside the artifacts and
   // the files the browser may upload, readable by the owner alone, and the stop step deletes it.
   const configDir = mkdtempSync(join(tmpdir(), CONFIG_DIR_PREFIX));
   writeFileSync(CONFIG_DIR_FILE(), configDir);
-  // Gone after two hours, as the apps are, even when the run is cancelled before the stop step.
-  spawn('sh', ['-c', 'sleep 7200; rm -f "$1/playwright.json"; rmdir "$1"', 'sh', configDir], { detached: true, stdio: 'ignore' }).unref();
+  // Gone after two hours, as the apps are, even when the run is cancelled before the stop step,
+  // which otherwise removes it and ends this timer with the apps.
+  const timer = spawn('sh', ['-c', 'sleep 7200; [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && rm -f "$1/playwright.json" && rmdir "$1"', 'sh', configDir], { detached: true, stdio: 'ignore' });
+  timer.unref();
+  appendFileSync(PIDS_FILE(), `${timer.pid}\n`);
   const config = join(configDir, 'playwright.json');
   const servers = browsers(devices, mcp, config, files);
   writeFileSync(config, JSON.stringify({

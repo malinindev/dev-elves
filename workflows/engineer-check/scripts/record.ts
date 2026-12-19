@@ -8,13 +8,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { discardTo, type Move } from '../../.shared/build-state.ts';
-import { gateFindings, readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { gateFindings, readCheck, refusalOf, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap, startLoop } from '../../.shared/review-loop.ts';
 
 type Checked = { passed: boolean; log: string };
 type Fix = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; moves: Move[] };
-type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'stop'; findings: string; summary: string };
+type Verdict = { decision: 'accept' | 'fix' | 'revalidate' | 'stop'; findings: string; summary: string; fingerprint?: string };
 type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'refused' | 'failed'; pr_urls: string[]; moved: boolean; problem: string; note: string; residuals: string };
 const parse = <T>(name: string): T | null => {
   const text = input(name);
@@ -70,8 +70,6 @@ if (phase === 'done' || state.applied.includes(state.token)) {
       state.fix_failures = 0;
       if (!gate) state.fixes += 1;
       addMoves(fixed.moves);
-      // New code gets its own retry of a validation that judges nothing.
-      if (head() !== state.fix_base) state.retries = 0;
       if (head() === state.fix_base) {
         // A fix that changed no code meets the same code again: one more validation, for what it may
         // have amended in the documents, and then what stays open is a remark, not another fix.
@@ -119,14 +117,12 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     if (!verdict) {
       done('failed', 'Validation recorded no verdict.');
     } else if (verdict.decision === 'revalidate') {
-      state.retries += 1;
+      state.retried = verdict.fingerprint ?? '';
     } else if (verdict.decision === 'fix') {
       toFix(verdict.findings);
     } else if (verdict.decision === 'stop') {
       done('failed', verdict.summary);
     } else if (shipped?.status === 'refused') {
-      state.refused_trees = [...new Set([...state.refused_trees, tree()])];
-      state.refusal = shipped.problem;
       if (state.gate_fixes < MAX_GATE_FIXES) {
         state.gate_fixes += 1;
         toFix(gateFindings(shipped.problem), 'gate');
@@ -146,7 +142,6 @@ if (phase === 'done' || state.applied.includes(state.token)) {
     } else if (shipped.moved && state.deliveries + 1 < MAX_DELIVERIES) {
       // Delivery changed the code (a fix for CI or a bot's comment): it is validated again.
       state.deliveries += 1;
-      state.retries = 0;
     } else if (shipped.problem && !shipped.moved && !state.redelivered) {
       // GitHub does not show what the delivery should have made: one more delivery, after a
       // validation that takes the last one of the same code.
@@ -162,11 +157,10 @@ if (phase === 'done' || state.applied.includes(state.token)) {
   } else {
     refuse(`unknown phase ${phase}`);
   }
-  // Code a gate refused is never pushed again: a gate may let a second push of the same commits
-  // through. A fix that left the code as it was refused, now or earlier, ends the run here.
-  if (state.phase === 'validate' && state.refused_trees.includes(tree())) {
-    done('not-published', `The fix of what a gate of the repository refused left the code as the gate refused it, so it is not pushed again. What the gate found: ${state.refusal}`);
-  }
+  // Code a gate refused is never pushed again. A fix that left the code as it was refused, now or
+  // earlier, ends the run here.
+  const refused = state.phase === 'validate' ? refusalOf(tree()) : '';
+  if (refused) done('not-published', `The fix of what a gate of the repository refused left the code as the gate refused it, so it is not pushed again. What the gate found: ${refused}`);
   writeCheck(state);
   emit({ finished: state.phase === 'done' });
 }

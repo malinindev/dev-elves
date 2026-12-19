@@ -167,7 +167,9 @@ describe('a run that goes on from an earlier one', () => {
     mkdirSync(join(unchanged.old, 'ship'), { recursive: true });
     writeFileSync(refusal, 'src/a.ts:3 comment retells the code');
     const refusedTree = unchanged.git('rev-parse', 'HEAD^{tree}');
-    writeJson(join(unchanged.old, 'check', 'state.json'), { phase: 'done', outcome: 'not-published', reason: 'gate', fixes: 3, gate_fixes: 2, refused_trees: [refusedTree], refusal, token: 't', applied: ['t'] });
+    writeJson(join(unchanged.old, 'ship', 'refused.json'), [{ tree: refusedTree, refusal }]);
+    // Stopped after delivery recorded the refusal and before the check did: its state still validates.
+    writeJson(join(unchanged.old, 'check', 'state.json'), { phase: 'validate', fixes: 3, gate_fixes: 2, token: 't', applied: [] });
     unchanged.start('Also rename the helper.');
     const check = unchanged.check();
     expect(check).toMatchObject({ phase: 'fix', fix_origin: 'gate', gate_fixes: 1, fixes: 3 });

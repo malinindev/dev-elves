@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, runId } from 'archon:script';
+import { readCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { type Saved, type SavedOutputs, savedFile } from '../../.shared/saved-validation.ts';
 
@@ -30,7 +31,9 @@ const snapshot = parse<Snapshot>(input('snapshot'));
 const placed = parse<Placed>(input('place'));
 const ui = input('ui') === 'true';
 const fixesLeft = input('fixes_left') === 'true';
-const retriesLeft = input('retries_left') === 'true';
+// One retry per validation fingerprint: the same code, documents and QA settings judged again.
+const fingerprint = input('fingerprint') || 'unknown';
+const retriesLeft = input('retried') !== fingerprint;
 
 // A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
 const idLines = (text: string, prefix: string) =>
@@ -46,7 +49,10 @@ const documentIds = () => [...new Set([...documents.flatMap(text => idLines(text
 function judge(): { fix: string[]; open: string[]; again: string; environment: string } {
   const fix: string[] = [];
   const open: string[] = [];
-  if (placed?.status === 'blocked') open.push(`The fixes stay where they are, not moved to the pull requests of the commits they fix: ${placed.findings}`);
+  // What a gate refused in a lower pull request is fixed only once the fix is in that pull request:
+  // left on top, the refused commits would be pushed again as they were.
+  if (placed?.status === 'blocked' && readCheck().fix_origin === 'gate') fix.push(`The fixes of what a gate refused could not move to the pull requests of the commits they fix, so those pull requests still hold what it refused: ${placed.findings}`);
+  else if (placed?.status === 'blocked') open.push(`The fixes stay where they are, not moved to the pull requests of the commits they fix: ${placed.findings}`);
   if (placed?.status === 'failed') fix.push(`The fixes could not move to the pull requests of the commits they fix: ${placed.findings}`);
   if (!integrate.passed) fix.push(`The project's checks failed (${integrate.log}):\n\n${readFileSync(integrate.log, 'utf8').slice(-4000)}`);
   if (!snapshot.clean) fix.push(snapshot.problems);
@@ -86,8 +92,7 @@ const { fix, open, again, environment } = judge();
 // one whose blind QA could not run on this machine is not, so a later round runs it.
 const qaRan = !ui || !qa || !['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem);
 if (!saved && !again && integrate.passed && snapshot.clean && requirements && qaRan) {
-  const fingerprint = input('fingerprint');
-  const record: Saved = { fingerprint, run: runId(), round: 0, outputs: { requirements, qa } };
+  const record: Saved = { fingerprint: input('fingerprint'), run: runId(), round: 0, outputs: { requirements, qa } };
   writeFileSync(savedFile(artifacts), JSON.stringify(record, null, 2));
 }
 mkdirSync(join(artifacts, 'check'), { recursive: true });
@@ -110,4 +115,4 @@ const summaries = {
   revalidate: again || environment,
   stop: `Not delivered: ${snapshot.problems.split('\n')[0]} No fix of the final check is left for it.`,
 };
-emit({ decision, findings: file, summary: summaries[decision].slice(0, 300) });
+emit({ decision, findings: file, summary: summaries[decision].slice(0, 300), fingerprint });

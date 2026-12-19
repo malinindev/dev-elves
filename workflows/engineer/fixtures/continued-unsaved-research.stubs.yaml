@@ -11,7 +11,7 @@ pick: { finished: true, phase: finished, unit: "", title: "", mode: implement, a
 record: { finished: true, done: 2, total: 2 }
 build__result: { status: done, summary: "2 units built. Review loops: whole change: reviewed per unit by an earlier pack." }
 check__context: { ui: true }
-next: { finished: false, phase: fix, findings: "/a/check/findings-note.md", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+next: { finished: false, phase: fix, findings: "/a/check/findings-note.md", fix_moves: "null", fixes_left: true, retried: "", integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
 fix-findings: { status: complete, summary: "Merged origin/main", blocker: "", moves: [] }
 verify-fix: { ran: true, passed: true, log: "/v.log" }
 apply: { finished: true }

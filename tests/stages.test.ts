@@ -538,8 +538,8 @@ describe('blind QA start', () => {
     const seeded = join(scratch(), 'seeded');
     const result = start({ login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo "as $QA_EMAIL"` }, { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
     const files = join(result.artifacts, 'qa', 'files');
-    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(files, 'fixtures', 'pdf', 'one.pdf') });
-    expect(readFileSync(join(files, 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
+    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
+    expect(readFileSync(join(files, 'repo', 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
     expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('as <secret QA_EMAIL>\n');
     // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
@@ -567,14 +567,15 @@ describe('blind QA start', () => {
     const contents = ['item,amount\nPizza;24', '', '## Notes: not a scenario\n```\n'];
     const listed = [
       { scenario: 'AE2', name: 'bad-line.csv', content: contents[0] },
-      { scenario: 'AE2', name: 'empty.csv', content: contents[1] },
-      { scenario: 'AE5', name: '../../escape.md', content: contents[2] },
-      { scenario: 'AE5', name: 'escape.md', content: 'second of the same name' },
+      { scenario: 'AE2', name: '.csv', content: contents[1] },
+      { scenario: 'AE5', name: 'notes.md', content: contents[2] },
+      { scenario: 'AE5', name: 'notes.md', content: 'second of the same name' },
+      { scenario: 'AE5', name: '../../escape.md', content: 'x' },
     ];
     const result = start({}, {}, '## AE2: bad line\n\nsteps\n', listed);
     const files = join(result.artifacts, 'qa', 'files', 'scenarios');
-    const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', 'empty.csv'), join(files, 'AE5', 'escape.md')];
-    expect(String(result.output?.fixtures).split('\n')).toEqual(staged);
+    const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', '.csv'), join(files, 'AE5', 'notes.md')];
+    expect(String(result.output?.fixtures).split('\n')).toEqual([...staged, '(left out: a second "notes.md" of AE5)', '(left out: "../../escape.md" of AE5, which is not a file name)']);
     expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);
     result.stop();
   });
@@ -670,6 +671,22 @@ describe('delivery verified against GitHub', () => {
     ).output;
   }
 
+  test('QA recordings are attached only when that QA round tested the published code', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const qa = join(s.artifacts, 'qa');
+    mkdirSync(qa);
+    writeFileSync(join(qa, 'scenarios.md'), '## S1: upload\n');
+    writeFileSync(join(qa, 'S1.png'), 'first');
+    writeFileSync(join(qa, 'tested-tree'), execFileSync('git', ['rev-parse', 'a^{tree}'], { cwd: s.work, encoding: 'utf8' }).trim());
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: s.work, encoding: 'utf8' }).trim();
+    const evidence = () => runScript('engineer-ship/scripts/evidence.ts', {}, { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}` } }).output;
+    expect(evidence()).toEqual({ attached: 1, error: '' });
+    writeFileSync(join(s.work, 'fix.txt'), 'fixed after QA');
+    git('add', 'fix.txt');
+    git('commit', '-q', '-m', 'fix');
+    writeFileSync(join(qa, 'S1.png'), 'second');
+    expect(evidence()).toEqual({ attached: 0, error: 'The blind QA recordings are of earlier code than the code published, so none were attached.' });
+  });
   test('a chained stack with green CI is ready', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]), 2)).toMatchObject({ status: 'ready', moved: false });
   });
@@ -724,6 +741,9 @@ describe('delivery verified against GitHub', () => {
     expect(problem).toMatch(/ship\/refusal-\d+\.md$/);
     expect(readFileSync(problem, 'utf8')).toBe('src/a.ts:3 comment retells the code');
     expect(existsSync(join(s.artifacts, 'ship', 'refusal.md'))).toBe(false);
+    // The refused code is on record before anything else can stop the run.
+    const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: s.work, encoding: 'utf8' }).trim();
+    expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'refused.json'), 'utf8'))).toEqual([{ tree, refusal: problem }]);
   });
   test('a push a gate refused after the pull requests were published is refused too, with the pull requests kept', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);

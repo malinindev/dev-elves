@@ -57,7 +57,7 @@ nodes:
               findings: { type: string }
               fix_moves: { type: string }
               fixes_left: { type: boolean }
-              retries_left: { type: boolean }
+              retried: { type: string }
               integration: { type: string }
               task: { type: string }
               profile: { type: string, enum: [comprehensive, final] }
@@ -69,7 +69,7 @@ nodes:
               code: { type: string }
               checks: { type: string }
               note: { type: string }
-            required: [finished, phase, findings, fix_moves, fixes_left, retries_left, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
+            required: [finished, phase, findings, fix_moves, fixes_left, retried, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
 
         - id: fix-findings
           display: { label: "Fix findings" }
@@ -303,7 +303,7 @@ nodes:
             snapshot: $snapshot.output
             ui: $context.output.ui
             fixes_left: $next.output.fixes_left
-            retries_left: $next.output.retries_left
+            retried: $next.output.retried
             requirements: { from: $requirements.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
           output_format:
@@ -313,7 +313,8 @@ nodes:
               decision: { type: string, enum: [accept, fix, revalidate, stop] }
               findings: { type: string }
               summary: { type: string }
-            required: [decision, findings, summary]
+              fingerprint: { type: string }
+            required: [decision, findings, summary, fingerprint]
 
         - id: ship
           depends_on: [verdict]

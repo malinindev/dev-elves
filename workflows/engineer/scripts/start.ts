@@ -13,7 +13,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
-import { checkStart, gateFindings, readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { checkStart, gateFindings, readCheck, refusalOf, writeCheck } from '../../.shared/check-state.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { startLoop } from '../../.shared/review-loop.ts';
@@ -200,14 +200,16 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
 }
 
 /**
- * Whether blind QA judged the change: not when this machine could not run it, nor when every check
- * was blocked, which before pack 0.11 counted as failed QA; its own report is all that tells.
+ * Whether blind QA judged the change: not when this machine could not run it, nor when it carried
+ * out no check (each blocked or not checked), which before pack 0.11 counted as failed QA. Its own
+ * report is all that tells; failed QA without one is not taken either.
  */
 function qaJudged(qa: { problem?: string; report?: string }): boolean {
   if (['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem ?? '')) return false;
-  if (qa.problem !== 'failed' || !qa.report || !existsSync(qa.report)) return true;
+  if (qa.problem !== 'failed') return true;
+  if (!qa.report || !existsSync(qa.report)) return false;
   const statuses = [...readFileSync(qa.report, 'utf8').matchAll(/^- \*\*[^*]+: ([A-Z ]+)\*\*/gm)].map(match => match[1]);
-  return !(statuses.length > 0 && statuses.every(status => status === 'BLOCKED'));
+  return statuses.some(status => status === 'PASS' || status === 'FAIL');
 }
 
 /** Takes over the adopted run's plan, research, build and final check, and gives the note to the work ahead. */
@@ -218,7 +220,7 @@ function adopt(note: string) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true, filter: own });
   }
   // The state names files by path: they point at the copies, which stay when the earlier run's files go.
-  for (const name of ['build/state.json', 'check/state.json', 'check/saved.json']) {
+  for (const name of ['build/state.json', 'check/state.json', 'check/saved.json', 'ship/refused.json']) {
     const file = join(artifacts, name);
     if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(adopted, artifacts));
   }
@@ -271,10 +273,10 @@ function adopt(note: string) {
   // A final check that failed to deliver, or that a gate kept from publishing, goes on from its last
   // validation, with its gate fixes anew.
   if (check.phase === 'done' && (check.outcome === 'failed' || check.outcome === 'not-published')) Object.assign(check, { phase: 'validate', outcome: '', reason: '', gate_fixes: 0 });
-  // Code a gate refused is fixed before it is validated and pushed again.
-  if (check.phase === 'validate' && check.refused_trees.includes(git('rev-parse', 'HEAD^{tree}'))) {
-    Object.assign(check, { phase: 'fix', findings: gateFindings(check.refusal), fix_base: '', fix_origin: 'gate', gate_fixes: 1 });
-  }
+  // Code a gate refused is fixed before it is validated and pushed again, also when the run
+  // stopped before it recorded the refusal.
+  const refused = check.phase === 'validate' ? refusalOf(git('rev-parse', 'HEAD^{tree}')) : '';
+  if (refused) Object.assign(check, { phase: 'fix', findings: gateFindings(refused), fix_base: '', fix_origin: 'gate', gate_fixes: 1 });
   if (note) noteToCheck(check, note);
   writeCheck(check);
 }

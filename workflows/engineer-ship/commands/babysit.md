@@ -74,7 +74,9 @@ A push a gate of the repository refuses (a git hook, or a hook of Claude Code or
 the push command): never get around it, with no `--no-verify`, no setting or variable that turns it
 off and no second push of the same commits. Do not fix what it found here. Write its whole output,
 as it gave it, to `$ARTIFACTS_DIR/ship/refusal.md`, leave the commits local, push nothing more and
-return `failed`: the run fixes what the gate found, reviews the fix and publishes it.
+return `failed`: the run fixes what the gate found, reviews the fix and publishes it. When the
+refused commit is on a lower pull request's branch, first rebuild the branches above it locally
+(`gh stack rebase`, no push), so the top branch holds every commit.
 
 Run tests by file only, here and in every fix: never a whole test suite (the repository's, a
 package's or an app's, a browser or end-to-end one). CI runs those.

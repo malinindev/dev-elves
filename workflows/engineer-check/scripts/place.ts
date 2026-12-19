@@ -225,8 +225,12 @@ function place(): { status: Status; findings: string } {
     `update HEAD ${parent} ${head}`,
     ...(published ?? []).slice(0, -1).map((pr, k) => `update refs/heads/${pr.head} ${newTips[k]} ${tips[k]}`),
   ];
-  // `top_before`: the top's commit before the rewrite, which GitHub still shows until the next push.
-  writeFileSync(transactionFile, JSON.stringify({ refs, top_before: head, moves: pending }, null, 2));
+  // `top_before`: the top's commit GitHub shows until the next push, which a continued run checks
+  // before it takes the rewritten history over. Local commits not pushed yet, such as fixes of what
+  // a gate refused, are not on GitHub, so it is the remote branch's commit when there is one.
+  const topBranch = published?.at(-1)?.head;
+  const remoteTop = topBranch ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${topBranch}`], { encoding: 'utf8' }).stdout.trim() : '';
+  writeFileSync(transactionFile, JSON.stringify({ refs, top_before: remoteTop || head, moves: pending }, null, 2));
   const applied = spawnSync('git', ['update-ref', '-m', 'engineering-workflows: move fixes to their pull requests', '--stdin'], { input: `${updates.join('\n')}\n`, encoding: 'utf8' });
   if (applied.status !== 0) {
     // `update-ref --stdin` is all or nothing: no ref moved, so nothing was placed.

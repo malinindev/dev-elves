@@ -24,7 +24,7 @@ emit({
   // Whether validation may still send the change back for a fix, or run again after a check that
   // could not judge; past that, what is open goes to the pull requests' open remarks.
   fixes_left: state.fixes < limit,
-  retries_left: state.retries < 1,
+  retried: state.retried,
   integration: input('integration_command').trim(),
   task: loop?.key ?? '',
   profile: loop?.profile ?? 'comprehensive',
