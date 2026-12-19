@@ -43,6 +43,11 @@ describe('plan result', () => {
     expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'units.json'), 'utf8'))).toHaveLength(2);
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
   });
+  test('a scenario carries the text files it adds, which QA makes into files', () => {
+    const scenarios = [{ id: 'AE2', title: 'bad line', steps: 'Import bad-line.csv. See an error.', files: [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }] }];
+    const { artifacts } = run('small', 'auto', plan([], undefined, scenarios));
+    expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toBe('## AE2: bad line\n\nImport bad-line.csv. See an error.\n\n```file bad-line.csv\nitem,amount\nPizza;24\n```\n');
+  });
   test('a large plan ships as a stack', () => {
     expect(run('large', 'auto').result).toMatchObject({ stack: true });
   });
@@ -507,14 +512,14 @@ describe('blind QA result', () => {
 });
 
 describe('blind QA start', () => {
-  function start(inputs: Record<string, string>, env: Record<string, string> = {}) {
+  function start(inputs: Record<string, string>, env: Record<string, string> = {}, scenarios = '## AE1: a\n\nsteps\n') {
     const dir = scratch();
     execFileSync('git', ['init', '-q'], { cwd: dir });
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
     const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
     const artifacts = join(dir, 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
     mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
     writeFileSync(join(dir, 'fixtures', 'pdf', 'one.pdf'), 'pdf');
     const bin = join(dir, 'bin');
@@ -547,6 +552,13 @@ describe('blind QA start', () => {
     expect(browser.args.slice(3)).toEqual([files, join(result.dir, 'bin', 'playwright-mcp'), '--config', config, '--ignore-roots']);
     result.stop();
     expect(existsSync(configDir)).toBe(false);
+  });
+  test('the files a scenario writes out are files the tester may add, a name never a path', () => {
+    const result = start({}, {}, '## AE2: bad line\n\nImport bad-line.csv.\n\n```file bad-line.csv\nitem,amount\nPizza;24\n```\n\n## AE5: markup\n\n```file ../../escape.csv\n<b>x</b>,5\n```\n');
+    const files = join(result.artifacts, 'qa', 'files', 'scenarios');
+    expect(String(result.output?.fixtures).split('\n')).toEqual([join(files, 'AE2', 'bad-line.csv'), join(files, 'AE5', 'escape.csv')]);
+    expect(readFileSync(join(files, 'AE2', 'bad-line.csv'), 'utf8')).toBe('item,amount\nPizza;24\n');
+    result.stop();
   });
   test('a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment\'s fault', () => {
     expect(start({ login: 'Use $QA_EMAIL.' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('QA_EMAIL') });

@@ -19,7 +19,7 @@ fix: "stub: grounding-1 fixed"
 fix-check: { resolved: [{ id: grounding-1, status: fixed, evidence: "U2 creates the table" }], findings: [] }
 fix-verdict: { clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", minor: 0, round: 2 }
 plan__review-state: { clean: true, line: "The plan review found problems; the planner fixed them and Codex checked the fix.", notes: [] }
-plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, title: "report shows", steps: "Open the report." }], slices: [], summary: "stub" }
+plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, title: "report shows", steps: "Open the report.", files: [] }], slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
 build__init: { units: 1 }

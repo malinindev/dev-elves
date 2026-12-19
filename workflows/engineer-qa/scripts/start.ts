@@ -10,7 +10,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
 import { CONFIG_DIR_FILE, MCP_FILE, PIDS_FILE, stopApp } from '../../.shared/qa-app.ts';
 import { fixtureFiles, loginSecrets, loginText } from '../../.shared/qa-env.ts';
@@ -120,6 +120,22 @@ function stageFixtures(fixtures: string[], files: string): string[] {
   });
 }
 
+/**
+ * Writes the files the scenarios add, from their `file` blocks, to `<files>/scenarios/<ID>/`;
+ * returns their paths. A block's name is a file name only, never a path.
+ */
+function stageScenarioFiles(scenarios: string, files: string): string[] {
+  return scenarios.split(/^(?=## )/m).flatMap(section => {
+    const id = /^## ([^:\n]+):/.exec(section)?.[1].trim().replace(/[^\w.-]/g, '_') ?? '';
+    return id ? [...section.matchAll(/^```file ([^\n]+)\n([\s\S]*?)^```$/gm)].map(([, name, content]) => {
+      const file = join(files, 'scenarios', id, basename(name.trim()).replace(/^\.+/, '') || 'file');
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content);
+      return file;
+    }) : [];
+  });
+}
+
 /** The text with each secret's value replaced by its name. */
 const redact = (text: string, secrets: Record<string, string>) => Object.entries(secrets).reduce((out, [name, value]) => out.replaceAll(value, `<secret ${name}>`), text);
 
@@ -174,7 +190,7 @@ async function start() {
   }
 
   const files = join(dir, 'files');
-  const staged = stageFixtures(fixtures.files, files);
+  const staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(scenarios, files)];
   // The browser's config holds the sign-in secrets: the tester types a name, the browser fills in
   // the value, and its answers show the name instead. The config lives outside the artifacts and
   // the files the browser may upload, readable by the owner alone, and the stop step deletes it.
@@ -201,7 +217,7 @@ async function start() {
     devices: Object.keys(servers).map(s => (s === 'playwright' ? 'desktop' : 'mobile')).join(','),
     scenarios,
     login: loginText(login),
-    fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${staged.length} files of qa_fixtures)`] : [])].join('\n'),
+    fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${fixtures.files.length} files of qa_fixtures)`] : [])].join('\n'),
     problem: '',
     error: '',
   });

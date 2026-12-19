@@ -6,8 +6,14 @@ document states it. Change no file. Do not improve the plan; copy what it says.
 - `scenarios`: the acceptance examples a person can check through the app's interface without
   reading code, each as an ID (the AE-ID, or a new `QA<n>` for a reproduction step), a title,
   and steps written for a tester: what to do from the app's start page, and what must be seen.
-  The tester gets the app's address separately: name no host, port, command or file, and say
-  nothing about how the change is built. Empty when the change has no visible behaviour.
+  The tester gets the app's address separately: name no host, port, command or file of the
+  code, and say nothing about how the change is built. Empty when the change has no visible
+  behaviour.
+  - `files`: the text files the steps have the tester add whose whole contents the plan gives or
+    the scenario settles (a CSV with the lines it names, a file with a bad line), each as a plain
+    file name such as `bad-line.csv` and its exact contents; the steps choose it by that name.
+    Empty when the scenario adds no file, or only a kind of file the project's own test files
+    hold (a PDF, an image): the steps then say which kind to choose.
 - `slices`: the delivery slices, each a short kebab-case name and the U-IDs it contains, bottom
   of the stack first. Empty when the plan ships as one pull request.
 - `summary`: four to eight lines for the person reviewing the pull requests: the approach, the units,

@@ -25,7 +25,8 @@ An upper-case name in it, such as `QA_PASSWORD`, is a secret: type that name exa
 see the value; answers show `<secret>QA_PASSWORD</secret>` in its place. Use the second account
 only where a scenario needs another person, such as sharing.
 
-Files you may add, one path per line (empty: none):
+Files you may add, one path per line (empty: none). A file under `scenarios/<ID>/` is the one that
+scenario names, written out in its `file` block:
 
 $start.output.fixtures
 
