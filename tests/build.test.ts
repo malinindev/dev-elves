@@ -253,15 +253,15 @@ describe('build loop state', () => {
   test('past the decisions a unit gets, the next round still open stops the build', () => {
     const artifacts = setup();
     spendRounds(artifacts);
-    for (let decision = 1; decision <= 2; decision += 1) {
+    for (let decision = 1; decision <= 4; decision += 1) {
       pick(artifacts);
       record(artifacts, 'U1', { consulted_rounds: go(`try ${decision}`) });
       pick(artifacts);
       record(artifacts, 'U1', { implemented: complete, fix_checked: open });
     }
-    expect(state(artifacts).units[0]).toMatchObject({ status: 'blocked', rounds: 5, consults: 2 });
-    expect(state(artifacts).blocked).toContain('U1: its rounds ran out (5 on review findings, 0 on failing project checks). Still open: review findings, ');
-    expect(state(artifacts).blocked).toContain('U1-fix-check-5.md. No independent decision is left');
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'blocked', rounds: 7, consults: 4 });
+    expect(state(artifacts).blocked).toContain('U1: its rounds ran out (7 on review findings, 0 on failing project checks). Still open: review findings, ');
+    expect(state(artifacts).blocked).toContain('U1-fix-check-7.md. No independent decision is left of the 4 a unit gets.');
     expect(pick(artifacts)).toMatchObject({ finished: true });
   });
 
@@ -300,18 +300,26 @@ describe('build loop state', () => {
     expect(readFileSync(join(artifacts, 'deviations.md'), 'utf8')).toContain('R2 now reads from the cache');
   });
 
-  test('a stuck implementer gets no decision once the unit has none left', () => {
+  test('decisions on a stuck implementer and on rounds that ran out share one ceiling', () => {
     const artifacts = setup();
-    spendRounds(artifacts);
     pick(artifacts);
-    record(artifacts, 'U1', { consulted_rounds: go('try 1') });
+    for (let decision = 1; decision <= 2; decision += 1) {
+      record(artifacts, 'U1', { implemented: { status: 'blocked', summary: '', blocker: `problem ${decision}`, spec_conflict: '' }, consulted: go(`way ${decision}`) });
+      expect(pick(artifacts)).toMatchObject({ mode: 'retry', guidance: `way ${decision}`, can_consult: true });
+    }
+    record(artifacts, 'U1', { implemented: complete, reviewed: { complete: true, clean: false, report: 'r', serious: JSON.stringify([{ id: 'bugs-1', title: 'Scroll lost' }]) } });
+    for (let round = 2; round <= 3; round += 1) {
+      pick(artifacts);
+      record(artifacts, 'U1', { implemented: complete, fix_checked: open });
+    }
     pick(artifacts);
-    record(artifacts, 'U1', { implemented: complete, fix_checked: open });
+    record(artifacts, 'U1', { consulted_rounds: go('try 3') });
     pick(artifacts);
-    record(artifacts, 'U1', { consulted_rounds: go('try 2') });
-    expect(pick(artifacts)).toMatchObject({ mode: 'fix', can_consult: false });
+    record(artifacts, 'U1', { implemented: { status: 'blocked', summary: '', blocker: 'problem 4', spec_conflict: '' }, consulted: go('way 4') });
+    expect(pick(artifacts)).toMatchObject({ mode: 'retry', can_consult: false });
     record(artifacts, 'U1', { implemented: { status: 'blocked', summary: '', blocker: '', spec_conflict: 'R2 needs an API that is missing' } });
-    expect(state(artifacts).blocked).toBe('U1: R2 needs an API that is missing No independent decision is left of the 2 a unit gets.');
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'blocked', consults: 4 });
+    expect(state(artifacts).blocked).toBe('U1: R2 needs an API that is missing No independent decision is left of the 4 a unit gets.');
   });
 
   test('the consultant can stop the build', () => {
@@ -331,6 +339,49 @@ describe('build loop state', () => {
     record(artifacts, 'U1', results);
     record(artifacts, 'U1', results);
     expect(state(artifacts).units[0].rounds).toBe(1);
+  });
+});
+
+describe('a stack of pull requests', () => {
+  const units = ['U1', 'U2', 'U3', 'U4'].map(id => ({ id, title: id, depends_on: [] }));
+  const wide = 'pnpm knip && pnpm test:user-paths';
+  const pickWith = (artifacts: string) => runScript('engineer-build/scripts/pick.ts', { integration_command: wide }, { artifacts, cwd: join(artifacts, '..') }).output;
+  const finish = (artifacts: string, unit: string) => record(artifacts, unit, { implemented: complete, checked: { ran: true, passed: true, log: '' }, reviewed: { complete: true, clean: true, report: '' } });
+
+  test("units are built a pull request at a time, and each one's last unit also passes the checks of the whole task", () => {
+    const artifacts = setup(units);
+    writeJson(join(artifacts, 'plan', 'slices.json'), [{ name: 'a', units: ['U1', 'U3'] }, { name: 'b', units: ['U2', 'U4'] }]);
+    const order = [];
+    for (let unit = 0; unit < 4; unit += 1) {
+      const picked = pickWith(artifacts);
+      order.push([picked?.unit, picked?.integration]);
+      finish(artifacts, String(picked?.unit));
+    }
+    // The last pull request's end is the final check's.
+    expect(order).toEqual([['U1', ''], ['U3', wide], ['U2', ''], ['U4', '']]);
+  });
+
+  test('a unit that ends a pull request keeps the checks of the whole task in every round until it is done', () => {
+    const artifacts = setup(units.slice(0, 2));
+    writeJson(join(artifacts, 'plan', 'slices.json'), [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]);
+    expect(pickWith(artifacts)).toMatchObject({ unit: 'U1', integration: wide });
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: '/wide.log' }, reviewed: { complete: true, clean: true, report: '' } });
+    expect(pickWith(artifacts)).toMatchObject({ unit: 'U1', mode: 'fix', integration: wide, findings: "The project's checks failed after this unit. Read the log: /wide.log" });
+  });
+
+  test('one pull request has no checks of the whole task in the build', () => {
+    const artifacts = setup();
+    writeJson(join(artifacts, 'plan', 'slices.json'), []);
+    expect(pickWith(artifacts)).toMatchObject({ unit: 'U1', integration: '' });
+    finish(artifacts, 'U1');
+    expect(pickWith(artifacts)).toMatchObject({ unit: 'U2', integration: '' });
+  });
+
+  test('the build runs the fast checks between pull requests and both at the end of one', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const verify = (integration: string) => runScript('.shared/scripts/check-command.ts', { label: 'verify', command: integration, fallback: 'echo fast', first: 'echo fast' }, { artifacts }).output;
+    expect(readFileSync(String(verify('')?.log), 'utf8').match(/fast|wide/g)).toEqual(['fast', 'fast']);
+    expect(readFileSync(String(verify('echo wide')?.log), 'utf8').match(/fast|wide/g)).toEqual(['fast', 'wide', 'fast', 'wide']);
   });
 });
 

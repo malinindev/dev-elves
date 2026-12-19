@@ -4,7 +4,7 @@ start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: 
 research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }
-pick: { finished: false, unit: U1, title: sidebar, mode: fix, round: 6, start: abc123, since: def456, findings: "Review findings to fix: /a/build/U1-fix-check-5.md", review: /a/build/U1-fix-check-5.md, serious: '[{"id":"bugs-1","title":"Scroll lost"}]', guidance: "Keep the request until caught up", can_consult: false }
+pick: { finished: false, unit: U1, title: sidebar, mode: fix, round: 6, start: abc123, since: def456, findings: "Review findings to fix: /a/build/U1-fix-check-5.md", review: /a/build/U1-fix-check-5.md, serious: '[{"id":"bugs-1","title":"Scroll lost"}]', guidance: "Keep the request until caught up", can_consult: false, integration: "" }
 implement: { status: blocked, summary: "", blocker: "The dataset API has no caught-up signal", spec_conflict: "" }
 record: { finished: true, blocked: "U1: The dataset API has no caught-up signal No independent decision is left of the 2 a unit gets.", done: 0, total: 2 }
 build__status: { finished: true, blocked: "U1: The dataset API has no caught-up signal No independent decision is left of the 2 a unit gets.", done: 0, total: 2 }

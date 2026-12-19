@@ -33,3 +33,8 @@ Read the plan and the code involved. Then decide:
   same way), choose `stop` and name the tests, the evidence and what a person should fix: the
   checks command or those tests. The person then continues this run with Archon's `--adopt`,
   without a new plan.
+- Tests that pass on $INPUTS.base and fail on HEAD, run the same way, were broken by this run, so
+  they are this unit's to fix whichever unit's commit broke them: choose `continue` and say what to
+  change at the cause, production code included. Stop only for the reasons above.
+- Your guidance answers the problem in front of you. Never forbid in general what another problem
+  may need, such as any change to production code: name what must not change for this problem.

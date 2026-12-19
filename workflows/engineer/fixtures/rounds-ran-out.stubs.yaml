@@ -5,7 +5,7 @@ start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: 
 research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }
-pick: { finished: false, unit: U1, title: sidebar, mode: consult, round: 4, start: abc123, since: def456, findings: "Review findings to fix: /a/build/U1-fix-check-3.md", review: /a/build/U1-fix-check-3.md, serious: '[{"id":"bugs-1","title":"Scroll lost"}]', guidance: "", can_consult: true }
+pick: { finished: false, unit: U1, title: sidebar, mode: consult, round: 4, start: abc123, since: def456, findings: "Review findings to fix: /a/build/U1-fix-check-3.md", review: /a/build/U1-fix-check-3.md, serious: '[{"id":"bugs-1","title":"Scroll lost"}]', guidance: "", can_consult: true, integration: "" }
 consult-rounds: { decision: stop, guidance: "The findings contradict R3", spec_amendment: "" }
 record: { finished: true, blocked: "U1: its rounds ran out (3 on review findings, 0 on failing project checks). Still open: review findings, /a/build/U1-fix-check-3.md. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
 build__status: { finished: true, blocked: "U1: its rounds ran out (3 on review findings, 0 on failing project checks). Still open: review findings, /a/build/U1-fix-check-3.md. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }

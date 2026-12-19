@@ -1,10 +1,11 @@
 name: engineer-build
 description: |
   Building block of Engineering; not for a standalone run. Implements the approved plan one unit
-  at a time: ce-work for the unit, the project's checks, a revmux review of the unit's commits,
-  then fix rounds, each checked by Codex, until clean, before the next unit starts. A stuck
-  implementer, or a unit whose rounds ran out, gets an independent Codex decision, recorded in the
-  plan when it changes a requirement; a unit gets two. Then ce-simplify-code over the whole change.
+  at a time, a stack's pull requests in order: ce-work for the unit, the project's checks (at the
+  end of a pull request, the whole task's too), a revmux review of the unit's commits, then fix
+  rounds, each checked by Codex, until clean, before the next unit starts. A stuck implementer, or
+  a unit whose rounds ran out, gets an independent Codex decision, recorded in the plan when it
+  changes a requirement; up to four, against a loop. Then ce-simplify-code over the whole change.
 
 provider: claude
 
@@ -55,7 +56,8 @@ nodes:
               serious: { type: string }
               guidance: { type: string }
               can_consult: { type: boolean }
-            required: [finished, unit, title, mode, round, start, since, findings, review, serious, guidance, can_consult]
+              integration: { type: string }
+            required: [finished, unit, title, mode, round, start, since, findings, review, serious, guidance, can_consult, integration]
 
         - id: implement
           display: { label: "Implement the unit" }
@@ -121,10 +123,11 @@ nodes:
           when: "$implement.output.status == 'complete'"
           script: check-command
           runtime: bun
+          # The fast checks, and at the end of a stack's pull request the checks of the whole task.
           with:
-            command: $INPUTS.verify_command
-            fallback: ""
-            first: ""
+            command: $pick.output.integration
+            fallback: $INPUTS.verify_command
+            first: $INPUTS.verify_command
             label: verify
           output_format: &checked
             type: object

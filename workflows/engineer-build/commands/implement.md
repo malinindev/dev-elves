@@ -6,7 +6,8 @@ $pick.output.round. Mode: `$pick.output.mode`.
 
 Read the plan's Goal Capsule, Verification Contract, Definition of Done and the section of unit
 $pick.output.unit with the requirements it cites. Do not implement other units: they run before or
-after this one, each with its own review.
+after this one, each with its own review. Repairing what this run broke is not another unit's work:
+see the rule on failing checks below.
 
 Run the `compound-engineering:ce-work` skill in return-to-caller mode with a work statement for this
 unit only:
@@ -23,6 +24,13 @@ unit only:
   `$pick.output.guidance`. Continue the unit with that guidance:
   `mode:return-to-caller Implement unit $pick.output.unit of the plan at $ARTIFACTS_DIR/doc.md following this decision: <the guidance>.`
   Findings still open from earlier rounds, if any: $pick.output.findings
+
+An independent reviewer's decision answers the problem it was given, and its limits hold for that
+problem only: a new problem you find on the way follows the rules below.
+
+This unit ends a pull request of the stack when this names the checks of the whole task (empty
+otherwise): `$pick.output.integration`. Run them too before you return, besides the project's fast
+checks: the pipeline runs both after this step, and the unit is not done until both pass.
 
 The serious findings this round must settle, whatever the mode (JSON, `id` and `title`; `[]` when
 none): $pick.output.serious. A later check report marks one that is still open `OPEN`, without its
@@ -46,12 +54,18 @@ Rules for this pipeline, on top of the skill's own:
   write the test that reproduces it first, see it fail, then fix it.
 - The plan's conditions of approval (AC-IDs, at the end of the document) bind every unit they
   touch: meet the ones that touch this unit.
-- When the project's checks fail, find the cause before changing anything. A failure in a test
-  this task did not change, which the change does not cause (it fails the same way on the commit
-  the run started from, $INPUTS.base, run the same way), is not this unit's to fix: never change
-  that test, its timeouts, its expectations or its skips, and do not work around it. Return
-  `status: blocked` with the failing tests and that evidence in `blocker`. The same holds for
-  tests of this task: make the code right, never weaken a test to make it pass.
+- When the project's checks fail, or a test fails in a run of your own, find the cause before
+  changing anything: run the failing tests on the commit the run started from, $INPUTS.base, the
+  same way.
+  - They fail there too: the failure is not this task's. Never change those tests, their
+    timeouts, their expectations or their skips, and do not work around it. Return
+    `status: blocked` with the failing tests and that evidence in `blocker`.
+  - They pass there: this run broke them, and they are this unit's to fix, whichever unit's commit
+    broke them and whatever code that takes, production code included. Find that commit (for
+    example `git bisect run` from $INPUTS.base to HEAD over only the failing tests, on a clean
+    tree, skipping commits that cannot run them, then `git bisect reset`), fix the cause in a
+    commit of this unit, and name the commit that broke them in `summary`.
+  Either way, make the code right: never weaken a test to make it pass.
 - When a requirement or a settled decision cannot be met as written, do not silently deviate:
   stop and return `status: blocked` with the conflict in `spec_conflict`. Any other blocker goes in
   `blocker`.
