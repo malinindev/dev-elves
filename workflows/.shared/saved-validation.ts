@@ -1,0 +1,29 @@
+// A validation an earlier run of the task finished, which a continued run takes instead of
+// repeating it when nothing it judged has changed: the code (its tree, so moved commits do not
+// matter), the documents the checks read, and the blind QA settings.
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const QA_SETTINGS = ['qa_start_command', 'qa_apps', 'qa_devices', 'qa_ready_path'] as const;
+export const savedFile = (artifacts: string) => join(artifacts, 'check', 'saved.json');
+
+/** What a validation depends on, as one digest. */
+export function fingerprint(artifacts: string, tree: string, settings: Record<string, string>): string {
+  const documents = ['plan/approved-doc.md', 'plan/scenario-ids.json', 'doc.md', 'qa/scenarios.md', 'build/carried.md'].map(file =>
+    existsSync(join(artifacts, file)) ? readFileSync(join(artifacts, file), 'utf8') : '',
+  );
+  const qa = QA_SETTINGS.map(name => settings[name] ?? '');
+  return createHash('sha256').update(JSON.stringify({ tree, documents, qa })).digest('hex');
+}
+
+/** The outputs of the checks, as the verdict reads them; null for a check that did not run. */
+export type SavedOutputs = {
+  code_review: unknown;
+  requirements: unknown;
+  tests: unknown;
+  qa: { ran?: boolean } | null;
+  consolidate: unknown;
+  judge: unknown;
+};
+export type Saved = { fingerprint: string; run: string; round: number; outputs: SavedOutputs };

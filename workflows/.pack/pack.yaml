@@ -43,9 +43,10 @@ inputs:
     section: Checks
     description: >-
       The checks of the whole task: at the end of each pull request of a stack but the top one,
-      before independent validation and after every later change. Include the test projects of
-      the packages a task touches, the tests it can break without changing them; not the whole
-      repository's suite. Empty: verify_command runs instead.
+      before independent validation, after every later change and on each pull request a fix
+      moves into. Include the test projects of the packages a task touches, the tests it can
+      break without changing them; not the whole repository's suite. Empty: verify_command runs
+      instead.
 
   qa_start_command:
     default: ""

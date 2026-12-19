@@ -11,8 +11,12 @@ reintroduce a problem an earlier round reported.
 
 Rules for this run, on top of the skill's own:
 
-- Fix defects in code or tests at their cause, in the unit they belong to; commit each fix naming
-  the files. Fix the class, not the instance: when a finding is about a rule (rounding, limits,
+- Fix defects in code or tests at their cause; commit each fix naming the files. On a stack
+  (`$ARTIFACTS_DIR/plan/slices.json` lists more than one pull request), a fix of code that an
+  earlier commit of this run brought is a commit of its own, listed in `moves` as
+  `{ "commit": <the fix>, "into": <that commit> }`, one commit per pull request when the fix
+  touches code of several: before validation it moves to the end of the pull request holding
+  that commit, so each pull request passes alone. Fix the class, not the instance: when a finding is about a rule (rounding, limits,
   validation), check the rule over its whole input range and add tests for its edges, so the next
   round does not find the neighbouring case.
 - The document is the contract. A reviewer's suggested fix that changes specified behaviour is a
@@ -31,8 +35,8 @@ Rules for this run, on top of the skill's own:
   never change that test, its timeouts, its expectations or its skips. Return `blocked` with the
   tests and that evidence in `blocker`. Any other failing test (it passes on $INPUTS.base or fails
   there another way, or this task added or changed it) was broken by this run, whichever unit did
-  it: find the commit (for example `git bisect run` over only the failing tests) and fix the
-  cause, production code included.
+  it: find the commit (for example `git bisect run` over only the failing tests), fix the cause,
+  production code included, and list the fix in `moves` as above.
 - When a finding needs an architecture decision, get an independent opinion first:
   `codex exec --sandbox read-only "<the question, with the files involved>"`, follow it, and note
   the decision in `summary`.
@@ -48,4 +52,5 @@ Rules for this run, on top of the skill's own:
 - Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`.
   Leave the checkout clean.
 
-Return `status` (`complete`, `blocked`, `failed`), `summary` and `blocker` (empty when none).
+Return `status` (`complete`, `blocked`, `failed`), `summary`, `blocker` (empty when none) and
+`moves` (an empty list when none).

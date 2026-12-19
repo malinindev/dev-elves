@@ -9,10 +9,10 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import { amendSpec, head, MAX_CONSULTS, read, summary, write } from '../../.shared/build-state.ts';
+import { addMoves, amendSpec, head, MAX_CONSULTS, type Move, read, summary, write } from '../../.shared/build-state.ts';
 import { aboutDocumentation, type FixCheck, judgeFix, type Serious } from '../../.shared/fix-check.ts';
 
-type Implemented = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; spec_conflict: string };
+type Implemented = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; spec_conflict: string; moves?: Move[] };
 type Consulted = { decision: 'continue' | 'stop'; guidance: string; spec_amendment: string };
 type Checked = { ran: boolean; passed: boolean; log: string };
 type Reviewed = { complete: boolean; clean: boolean; report: string; serious: string };
@@ -103,6 +103,11 @@ if (!input('unit')) {
     history(`Decision ${unit.consults} (${why}): ${decision.decision}. ${decision.guidance}`);
   };
   const blocker = implemented?.blocker || implemented?.spec_conflict || 'implementation failed';
+  // Fixes for what earlier commits broke: the final check moves them to their pull requests.
+  if (implemented?.moves?.length) {
+    addMoves(state, implemented.moves);
+    history(`Moves for the final check: ${implemented.moves.map(m => `${m.commit} into the pull request of ${m.into}`).join('; ')}`);
+  }
 
   if (unit.mode === 'consult') {
     // The rounds ran out; the decision says whether one more round goes on, and how.

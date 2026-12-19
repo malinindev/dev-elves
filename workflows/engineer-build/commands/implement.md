@@ -67,11 +67,16 @@ Rules for this pipeline, on top of the skill's own:
     code that takes, production code included. Find that commit (for
     example `git bisect run` from $INPUTS.base to HEAD over only the failing tests, on a clean
     tree, skipping commits that cannot run them, then `git bisect reset`), fix the cause in a
-    commit of this unit, and name the commit that broke them in `summary`.
+    commit of its own that holds only that fix, name the commit that broke them in `summary`,
+    and list the fix in `moves` as `{ "commit": <the fix>, "into": <the commit that broke them> }`
+    when that commit is not this unit's, or is a fix you listed in `moves` before. The final check moves the fix to the end of the pull
+    request that holds the broken commit, so each pull request of a stack passes alone.
   Either way, make the code right: never weaken a test to make it pass.
+- When the guidance asks to move commits already made to the pull request of a commit they fix,
+  list each in `moves` the same way; move nothing yourself.
 - When a requirement or a settled decision cannot be met as written, do not silently deviate:
   stop and return `status: blocked` with the conflict in `spec_conflict`. Any other blocker goes in
   `blocker`.
 
 Return `status` (`complete`, `blocked` or `failed` as the skill reported), `summary` of what changed,
-`blocker` and `spec_conflict` (empty strings when none).
+`blocker` and `spec_conflict` (empty strings when none), and `moves` (an empty list when none).

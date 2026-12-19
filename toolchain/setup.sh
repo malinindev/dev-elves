@@ -29,9 +29,11 @@ check_prerequisites() {
   for tool in git curl node npm gh claude codex jq; do have "$tool" || missing+=("$tool"); done
   [ ${#missing[@]} -eq 0 ] || die "install first: ${missing[*]}"
 
-  local node_major gh_version claude_version
+  local node_major gh_version claude_version git_version
   node_major="$(node -p 'process.versions.node.split(".")[0]')"
   [ "$node_major" -ge "$NODE_MIN_MAJOR" ] || die "Node $NODE_MIN_MAJOR or newer is required (found $(node --version))"
+  git_version="$(git --version | first_version)"
+  version_ge "$git_version" "$GIT_MIN_VERSION" || die "git $GIT_MIN_VERSION or newer is required to move fixes to their pull requests (found $git_version)"
   gh_version="$(gh --version | first_version)"
   version_ge "$gh_version" "$GH_MIN_VERSION" || die "gh $GH_MIN_VERSION or newer is required for QA video attachments (found $gh_version): https://cli.github.com"
   claude_version="$(claude --version | first_version)"

@@ -37,8 +37,10 @@ skill with `mode:pipeline babysit:off`, and:
 
 - One pull request: open it against `$BASE_BRANCH`; pass `--base $BASE_BRANCH` to `gh pr create`.
 - A stack: ask for stack mode explicitly, "ship this branch as a stack of pull requests, one per
-  slice in slices.json, bottom slice based on $BASE_BRANCH". The commits are already one per unit,
-  so each slice is the commits of its units. If GitHub reports stacked pull requests unavailable
+  slice in slices.json, bottom slice based on $BASE_BRANCH". `$ARTIFACTS_DIR/build/layers.json`
+  gives the last commit of each pull request but the top one, bottom first, and the top one ends
+  at HEAD: cut the stack exactly there, at the commits whose checks passed. Without that file,
+  each slice is the commits of its units. If GitHub reports stacked pull requests unavailable
   for this repository: when the project's `stack` setting is `always` ($INPUTS.stack), stop and
   return `failed` with the reason; otherwise open one pull request instead, set
   `single_fallback: true` and say so in `note`.
@@ -47,7 +49,8 @@ skill with `mode:pipeline babysit:off`, and:
 
 ## Later publishes (`prs.json` exists)
 
-Push the new commits: `git push` for one pull request, `gh stack push` for a stack. Do not open new
+Push the new commits: `git push --force-with-lease` for one pull request, `gh stack push` for a
+stack (validation may have moved fixes into earlier commits, which rewrites them). Do not open new
 pull requests.
 
 ## Always

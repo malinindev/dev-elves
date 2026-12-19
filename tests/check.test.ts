@@ -6,7 +6,7 @@ import { runScript, scratch } from './helpers.ts';
 const passed = { passed: true, log: '' };
 const clean = { clean: true, problems: '' };
 
-function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?: unknown; consolidate?: unknown; judge?: unknown }) {
+function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?: unknown; consolidate?: unknown; judge?: unknown; place?: unknown; saved?: unknown }) {
   const artifacts = join(scratch(), 'artifacts');
   mkdirSync(join(artifacts, 'check'), { recursive: true });
   const log = join(artifacts, 'integration.log');
@@ -20,8 +20,10 @@ function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?
     integrate: inputs.integrate ?? passed,
     snapshot: inputs.snapshot ?? clean,
     code_review: inputs.code_review ?? { complete: true, clean: true, report: '' },
-    consolidate: inputs.consolidate ?? { decision: 'accept', findings: '', summary: 'fine' },
+    consolidate: inputs.consolidate === undefined ? { decision: 'accept', findings: '', summary: 'fine' } : inputs.consolidate,
     judge: inputs.judge ?? null,
+    place: inputs.place ?? { moved: false, status: 'nothing', findings: '' },
+    saved: inputs.saved ? JSON.stringify(inputs.saved) : '',
   };
   const integrate = values.integrate as { passed: boolean; log: string };
   if (!integrate.passed) integrate.log = log;
@@ -231,5 +233,23 @@ describe('requirements coverage', () => {
       consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
     };
     expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate' });
+  });
+});
+
+describe('fixes moved to their pull requests, and a validation taken from an earlier run', () => {
+  test('fixes that could not move are a fix, whatever the reviewers say', () => {
+    expect(verdict({ place: { moved: false, status: 'failed', findings: 'Pull request one fails the checks' } })).toMatchObject({ decision: 'fix' });
+  });
+  test('a stack whose pull requests cannot be told apart blocks', () => {
+    expect(verdict({ place: { moved: false, status: 'blocked', findings: 'cannot be told' } })).toMatchObject({ decision: 'blocked' });
+  });
+  test('moved fixes do not stop an accepted change', () => {
+    expect(verdict({ place: { moved: true, status: 'placed', findings: 'Moved a fix' } })).toMatchObject({ decision: 'accept' });
+  });
+  test("a taken validation goes through the same gates as the round's own", () => {
+    const accepted = { code_review: { complete: true, clean: true, report: '' }, requirements: null, tests: null, qa: null, consolidate: { decision: 'accept', findings: '', summary: 'fine' }, judge: null };
+    expect(verdict({ consolidate: null, saved: accepted })).toMatchObject({ decision: 'accept' });
+    const blocking = { ...accepted, code_review: { complete: true, clean: false, blocking: 2, report: '/r.md' } };
+    expect(verdict({ consolidate: null, saved: blocking })).toMatchObject({ decision: 'fix' });
   });
 });

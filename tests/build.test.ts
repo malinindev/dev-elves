@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
@@ -426,3 +426,44 @@ describe('build loop edge cases', () => {
     expect(record(artifacts, '', {})).toMatchObject({ finished: true });
   });
 });
+
+describe('fixes of earlier commits, and a build that changed nothing', () => {
+  test("the implementer's moves are kept for the final check, by full commit, the latest move of a commit winning", () => {
+    const artifacts = setup();
+    const repo = join(artifacts, '..');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+    const broke = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'fix');
+    const fix = git('rev-parse', 'HEAD');
+    pick(artifacts);
+    const moving = (into: string) => JSON.stringify({ status: 'complete', summary: '', blocker: '', spec_conflict: '', moves: [{ commit: fix.slice(0, 10), into }] });
+    record(artifacts, 'U1', { implemented: moving('nowhere'), reviewed: flawedReview });
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: moving(broke.slice(0, 10)), checked: { ran: true, passed: true, log: '' }, reviewed: { complete: true, clean: true, report: '' } });
+    expect((state(artifacts) as State & { moves: unknown[] }).moves).toEqual([{ commit: fix, into: broke }]);
+    expect(readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8')).toContain('Moves for the final check');
+  });
+
+  test('code is simplified again unless an earlier build ended simplified and this one changed nothing', () => {
+    const artifacts = setup();
+    const status = () => runScript('engineer-build/scripts/status.ts', {}, { artifacts }).output;
+    const result = (blocked: string) => runScript('engineer-build/scripts/result.ts', { blocked }, { artifacts }).output;
+    // An earlier build that stopped before it simplified left no mark.
+    expect(status()).toMatchObject({ changed: true });
+    expect(result('U1 is blocked')).toMatchObject({ status: 'blocked' });
+    expect(status()).toMatchObject({ changed: true });
+    expect(result('')).toMatchObject({ status: 'done' });
+    expect(status()).toMatchObject({ changed: false });
+    // Changed code needs it again, also when the run that changed it stopped before its end.
+    writeFileSync(join(artifacts, '..', 'changed.txt'), 'changed\n');
+    execFileSync('git', ['add', 'changed.txt'], { cwd: join(artifacts, '..') });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'U1'], { cwd: join(artifacts, '..') });
+    expect(status()).toMatchObject({ changed: true });
+    // Code the final checks judged counts too: their fixes are not simplified again.
+    writeFileSync(join(artifacts, '..', '.git', 'info', 'exclude'), 'artifacts/\n');
+    expect(runScript('engineer-check/scripts/snapshot.ts', { base: 'HEAD~1' }, { artifacts }).output).toMatchObject({ clean: true });
+    expect(status()).toMatchObject({ changed: false });
+  });
+});
+
+const flawedReview = { complete: true, clean: false, report: '/r/findings.md', serious: JSON.stringify([{ id: 'grounding-1', title: 'Null check missing' }]) };
