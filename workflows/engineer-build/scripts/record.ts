@@ -6,7 +6,6 @@
 // of holding the unit, and a review that could not complete costs no review round. Once the
 // unit's rounds run out, every further round needs an independent decision, and a unit gets
 // MAX_CONSULTS of them in all.
-import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
@@ -106,8 +105,7 @@ if (!input('unit')) {
   const blocker = implemented?.blocker || implemented?.spec_conflict || 'implementation failed';
   // Fixes for what earlier commits broke: the final check moves them to their pull requests.
   if (implemented?.moves?.length) {
-    const full = (ref: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).stdout.trim() || ref;
-    addMoves(state, implemented.moves.map(m => ({ commit: full(m.commit), into: full(m.into) })));
+    addMoves(state, implemented.moves);
     history(`Moves for the final check: ${implemented.moves.map(m => `${m.commit} into the pull request of ${m.into}`).join('; ')}`);
   }
 

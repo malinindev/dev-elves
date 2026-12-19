@@ -76,6 +76,9 @@ describe('fixes move to the pull request of the commit they fix', () => {
       ['two', 'two: change b'],
     ]);
     expect(s.state().moves).toEqual([]);
+    // The boundaries before, for a placement stopped before the branches moved.
+    const previous = JSON.parse(readFileSync(join(s.artifacts, 'build', 'layers.previous.json'), 'utf8')) as { tip: string }[];
+    expect(previous.map(l => l.tip)).toEqual([s.broke, s.two]);
     // The commit below the first one that moved keeps its identity.
     expect(s.git('rev-list', '--reverse', `${s.base}..HEAD`).split('\n')[0]).toBe(s.broke);
   });
@@ -145,6 +148,25 @@ describe('fixes move to the pull request of the commit they fix', () => {
     writeFileSync(join(s.artifacts, 'check', 'placing.json'), JSON.stringify({ branch: 'work' }));
     expect(s.place().output).toMatchObject({ status: 'placed' });
     expect(s.git('symbolic-ref', '--short', 'HEAD')).toBe('work');
+  });
+
+  test("a person's edits on the branch after a stopped check are kept", () => {
+    const s = stack();
+    writeJson(join(s.artifacts, 'plan', 'slices.json'), []);
+    mkdirSync(join(s.artifacts, 'check'), { recursive: true });
+    writeFileSync(join(s.artifacts, 'check', 'placing.json'), JSON.stringify({ branch: 'work' }));
+    writeFileSync(join(s.repo, 'c.txt'), 'edited by a person\n');
+    expect(s.place().output).toMatchObject({ status: 'nothing' });
+    expect(readFileSync(join(s.repo, 'c.txt'), 'utf8')).toBe('edited by a person\n');
+    expect(existsSync(join(s.artifacts, 'check', 'placing.json'))).toBe(false);
+  });
+
+  test('a placement stopped before the branches moved leaves the boundaries before it', () => {
+    const s = stack({ outOfOrder: true });
+    writeJson(join(s.artifacts, 'build', 'layers.json'), [{ name: 'one', tip: '0'.repeat(40) }]);
+    writeJson(join(s.artifacts, 'build', 'layers.previous.json'), [{ name: 'one', tip: s.two }]);
+    expect(s.place().output).toMatchObject({ status: 'placed' });
+    expect(s.subjects()).toEqual(['one: change a', 'two: change b', 'three: fix what one broke in a', 'three: change c']);
   });
 
   test('a fix at the start of the next pull request moves only the boundary', () => {

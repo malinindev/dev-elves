@@ -1,7 +1,7 @@
 // State of the build loop: one unit at a time, implemented, checked and reviewed before the next
 // one starts. A file in the run's artifacts, written atomically. Each iteration gets a token at
 // `pick`; `record` applies an iteration once, so a replayed iteration never counts twice.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -73,10 +73,16 @@ export function write(state: State) {
 }
 export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
-/** Adds moves to the pending ones; a later move of the same commit replaces the earlier one. */
+/**
+ * Adds moves to the pending ones, by full commit where a ref resolves in the checkout; a later
+ * move of the same commit replaces the earlier one.
+ */
 export function addMoves(state: State, moves: Move[]) {
-  const added = new Set(moves.map(m => m.commit));
-  state.moves = [...(state.moves ?? []).filter(m => !added.has(m.commit)), ...moves];
+  if (!moves.length) return;
+  const full = (ref: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).stdout.trim() || ref;
+  const resolved = moves.map(m => ({ commit: full(m.commit), into: full(m.into) }));
+  const added = new Set(resolved.map(m => m.commit));
+  state.moves = [...(state.moves ?? []).filter(m => !added.has(m.commit)), ...resolved];
 }
 
 // The pull requests of a stack, bottom first, each the units it ships; empty for one pull request.

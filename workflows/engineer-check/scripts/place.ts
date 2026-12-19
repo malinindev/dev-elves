@@ -16,6 +16,8 @@ import { checkCommands, runChecks } from '../../.shared/run-checks.ts';
 type Status = 'nothing' | 'placed' | 'failed' | 'blocked';
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const layersFile = join(artifacts, 'build', 'layers.json');
+// The record before the last placement, for a placement stopped before its branches moved.
+const previousFile = join(artifacts, 'build', 'layers.previous.json');
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const tryGit = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
 const resolve = (ref: string) => {
@@ -27,7 +29,8 @@ const short = (commit: string) => commit.slice(0, 10);
 
 /**
  * The last commit of each pull request but the top one, bottom first, or null when they cannot be
- * told. After the first delivery: the published branches. Else the last placement's record. Else
+ * told. After the first delivery: the published branches. Else the last placement's record, or the
+ * one before it when that placement stopped before the branches moved. Else
  * from the build: a pull request ends where the next one's first unit started, which holds only
  * when the units were built pull request by pull request.
  */
@@ -37,8 +40,8 @@ function layerTips(all: Slice[], state: State, position: Map<string, number>, pu
     return at.every((p, i) => p >= 0 && (i === 0 || p > at[i - 1])) && at.at(-1)! < position.size - 1 ? tips : null;
   };
   if (published) return published.length === all.length ? ordered(published.slice(0, -1).map(pr => resolve(`refs/heads/${pr.head}`))) : null;
-  if (existsSync(layersFile)) {
-    const saved = ordered((JSON.parse(readFileSync(layersFile, 'utf8')) as { tip: string }[]).map(l => l.tip));
+  for (const file of [layersFile, previousFile].filter(f => existsSync(f))) {
+    const saved = ordered((JSON.parse(readFileSync(file, 'utf8')) as { tip: string }[]).map(l => l.tip));
     if (saved && saved.length === all.length - 1) return saved;
   }
   const started = all.flatMap((slice, k) =>
@@ -87,7 +90,7 @@ function place(): { status: Status; findings: string } {
     // The fixer of this round was told why earlier moves could not be placed: those it did not
     // list again are dropped. Until a fixer has seen them, they stay, across a continued run too.
     state.moves = (state.moves ?? []).filter(placeable);
-    addMoves(state, (fixed.moves ?? []).map(m => ({ commit: resolve(m.commit) || m.commit, into: resolve(m.into) || m.into })));
+    addMoves(state, fixed.moves ?? []);
     // Kept before anything else: a placement that fails leaves them pending for the next round.
     write(state);
   }
@@ -112,9 +115,9 @@ function place(): { status: Status; findings: string } {
     const k = tips.findIndex(tip => at <= position.get(tip)!);
     return k < 0 ? tips.length : k;
   };
-  const record = (layerTipsNow: string[]) => {
+  const record = (layerTipsNow: string[], file = layersFile) => {
     mkdirSync(join(artifacts, 'build'), { recursive: true });
-    writeFileSync(layersFile, JSON.stringify(layerTipsNow.map((tip, k) => ({ name: all[k].name, tip })), null, 2));
+    writeFileSync(file, JSON.stringify(layerTipsNow.map((tip, k) => ({ name: all[k].name, tip })), null, 2));
   };
 
   const wrong = pending.filter(m => !placeable(m)).map(m => `${m.commit} (fixes ${m.into})`);
@@ -197,6 +200,8 @@ function place(): { status: Status; findings: string } {
   }
 
   // The new layer record first: it counts only once the branches below point into the new history.
+  // Until then the boundaries before it, kept aside, still do.
+  record(tips, previousFile);
   record(newTips);
   const updates = [
     `update HEAD ${parent} ${head}`,

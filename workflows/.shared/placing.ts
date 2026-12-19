@@ -7,11 +7,18 @@ import { join } from 'node:path';
 /** Where the check of a moved-into pull request records the branch it left. */
 export const placingFile = (artifacts: string) => join(artifacts, 'check', 'placing.json');
 
-/** Puts the checkout back on the branch an interrupted check left; does nothing without one. */
+/**
+ * Puts the checkout back on the branch an interrupted check left; does nothing without one. Away
+ * from the branch, tracked changes are the check's own and are dropped; on it, they are a
+ * person's, and stay.
+ */
 export function restoreBranch(file: string) {
   if (!existsSync(file)) return;
   const { branch } = JSON.parse(readFileSync(file, 'utf8')) as { branch: string };
-  const back = spawnSync('git', ['checkout', '--quiet', '--force', branch], { encoding: 'utf8' });
-  if (back.status !== 0) throw new Error(`Cannot put the checkout back on ${branch}: ${back.stderr.trim()}`);
+  const current = spawnSync('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  if (current !== branch) {
+    const back = spawnSync('git', ['checkout', '--quiet', '--force', branch], { encoding: 'utf8' });
+    if (back.status !== 0) throw new Error(`Cannot put the checkout back on ${branch}: ${back.stderr.trim()}`);
+  }
   rmSync(file);
 }

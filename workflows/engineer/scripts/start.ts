@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
-import type { State } from '../../.shared/build-state.ts';
+import { addMoves, type Move, type State } from '../../.shared/build-state.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { fingerprint, QA_SETTINGS, type Saved, savedFile } from '../../.shared/saved-validation.ts';
 import { hasMark, markSimplified } from '../../.shared/simplified.ts';
@@ -111,10 +111,17 @@ function keepRound(nodes: Outcome[], last: number, later: boolean): boolean {
   const skipped = (id: string) => !at(id) || at(id)?.state === 'skipped';
   // Fixes that could not move leave a pull request without them, whatever the checks said.
   const placed = skipped('place') || ['nothing', 'placed'].includes(String(done('place')?.status));
+  // A blocked decision waits for a person: taken again, it would block every later run.
+  const decided = (outputs: Saved['outputs']) => {
+    const consolidated = outputs.consolidate as { contradictions?: boolean; decision?: string } | null;
+    const judged = outputs.judge as { decision?: string } | null;
+    return (consolidated?.contradictions === true ? judged?.decision : consolidated?.decision) ?? '';
+  };
   // A round that took an earlier validation itself passes that one on.
   if (done('reuse')?.hit === true) {
     const inherited = existsSync(previous) ? (JSON.parse(readFileSync(previous, 'utf8')) as Saved) : null;
-    return inherited !== null && placed && !(later && inherited.outputs.qa?.ran === true) && keep(() => cpSync(previous, savedFile(artifacts)));
+    const usable = inherited !== null && placed && decided(inherited.outputs) !== 'blocked' && !(later && inherited.outputs.qa?.ran === true);
+    return usable && keep(() => cpSync(previous, savedFile(artifacts)));
   }
   const snapshot = done('snapshot');
   const consolidate = done('consolidate');
@@ -125,24 +132,26 @@ function keepRound(nodes: Outcome[], last: number, later: boolean): boolean {
     placed &&
     (consolidate.contradictions === true ? done('judge') !== null : skipped('judge')) &&
     (skipped('fix') || done('fix')?.status === 'complete');
-  const tree = whole ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${String(snapshot?.sha)}^{tree}`], { encoding: 'utf8' }).stdout.trim() : '';
+  const outputs: Saved['outputs'] = {
+    code_review: done('code-review'),
+    requirements: done('requirements'),
+    tests: done('tests'),
+    qa: done('qa__finish'),
+    consolidate,
+    judge: done('judge'),
+  };
+  const tree = whole && decided(outputs) !== 'blocked' ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${String(snapshot?.sha)}^{tree}`], { encoding: 'utf8' }).stdout.trim() : '';
   if (!tree) return false;
-  // The round recorded what it judged; a round of a pack before 0.9.7 did not, and is judged by
-  // the documents it hands over.
+  // The round recorded what it judged. A round of a pack before 0.9.7 did not, and the documents
+  // as they are now stand for what it judged only in the last round begun: a later one may change them.
   const recorded = done('reuse')?.fingerprint;
+  if (!(typeof recorded === 'string' && recorded) && later) return false;
   const inputs = record(basename(adopted))?.metadata?.inputs ?? {};
   const saved: Saved = {
     fingerprint: typeof recorded === 'string' && recorded ? recorded : fingerprint(artifacts, tree, Object.fromEntries(QA_SETTINGS.map(name => [name, inputs[name] ?? '']))),
     run: basename(adopted),
     round: last,
-    outputs: {
-      code_review: done('code-review'),
-      requirements: done('requirements'),
-      tests: done('tests'),
-      qa: done('qa__finish'),
-      consolidate,
-      judge: done('judge'),
-    },
+    outputs,
   };
   return keep(() => writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2)));
 }
@@ -164,6 +173,11 @@ function adopt() {
   const state = JSON.parse(readFileSync(file, 'utf8')) as State;
   const fresh = { status: 'pending', rounds: 0, checks: 0, consults: 0, mode: 'retry', findings: '', review: '', serious: [], review_failures: 0 };
   const finished = state.units.every(u => u.status === 'done');
+  // Moves an implementer listed in an iteration the run stopped in before recording it.
+  const iteration = (n: Outcome) => n.loop_group_path?.find(p => p.groupId === 'build__units')?.iteration ?? 0;
+  const steps = outcomes().filter(n => n.state === 'completed' && n.node_id.startsWith('build__units.'));
+  const recorded = new Set(steps.filter(n => n.node_id === 'build__units.record').map(iteration));
+  addMoves(state, steps.filter(n => n.node_id === 'build__units.implement' && !recorded.has(iteration(n))).flatMap(n => (n.output?.moves ?? []) as Move[]));
   for (const unit of state.units.filter(u => u.status === 'blocked')) {
     const why = `The earlier run stopped here: ${state.blocked}. A person continued it${note ? ` with this note: ${note}` : ''}.`;
     const work = unit.start_sha ? ` The unit's earlier work since ${unit.start_sha} is in the checkout: go on from it.` : '';

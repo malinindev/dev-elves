@@ -72,7 +72,7 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
 function validated(
   old: string,
   sha: string,
-  options: { contradictions?: boolean; judged?: boolean; reused?: boolean; nextBegun?: boolean; reviewIncomplete?: boolean; qaNotRun?: boolean; fingerprint?: string; placeFailed?: boolean; noQa?: boolean; simplified?: boolean } = {},
+  options: { contradictions?: boolean; judged?: boolean; reused?: boolean; nextBegun?: boolean; reviewIncomplete?: boolean; qaNotRun?: boolean; fingerprint?: string; placeFailed?: boolean; noQa?: boolean; simplified?: boolean; decision?: string } = {},
 ) {
   const node = (id: string, output: unknown, round = 1, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
   const nodes = [
@@ -90,8 +90,8 @@ function validated(
           options.noQa
             ? node('qa__finish', null, 2, 'skipped')
             : node('qa__finish', options.qaNotRun ? { ran: false, passed: false, report: '', problem: 'tool-missing' } : { ran: true, passed: true, report: '/qa.md', problem: '' }, 2),
-          node('consolidate', { decision: 'accept', contradictions: Boolean(options.contradictions), findings: '', summary: 'fine' }, 2),
-          node('judge', options.judged ? { decision: 'accept', findings: '', summary: 'judged' } : null, 2, options.judged ? 'completed' : 'skipped'),
+          node('consolidate', { decision: options.judged ? 'fix' : (options.decision ?? 'accept'), contradictions: Boolean(options.contradictions), findings: '', summary: 'fine' }, 2),
+          node('judge', options.judged ? { decision: options.decision ?? 'accept', findings: '', summary: 'judged' } : null, 2, options.judged ? 'completed' : 'skipped'),
         ]),
     ...(options.placeFailed ? [node('place', { moved: false, status: 'failed', findings: 'a move named no commit' }, 2)] : []),
     // The person stopped the run once the next round's fix was done.
@@ -167,6 +167,21 @@ describe('a run that goes on from an earlier one', () => {
     const output = start('go on').output;
     expect(output).toMatchObject({ base, adopted: true });
     expect(output.task).toStartWith('Fix the sidebar\n\n');
+  });
+
+  test("moves an implementer listed in an iteration stopped before its record are kept, by full commit", () => {
+    const run = earlierRun();
+    const step = (id: string, iteration: number, output: unknown) => ({ node_id: `build__units.${id}`, state: 'completed', output, loop_group_path: [{ groupId: 'build__units', iteration }] });
+    const recordedMove = { commit: run.base.slice(0, 8), into: run.base.slice(0, 8) };
+    writeJson(join(run.old, '.archon', 'node-outcomes', 'a.json'), {
+      nodes: [step('record', 2, {}), step('implement', 3, { status: 'complete', moves: [{ commit: run.work.slice(0, 8), into: run.base.slice(0, 8) }] })],
+    });
+    run.start('Go on.');
+    expect(JSON.parse(readFileSync(join(run.artifacts, 'build', 'state.json'), 'utf8')).moves).toEqual([{ commit: run.work, into: run.base }]);
+    const done = earlierRun();
+    writeJson(join(done.old, '.archon', 'node-outcomes', 'a.json'), { nodes: [step('record', 3, {}), step('implement', 3, { status: 'complete', moves: [recordedMove] })] });
+    done.start('Go on.');
+    expect(JSON.parse(readFileSync(join(done.artifacts, 'build', 'state.json'), 'utf8')).moves).toBeUndefined();
   });
 
   test('is refused without Archon\'s record of where the earlier run started', () => {
@@ -262,12 +277,12 @@ describe('a run continued after its final checks takes the validation they finis
 
   test('a run stopped in the next round keeps the round before it, but not its QA recordings, which that round moves aside', () => {
     const run = earlierRun({ blocked: false });
-    validated(run.old, run.work, { nextBegun: true, noQa: true });
+    validated(run.old, run.work, { nextBegun: true, noQa: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint) });
     run.start('Go on.');
     expect(JSON.parse(readFileSync(join(run.artifacts, 'check', 'saved.json'), 'utf8'))).toMatchObject({ round: 2 });
     expect(reuse(run.artifacts, run.dir)).toMatchObject({ hit: true });
     const withQa = earlierRun({ blocked: false });
-    validated(withQa.old, withQa.work, { nextBegun: true });
+    validated(withQa.old, withQa.work, { nextBegun: true, fingerprint: String(reuse(withQa.old, withQa.dir)?.fingerprint) });
     withQa.start('Go on.');
     expect(existsSync(join(withQa.artifacts, 'check', 'saved.json'))).toBe(false);
   });
@@ -291,6 +306,27 @@ describe('a run continued after its final checks takes the validation they finis
     writeFileSync(join(changed.old, 'doc.md'), '# Plan\n\n- R1. Sidebar, changed after the round.\n');
     changed.start('Go on.');
     expect(reuse(changed.artifacts, changed.dir)).toMatchObject({ hit: false });
+  });
+
+  test('an earlier round of a pack that recorded no fingerprint is not kept: later rounds may have changed its documents', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work, { nextBegun: true, noQa: true });
+    run.start('Go on.');
+    expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+  });
+
+  test('a blocked decision is not kept, nor passed on: it waits for a person', () => {
+    for (const option of [{ decision: 'blocked' }, { contradictions: true, judged: true, decision: 'blocked' }]) {
+      const run = earlierRun({ blocked: false });
+      validated(run.old, run.work, option);
+      run.start('Go on.');
+      expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+    }
+    const forwarded = earlierRun({ blocked: false });
+    validated(forwarded.old, forwarded.work, { reused: true });
+    writeJson(join(forwarded.old, 'check', 'saved.json'), { fingerprint: 'f', run: 'first', round: 3, outputs: { consolidate: { decision: 'blocked', contradictions: false } } });
+    forwarded.start('Go on.');
+    expect(existsSync(join(forwarded.artifacts, 'check', 'saved.json'))).toBe(false);
   });
 
   test('a round whose fixes could not move is not kept, nor passed on', () => {
