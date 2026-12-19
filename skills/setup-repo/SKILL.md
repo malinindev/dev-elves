@@ -33,10 +33,11 @@ Two files hold the setup:
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`. When `doc_language` or `title_language` is missing, ask for them as in
 step 4 and add them to the file where it is: a file tracked by git then needs a commit, so say
-so. When `verify_command` or `integration_command` runs a test suite (see step 3), say so and
-offer the targeted version. When `review_bots` is missing, find the bots as in step 3 and offer
-the line. Since 0.10.0 the plan has no approval: Archon refuses to start a run while the file still has
-`approve_plan`, so remove that line (say so). Otherwise change nothing unless the user asks, say the repository is
+so. When `verify_command` or `integration_command` runs a test suite, or a check over the whole
+repository that the tool could scope to the change (see step 3), say so and offer the targeted
+version: an existing command keeps running as it is until the user takes it. When `review_bots` is missing, find the bots as in step 3 and offer
+the line. Since 0.10.0 the plan has no approval and `approve_plan` does nothing: remove that line
+when the file has it (say so). Otherwise change nothing unless the user asks, say the repository is
 ready, and stop here.
 
 ## 3. Find what the project needs
@@ -67,8 +68,12 @@ the pull request whose commit broke it.
   for code it did not touch.
 - `integration_command`: the checks of the whole task, which run at the end of each pull request
   of a stack, before independent validation and after every fix: the static checks CI runs
-  beyond `verify_command`, such as dead-code or project rule checks. No tests beyond those of
-  `verify_command`. Leave it out when there is nothing more; `verify_command` then runs instead.
+  beyond `verify_command`, such as dead-code or project rule checks, scoped to what the change
+  reaches the same way (the affected packages, or the files of
+  `git diff origin/$BASE_BRANCH...HEAD`) wherever the tool takes a scope. A check that only runs
+  over the whole repository (a dead-code check of exports, say) stays as it is only when it takes
+  a few minutes at most. No tests beyond those of `verify_command`. Leave it out when there is
+  nothing more; `verify_command` then runs instead.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without

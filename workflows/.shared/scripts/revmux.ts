@@ -196,7 +196,10 @@ function review(): Output {
     report = '';
   }
   const json = JSON.stringify(findings.map(f => ({ id: f.id, severity: f.severity, title: f.title, file: f.file ?? '', line: f.line ?? 0 })), null, 2);
-  const list = report && !tryWrite(report.replace(/\.md$/, '.json'), json) ? report.replace(/\.md$/, '.json') : '';
+  const listFailed = report ? tryWrite(report.replace(/\.md$/, '.json'), json) : 'no report';
+  const list = listFailed ? '' : report.replace(/\.md$/, '.json');
+  // The findings as JSON carry them to the fixer and the remarks: without them the round is no review.
+  if (listFailed && !why) why = `its findings list could not be written (${listFailed})`;
   return {
     complete: !why,
     clean: !why && blocking.length === 0,

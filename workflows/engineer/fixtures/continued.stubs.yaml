@@ -7,7 +7,7 @@ research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","siz
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }
 pick: { finished: false, phase: fix, unit: "", title: "", mode: implement, attempt: 0, start: abc123, findings: "", guidance: "", can_consult: false, integration: "pnpm knip", task: pr-1, profile: comprehensive, scope: "Review the changes", goal: "g", report: "/r/02/findings.md", previous: "/r/01/findings.json", code: "2", checks: "", note: "Keep the old API" }
-fix: { status: fixed, summary: "Null check added", code: 1, repeated: [], prose_only: false, widened: false, moves: [] }
+fix: { status: fixed, summary: "Null check added", code: 1, repeated: [], excluded: [], prose_only: false, widened: false, moves: [] }
 verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 2, total: 2 }
 build__result: { status: done, summary: "2 units built. Review loops: whole change: clean after 3 rounds." }
@@ -15,6 +15,7 @@ check__context: { ui: true }
 next: { finished: false, phase: review, findings: "/a/check/findings-1.md", fix_moves: "[]", fixes_left: true, retries_left: true, integration: "", task: check-fixes-1, profile: comprehensive, start: abc555, scope: "Review the fixes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
 review-round: { complete: true, clean: true, blocking: 0, minor: 1, report: "/r/03/findings.md", list: "/r/03/findings.json", serious: "[]", round: 1, last: false }
 apply: { finished: true }
+check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered with one open remark." }
 check__qa-ran: { ran: false }
 check__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }

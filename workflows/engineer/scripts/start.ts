@@ -14,6 +14,7 @@ import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
 import { checkStart, readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { startLoop } from '../../.shared/review-loop.ts';
 import { type Saved, savedFile } from '../../.shared/saved-validation.ts';
@@ -107,11 +108,24 @@ function adoptOldCheck() {
   const lastFix = rounds.find(r => done('fix', r));
   if (lastFix && !done('place', lastFix)) state.fix_moves = (done('fix', lastFix)?.moves ?? []) as Move[];
   const reviewed = rounds.find(r => done('code-review', r)?.complete === true && typeof done('snapshot', r)?.sha === 'string');
-  const judged = reviewed ? String(done('snapshot', reviewed)?.sha) : '';
+  // A round's fix answers the round before, whose snapshot is the commit it started on. With no
+  // completed review, every fix goes through the loop from the commit the first one started on.
+  const firstFix = [...rounds].reverse().find(r => done('fix', r));
+  const from = reviewed ?? (firstFix && typeof done('snapshot', firstFix - 1)?.sha === 'string' ? firstFix - 1 : undefined);
+  const judged = from ? String(done('snapshot', from)?.sha) : '';
+  // What the last completed review left open, when no fix after it is reviewed here, stays open.
+  const review = reviewed ? done('code-review', reviewed) : null;
+  if (review && review.clean !== true && git('rev-parse', `${judged}^{tree}`) === git('rev-parse', 'HEAD^{tree}')) {
+    addRemarks(WHOLE, [`The code review of the earlier run left critical or major findings open: ${String(review.report ?? 'see its report')}`]);
+  }
+  const carried = join(adopted, 'build', 'carried.md');
+  if (existsSync(carried) && readFileSync(carried, 'utf8').trim() && !readFileSync(carried, 'utf8').startsWith('No findings carried')) {
+    addRemarks(WHOLE, [`The earlier run carried these documentation findings to the end: ${readFileSync(carried, 'utf8').trim().slice(0, 2000)}`]);
+  }
   if (judged && git('rev-parse', `${judged}^{tree}`) !== git('rev-parse', 'HEAD^{tree}')) {
     // The fixes since that review answered the findings of each round from it on.
     const names = rounds
-      .filter(r => r >= (reviewed ?? 0) && r < (lastFix ?? 0))
+      .filter(r => r >= (from ?? 0) && r < (lastFix ?? 0))
       .sort((a, b) => a - b)
       .map(r => String(done('round', r)?.findings ?? ''))
       .filter(Boolean)
@@ -145,6 +159,8 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
     if (done('integrate', r)?.passed !== true || done('snapshot', r)?.clean !== true || !done('requirements', r)) continue;
     if (typeof recorded !== 'string' || !recorded) continue;
     if (qa?.ran === true && qaRounds.some(q => q > r)) continue;
+    // Blind QA that started in this round and did not finish is no validation of it.
+    if (!qa && qaRounds.includes(r)) continue;
     const saved: Saved = { fingerprint: recorded, run: basename(adopted), round: r, outputs: { requirements: done('requirements', r), qa } };
     writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
     return;
@@ -155,8 +171,13 @@ function keepValidation(rounds: number[], done: (id: string, r: number) => Recor
 function adopt(note: string) {
   // Not the earlier run's app processes: their IDs may belong to others by now.
   const own = (path: string) => basename(path) !== 'app.pids';
-  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'remarks.json', 'remarks.md', 'plan', 'qa', 'build', 'check', 'revmux']) {
+  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'remarks.json', 'remarks.md', 'plan', 'qa', 'build', 'check', 'checks', 'ship', 'revmux']) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true, filter: own });
+  }
+  // The state names files by path: they point at the copies, which stay when the earlier run's files go.
+  for (const name of ['build/state.json', 'check/state.json', 'check/saved.json']) {
+    const file = join(artifacts, name);
+    if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(adopted, artifacts));
   }
   if (!exists()) return;
   const stored = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as { blocked?: string; loops?: unknown };
@@ -194,6 +215,9 @@ function adopt(note: string) {
 function noteToCheck(check: ReturnType<typeof readCheck>, note: string) {
   if (check.phase === 'review' && check.loop) {
     check.loop.note = note;
+  } else if (check.phase === 'fix' && check.findings && existsSync(check.findings)) {
+    // A fix under way keeps its findings and where its commits started; the note is one more.
+    writeFileSync(check.findings, `${readFileSync(check.findings, 'utf8').trimEnd()}\n\nA person continued the run after it stopped, with this note. Do what it asks too:\n\n${note}\n`);
   } else {
     const file = join(artifacts, 'check', `findings-note-${Date.now()}.md`);
     mkdirSync(join(artifacts, 'check'), { recursive: true });

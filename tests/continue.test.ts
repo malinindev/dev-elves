@@ -216,6 +216,29 @@ describe('a run that goes on from an earlier one', () => {
     expect(ours.start('go on').output).toMatchObject({ adopted: true });
   });
 
+  test('a published run of this pack keeps its pull requests, and its state names the copied files', () => {
+    const run = earlierRun({ published: true });
+    newBuild(run, 'done');
+    const findings = join(run.old, 'check', 'findings-1.md');
+    writeJson(join(run.old, 'check', 'state.json'), { phase: 'validate', findings, pr_urls: ['https://github.com/o/r/pull/1'] });
+    writeFileSync(findings, 'R1 not met');
+    run.start('');
+    expect(JSON.parse(readFileSync(join(run.artifacts, 'ship', 'prs.json'), 'utf8'))).toHaveLength(1);
+    expect(run.check().findings).toBe(join(run.artifacts, 'check', 'findings-1.md'));
+  });
+
+  test('a note on a fix under way is added to its findings, and the fix keeps where its commits start', () => {
+    const run = earlierRun();
+    newBuild(run, 'done');
+    const findings = join(run.old, 'check', 'findings-1.md');
+    writeJson(join(run.old, 'check', 'state.json'), { phase: 'fix', findings, fix_base: run.base, fixes: 1 });
+    writeFileSync(findings, 'R1 not met');
+    run.start('Mind the cache.');
+    const check = run.check();
+    expect(check).toMatchObject({ phase: 'fix', fix_base: run.base, findings: join(run.artifacts, 'check', 'findings-1.md') });
+    expect(readFileSync(check.findings, 'utf8')).toBe('R1 not met\n\nA person continued the run after it stopped, with this note. Do what it asks too:\n\nMind the cache.\n');
+  });
+
   test("the earlier run's app process IDs are not taken over", () => {
     const run = earlierRun();
     oldBuild(run, false);
@@ -231,7 +254,7 @@ describe('a run that goes on from an earlier one', () => {
 describe('the final check of a run from an earlier pack', () => {
   // The node outcomes of a final check that ran two rounds: the second fixed what the first found
   // and stopped after its fix, before placing it.
-  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean } = {}) {
+  function stoppedAfterFix(run: Run, options: { judged?: string; placed?: boolean; integrateFailed?: boolean; noRequirements?: boolean; fingerprint?: string; laterQa?: boolean; qaUnfinished?: boolean } = {}) {
     const node = (id: string, output: unknown, round: number, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
     writeJson(join(run.old, 'check', 'findings-1.md'), 'R1 not met');
     const nodes = [
@@ -240,7 +263,7 @@ describe('the final check of a run from an earlier pack', () => {
       ...(options.fingerprint ? [node('reuse', { hit: false, saved: '', note: '', fingerprint: options.fingerprint }, 1)] : []),
       node('code-review', { complete: true, clean: false, blocking: 1, report: '/r.md' }, 1),
       ...(options.noRequirements ? [] : [node('requirements', { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] }, 1)]),
-      node('qa__finish', { ran: true, passed: true, report: '/qa.md', problem: '' }, 1),
+      ...(options.qaUnfinished ? [node('qa__start', { started: true }, 1)] : [node('qa__finish', { ran: true, passed: true, report: '/qa.md', problem: '' }, 1)]),
       node('round', { next: 'fix', findings: '/elsewhere/check/findings-1.md', round: 1 }, 1),
       node('fix', { status: 'complete', summary: 'fixed', blocker: '', moves: [{ commit: run.work, into: run.base }] }, 2),
       ...(options.placed ? [node('place', { moved: true, status: 'placed', findings: '' }, 2)] : []),
@@ -337,6 +360,40 @@ describe('the final check of a run from an earlier pack', () => {
     }
   });
 
+  test('a round whose blind QA started and did not finish is not kept', () => {
+    const run = earlierRun();
+    oldBuild(run, false);
+    stoppedAfterFix(run, { judged: run.work, placed: true, fingerprint: String(reuse(run.old, run.dir)?.fingerprint), qaUnfinished: true });
+    run.start('');
+    expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+  });
+
+  test('what its last code review left open, and the documentation findings it carried, become remarks', () => {
+    const run = earlierRun();
+    oldBuild(run, false);
+    writeFileSync(join(run.old, 'build', 'carried.md'), '- [major] The README names a removed flag.\n');
+    stoppedAfterFix(run, { judged: run.work, placed: true });
+    run.start('');
+    const texts = (JSON.parse(readFileSync(join(run.artifacts, 'remarks.json'), 'utf8')) as { text: string }[]).map(r => r.text);
+    expect(texts).toEqual(['The code review of the earlier run left critical or major findings open: /r.md', 'The earlier run carried these documentation findings to the end: - [major] The README names a removed flag.']);
+  });
+
+  test('fixes no completed code review judged go through the review loop from the commit the first one started on', () => {
+    const run = earlierRun();
+    oldBuild(run, false);
+    const node = (id: string, output: unknown, round: number) => ({ node_id: `check__rounds.${id}`, state: 'completed', output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
+    writeJson(join(run.old, '.archon', 'node-outcomes', 'a.json'), {
+      nodes: [
+        node('integrate', { ran: true, passed: false, log: '/l.log' }, 1),
+        node('snapshot', { sha: run.base, clean: true, problems: '' }, 1),
+        node('round', { next: 'fix', findings: '/x/check/findings-1.md', round: 1 }, 1),
+        node('fix', { status: 'complete', summary: '', blocker: '', moves: [] }, 2),
+      ],
+    });
+    run.start('');
+    expect(run.check()).toMatchObject({ phase: 'review', loop: { start: run.base }, findings: join(run.artifacts, 'check', 'findings-1.md') });
+  });
+
   test('a validation with failing checks or no requirements check is not kept', () => {
     for (const option of [{ integrateFailed: true }, { noRequirements: true }]) {
       const run = earlierRun();
@@ -353,6 +410,7 @@ describe('the preflight of a run', () => {
     const dir = scratch();
     execFileSync('git', ['init', '-q'], { cwd: dir });
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    execFileSync('git', ['config', 'user.email', 't@t'], { cwd: dir });
     const bin = join(dir, 'bin');
     fakeTools(bin, broken);
     mkdirSync(join(dir, 'claude'));
@@ -372,6 +430,12 @@ describe('the preflight of a run', () => {
     expect(result.stderr).toContain('PATH of the run:');
   });
 
+  test('a machine that is not ready refuses at once, without trying the check commands', () => {
+    const started = Date.now();
+    expect(machine(['codex'])('sleep 100').output).toBeNull();
+    expect(Date.now() - started).toBeLessThan(20_000);
+  });
+
   test('a new run tries its check commands on the start commit, and a broken one refuses it', () => {
     const preflight = machine();
     expect(preflight('true').output).toEqual({ ready: true });
@@ -380,9 +444,10 @@ describe('the preflight of a run', () => {
     expect(broken.stderr).toContain('The check command fails on the commit the run starts from: `pnpm-that-does-not-exist lint`');
   });
 
-  test('a continued run checks the machine only: its checkout is not the start commit', () => {
-    const preflight = machine();
-    expect(preflight('pnpm-that-does-not-exist lint', { ADOPTED_RUN_DIR: '/old-run' }).output).toEqual({ ready: true });
+  test('a continued run is not refused for a check that fails on its earlier work, which it names', () => {
+    const result = machine()('pnpm-that-does-not-exist lint', { ADOPTED_RUN_DIR: '/old-run' });
+    expect(result.output).toEqual({ ready: true });
+    expect(result.stderr).toContain('Warning: The check command fails on the work the run goes on from: `pnpm-that-does-not-exist lint`');
   });
 });
 

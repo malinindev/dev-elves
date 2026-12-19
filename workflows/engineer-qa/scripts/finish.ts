@@ -1,5 +1,5 @@
 // Turns the QA agent's answer into the report a person and the verdict read. A UI change passes
-// only when every acceptance scenario frozen at plan approval has a `pass` on every device QA
+// only when every acceptance scenario frozen when the plan was extracted has a `pass` on every device QA
 // checks, matched by ID: a missing, duplicated, failed or blocked check is not a pass.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,7 +24,7 @@ if (problem) {
 } else if (!answer) {
   emit({ ran: false, passed: false, report: '', problem: 'incomplete' });
 } else {
-  // Scenarios frozen at plan approval stay expected even if the scenario file loses one.
+  // Scenarios frozen when the plan was extracted stay expected even if the scenario file loses one.
   const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
   const current = [...readFileSync(join(dir, 'scenarios.md'), 'utf8').matchAll(/^## ([^:\n]+):/gm)].map(m => m[1].trim());
   const ids = [...new Set([...(existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : []), ...current])];

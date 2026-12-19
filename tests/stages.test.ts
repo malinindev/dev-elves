@@ -252,7 +252,7 @@ else
   echo '{"sources":{"expected":1,"reported":1,"degraded":[]},"findings":[]}'
 fi
 `;
-  const unit = { task: 'build', profile: 'focused', base: 'HEAD', scope: 'a unit', goal: '', context_files: '', review_rounds: '3' };
+  const unit = { task: 'pr-1', profile: 'comprehensive', base: 'HEAD', scope: 'a pull request', goal: '', context_files: '', review_rounds: '3' };
   const plan = { task: 'plan', profile: 'ew-plan', base: 'HEAD', scope: 'the plan', goal: '', context_files: '', review_rounds: '2' };
   /** A checkout (the artifacts directory, a git repository) and a revmux on PATH running `script`. */
   function checkout(script: string) {
@@ -281,10 +281,10 @@ fi
   test('each review of a task is a round of its own, beside the task file revmux keeps', () => {
     const { artifacts, review } = checkout(fake);
     expect(review(unit).output).toMatchObject({ complete: true, round: 1 });
-    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'build', 'task.md'))).toBe(true);
+    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'pr-1', 'task.md'))).toBe(true);
     expect(review(unit).output).toMatchObject({ complete: true, round: 2 });
     expect(review(unit).output).toMatchObject({ complete: true, round: 3, last: true });
-    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'build', '03', 'findings.md'))).toBe(true);
+    expect(existsSync(join(artifacts, 'revmux', 'tasks', 'pr-1', '03', 'findings.md'))).toBe(true);
   });
 
   test('the retry groups verification by reviewer, which a failure on long directory names cannot repeat', () => {
@@ -347,7 +347,7 @@ fi
   test('a task directory that cannot be read is an incomplete review, not a failed node', () => {
     const { artifacts, review } = checkout(fake);
     mkdirSync(join(artifacts, 'revmux', 'tasks'), { recursive: true });
-    writeFileSync(join(artifacts, 'revmux', 'tasks', 'build'), '');
+    writeFileSync(join(artifacts, 'revmux', 'tasks', 'pr-1'), '');
     const { status, output } = review(unit);
     expect(status).toBe(0);
     expect(output).toMatchObject({ complete: false, clean: false });
@@ -464,7 +464,7 @@ describe('blind QA result', () => {
   test('a pass without a video is not a pass', () => {
     expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }], undefined, ['AE1', 'AE2'], ['AE1'])).toMatchObject({ passed: false });
   });
-  test('a scenario frozen at plan approval stays required after the scenario file loses it', () => {
+  test('a scenario frozen when the plan was extracted stays required after the scenario file loses it', () => {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     mkdirSync(join(artifacts, 'plan'), { recursive: true });
@@ -810,23 +810,48 @@ describe('time and cost of a run', () => {
       done('build__units.review', 900_000, 'exec', { source: 'unavailable', reason: 'not_applicable' }),
       done('check__rounds.requirements', 30_000, 'agent', { source: 'unavailable', reason: 'unsupported' }),
       done('build__units', 2_000_000, 'loop_group', { source: 'provider', value: 9 }),
+      JSON.stringify({ type: 'node_error', duration_ms: null, ts: '2026-12-19T10:01:00.000Z', execution: { path: 'check__rounds.fix-findings', node: { kind: 'agent' }, attempt: { startedAt: '2026-12-19T10:00:00.000Z' }, spend: { costUsd: { source: 'provider', value: 0.1 } } } }),
       '{"type":"node_complete", cut short',
     ].join('\n'));
-    const output = runScript('engineer/scripts/timing.ts', {}, { artifacts, env: { PATH: `${join(workspace, 'none')}:${process.env.PATH}` } }).output;
-    expect(output).toMatchObject({ total: '31 min over 5 steps, $2.25 + not reported' });
+    const output = runScript('.shared/scripts/timing.ts', {}, { artifacts, env: { PATH: `${join(workspace, 'none')}:${process.env.PATH}` } }).output;
+    expect(output).toMatchObject({ total: '32 min over 6 steps, $2.35 + not reported' });
     const table = readFileSync(join(artifacts, 'timing.md'), 'utf8');
     expect(table).toContain('| plan__plan-large | 1 | 10 min | $1.50 |');
     expect(table).toContain('| build__units.implement | 2 | 5 min | $0.75 |');
     expect(table).toContain('| build__units.review | 1 | 15 min | — |');
     expect(table).toContain('| check__rounds.requirements | 1 | 30 s | not reported |');
     expect(table).not.toContain('| build__units |');
+    expect(table).toContain('| check__rounds.fix-findings | 1 (1 failed) | 1 min | $0.10 |');
     expect(readFileSync(join(artifacts, 'report.md'), 'utf8')).toContain('## Time and cost by step');
   });
   test('a run with no log says so instead of a table', () => {
     const workspace = scratch();
     const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');
     mkdirSync(artifacts, { recursive: true });
-    expect(runScript('engineer/scripts/timing.ts', {}, { artifacts }).output).toMatchObject({ total: '' });
+    expect(runScript('.shared/scripts/timing.ts', {}, { artifacts }).output).toMatchObject({ total: '' });
     expect(readFileSync(join(artifacts, 'timing.md'), 'utf8')).toContain("Archon's run log was not found");
+  });
+});
+
+describe('the project checks', () => {
+  test('a pass on the same clean tree is taken, but not once the base branch moved', () => {
+    const dir = scratch();
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'artifacts/\n');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const artifacts = join(dir, 'artifacts');
+    const count = join(dir, '..', `count-${Date.now()}`);
+    const check = () => runScript('.shared/scripts/check-command.ts', { command: `echo ran >> ${count}`, fallback: '', first: '', label: 'verify' }, { artifacts, cwd: dir, env: { BASE_BRANCH: 'main' } }).output;
+    const runs = () => readFileSync(count, 'utf8').trim().split('\n').length;
+    expect(check()).toMatchObject({ passed: true });
+    check();
+    expect(runs()).toBe(1);
+    git('commit', '-q', '--allow-empty', '-m', 'main moved');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('reset', '-q', '--hard', 'HEAD~1');
+    check();
+    expect(runs()).toBe(2);
   });
 });

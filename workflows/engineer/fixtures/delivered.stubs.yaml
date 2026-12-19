@@ -9,7 +9,7 @@ research__result: { adopted: false, kind: bug, size: small, ui: false, enough: t
 plan__context: { size: small }
 plan__plan-small: { status: planned, reason: "" }
 plan__planned: { status: planned, reason: "" }
-plan__review-state: { clean: true, line: "Small plan: no separate review beyond ce-plan's own document review." }
+plan__review-state: { clean: true, line: "Small plan: no separate review beyond ce-plan's own document review.", notes: [] }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
@@ -34,6 +34,7 @@ ship__compound: { changed: false, files: [] }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
 ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
 apply: { finished: true }
+check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered as one pull request." }
 check__qa-ran: { ran: false }
 check__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered as one pull request." }

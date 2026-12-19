@@ -39,8 +39,8 @@ Rules for this pipeline, on top of the skill's own:
   end-to-end one), nor a run of every test that imports a changed file: CI runs those, split
   across machines, and delivery waits for it. The pipeline runs the project's fast checks after
   this step.
-- The plan's conditions of approval (AC-IDs, at the end of the document) bind every unit they
-  touch: meet the ones that touch this unit.
+- A plan from a run of a pack before 0.10.0 may end with conditions of approval (AC-IDs): they
+  bind every unit they touch, so meet the ones that touch this unit.
 - When the project's checks fail, or a test fails in a run of your own that was not meant to fail
   (a test you wrote to reproduce a bug and a change you made to see a test fail are meant to), find
   the cause before changing anything: run the failing tests on the commit the run started from,

@@ -12,6 +12,13 @@ inputs:
     default: true
     section: Approvals
     description: A human approves the specification before Specification finishes.
+  approve_plan:
+    type: bool
+    default: false
+    section: Approvals
+    description: >-
+      Not used since 0.10.0: Engineering does not wait for a person to approve its plan. Kept so
+      settings files and adopted runs of earlier versions still load; remove it from yours.
 
   doc_language:
     default: ""
@@ -39,9 +46,9 @@ inputs:
     default: ""
     section: Checks
     description: >-
-      The checks of the whole task: at the end of each pull request of a stack but the top one,
-      before independent validation, after every later change and on each pull request a fix
-      moves into. The static checks CI runs beyond verify_command, such as dead-code or rule
+      The checks of the whole task: after the simplification of each pull request and every fix
+      of its review loop, before independent validation, after every later change and on each
+      pull request a fix moves into. The static checks CI runs beyond verify_command, such as dead-code or rule
       checks; no tests beyond verify_command's. Never a test suite, a browser one above all: it
       runs on every pull request of a stack and every round, hours on one machine. A test the
       task breaks without changing it is CI's to catch. Empty: verify_command runs instead.

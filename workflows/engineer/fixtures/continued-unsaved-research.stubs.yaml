@@ -15,6 +15,7 @@ next: { finished: false, phase: fix, findings: "/a/check/findings-note.md", fix_
 fix-findings: { status: complete, summary: "Merged origin/main", blocker: "", moves: [] }
 verify-fix: { ran: true, passed: true, log: "/v.log" }
 apply: { finished: true }
+check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered." }
 check__qa-ran: { ran: false }
 check__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered." }

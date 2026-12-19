@@ -3,7 +3,7 @@ description: |
   Building block of Engineering; not for a standalone run. Blind QA: starts the project's app
   (qa_start_command), or the apps of qa_apps the change touches, and has an agent with browser
   tools only (Playwright MCP, no file, shell or code access) check the acceptance scenarios frozen
-  at plan approval, recording a video and a screenshot per scenario.
+  when the plan was extracted, recording a video and a screenshot per scenario.
 
 provider: claude
 

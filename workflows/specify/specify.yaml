@@ -190,15 +190,31 @@ nodes:
       result_node: ""
       files: '{"spec": "spec.md"}'
 
+  # Runs however the steps ended, failed ones too.
+  - id: timing
+    display: { label: "Time and cost" }
+    depends_on: [decision]
+    trigger_rule: all_done
+    script: timing
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        total: { type: string }
+        file: { type: string }
+      required: [total, file]
+
   - id: finish
     display: { label: "Result" }
-    depends_on: [decision, on-spec-approved]
+    depends_on: [timing, decision, on-spec-approved]
     trigger_rule: none_failed_min_one_success
     script: finish
     runtime: bun
     with:
       enough: $route.output.enough
       missing: { from: $sufficiency.output.missing, if_skipped: "" }
+      timing: { from: $timing.output, if_skipped: null }
       decision: $decision.output.decision
       text: $decision.output.text
       target: $INPUTS.target

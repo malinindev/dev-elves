@@ -32,9 +32,9 @@ if [ "$errors" != 0 ]; then
   archon validate workflows --workflow-source workflows || true
   bad "archon validate reported errors ($errors)"
 fi
-# Expected warnings: plugin skills (checked below), and `blocked` and `failed`, which stop the item
+# Expected warnings: plugin skills (checked below), and `failed`, which stops the item
 # on purpose so it shows in `archon workflow attention`.
-unexpected="$(echo "$report" | jq -r '.results[]? | .workflowName as $w | .issues[]? | select(.level == "warning") | select(.field != "skills") | select((.field == "stops" and (.message | test("outcome .(blocked|failed)."))) | not) | "\($w): \(.message)"' 2>/dev/null)"
+unexpected="$(echo "$report" | jq -r '.results[]? | .workflowName as $w | .issues[]? | select(.level == "warning") | select(.field != "skills") | select((.field == "stops" and (.message | test("outcome .failed."))) | not) | "\($w): \(.message)"' 2>/dev/null)"
 [ -z "$unexpected" ] || { echo "$unexpected"; bad "archon validate reported unexpected warnings"; }
 
 step "Workflow fixtures (dry runs, no model calls)"
