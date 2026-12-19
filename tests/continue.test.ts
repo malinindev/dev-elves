@@ -261,7 +261,9 @@ describe('a run that goes on from an earlier one', () => {
       run.git('commit', '-q', '--allow-empty', '-m', 'placed fix');
       const placed = run.git('rev-parse', 'HEAD');
       run.git('branch', '-f', 'feature/ppw-373', placed);
-      if (vouched) writeJson(join(run.old, 'build', 'placed.json'), { refs: { 'refs/heads/feature/ppw-373': placed }, moves: [] });
+      // As placement writes it: the top it set as HEAD, and the top GitHub still shows.
+      const github = run.git('ls-remote', 'origin', 'refs/heads/feature/ppw-373').split('\t')[0];
+      if (vouched) writeJson(join(run.old, 'build', 'placed.json'), { refs: { HEAD: placed }, top_before: github, moves: [] });
       return { run, placed, result: run.start('') };
     };
     const kept = rewrite(true);

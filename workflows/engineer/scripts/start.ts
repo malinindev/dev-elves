@@ -218,12 +218,13 @@ function adopt(note: string) {
   // A placement that rewrote the stack and stopped before pushing it leaves the local branch ahead
   // of GitHub's on another history: its transaction record vouches for it, and it stays as it is.
   const placedFile = join(artifacts, 'build', 'placed.json');
-  const placed = existsSync(placedFile) ? (JSON.parse(readFileSync(placedFile, 'utf8')) as { refs?: Record<string, string> }).refs ?? {} : {};
-  const localTop = () => spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${top}`], { encoding: 'utf8' }).stdout.trim();
+  // Placement records the top it set as HEAD, and the top GitHub still shows as `top_before`.
+  const placed = existsSync(placedFile) ? (JSON.parse(readFileSync(placedFile, 'utf8')) as { refs?: Record<string, string>; top_before?: string }) : {};
+  const sha = (ref: string) => spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { encoding: 'utf8' }).stdout.trim();
   if (top) {
-    const checkedOut = spawnSync('git', ['checkout', '--quiet', top]).status === 0;
-    const rewritten = checkedOut && Boolean(localTop()) && placed[`refs/heads/${top}`] === localTop();
-    const moved = checkedOut && (rewritten || [['fetch', '--quiet', 'origin', top], ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']].every(args => spawnSync('git', args).status === 0));
+    const fetched = spawnSync('git', ['checkout', '--quiet', top]).status === 0 && spawnSync('git', ['fetch', '--quiet', 'origin', top]).status === 0;
+    const rewritten = fetched && Boolean(placed.refs?.HEAD) && placed.refs?.HEAD === sha('HEAD') && placed.top_before === sha('FETCH_HEAD');
+    const moved = fetched && (rewritten || spawnSync('git', ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']).status === 0);
     if (!moved) refuse(`Run ${basename(adopted)} published its pull requests, but the checkout cannot go to the top one's branch ${top} at GitHub's copy. Switch the checkout to it (\`git switch ${top}\`), bring it up to date, and adopt the run again.`);
   }
   if (!exists()) return;

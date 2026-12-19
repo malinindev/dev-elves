@@ -87,8 +87,11 @@ describe('fixes move to the pull request of the commit they fix', () => {
     const s = stack();
     const fixed = { moves: [{ commit: s.fix, into: s.broke }] };
     const before = readFileSync(join(s.artifacts, 'build', 'state.json'), 'utf8');
+    const old = s.git('rev-parse', 'HEAD');
     expect(s.place({ fixed }).output).toMatchObject({ status: 'placed' });
     const head = s.git('rev-parse', 'HEAD');
+    // What adoption reads to keep a rewritten top that was not pushed yet.
+    expect(JSON.parse(readFileSync(join(s.artifacts, 'build', 'placed.json'), 'utf8'))).toMatchObject({ refs: { HEAD: head }, top_before: old });
     // As the run left it when it stopped right after the ref transaction.
     writeFileSync(join(s.artifacts, 'build', 'state.json'), before);
     expect(s.place({ fixed }).output).toMatchObject({ moved: false, status: 'nothing' });
