@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
@@ -444,11 +444,20 @@ describe('fixes of earlier commits, and a build that changed nothing', () => {
     expect(readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8')).toContain('Moves for the final check');
   });
 
-  test('a build that made no commit in this run says so, and one that did says it changed', () => {
+  test('code is simplified again unless an earlier build ended simplified and this one changed nothing', () => {
     const artifacts = setup();
     const status = () => runScript('engineer-build/scripts/status.ts', {}, { artifacts }).output;
+    const result = (blocked: string) => runScript('engineer-build/scripts/result.ts', { blocked }, { artifacts }).output;
+    // An earlier build that stopped before it simplified left no mark.
+    expect(status()).toMatchObject({ changed: true });
+    expect(result('U1 is blocked')).toMatchObject({ status: 'blocked' });
+    expect(status()).toMatchObject({ changed: true });
+    expect(result('')).toMatchObject({ status: 'done' });
     expect(status()).toMatchObject({ changed: false });
+    // Code this run changed needs it again, also when this run's build ends blocked.
     execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'U1'], { cwd: join(artifacts, '..') });
+    expect(status()).toMatchObject({ changed: true });
+    writeFileSync(join(artifacts, 'build', 'started-on'), execFileSync('git', ['rev-parse', 'HEAD'], { cwd: join(artifacts, '..'), encoding: 'utf8' }));
     expect(status()).toMatchObject({ changed: true });
   });
 });

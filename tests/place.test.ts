@@ -188,6 +188,18 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(s.git('status', '--porcelain')).toBe('');
   });
 
+  test('branches that cannot move keep the record of where the pull requests end', () => {
+    const s = stack();
+    const head = s.git('rev-parse', 'HEAD');
+    writeFileSync(join(s.repo, '.git', 'refs', 'heads', 'work.lock'), '');
+    const result = s.place();
+    expect(result.output).toMatchObject({ moved: false, status: 'failed' });
+    expect(s.git('rev-parse', 'HEAD')).toBe(head);
+    const layers = JSON.parse(readFileSync(join(s.artifacts, 'build', 'layers.json'), 'utf8')) as { tip: string }[];
+    expect(layers.map(l => l.tip)).toEqual([s.broke, s.two]);
+    expect(s.state().moves).toHaveLength(1);
+  });
+
   test('one pull request has nothing to move', () => {
     const s = stack();
     writeJson(join(s.artifacts, 'plan', 'slices.json'), []);

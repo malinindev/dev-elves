@@ -261,7 +261,8 @@ nodes:
         changed: { type: boolean }
       required: [finished, blocked, done, total, changed]
 
-  # A continued run whose reopened unit changed nothing keeps the simplified code it validated.
+  # A continued run whose earlier build ended simplified and whose reopened unit changed nothing
+  # keeps that code.
   - id: simplify
     display: { label: "Simplify" }
     depends_on: [status]
@@ -277,9 +278,7 @@ nodes:
     depends_on: [status, simplify]
     trigger_rule: none_failed_min_one_success
     runtime: bun
-    script: |
-      const blocked = process.env.INPUTS_BLOCKED ?? '';
-      console.log(JSON.stringify({ status: blocked ? 'blocked' : 'done', reason: blocked }));
+    script: result
     with:
       blocked: $status.output.blocked
     output_format:

@@ -92,7 +92,9 @@ Keep the current run's ID; it changes when one stage starts the next.
      A blocked run has ended. An Engineering run blocked after its plan was approved and before
      it opened pull requests (in the build or the final checks) goes on from that plan once the
      cause is fixed: start `engineer` again on the same item with `--adopt <runId>` added and
-     `task` set to the user's note for the blocked unit. It keeps the approved plan, the
+     `task` set to the user's note for the blocked unit. When every unit was done (the run
+     stopped in simplify or the final checks), the note reopens the last unit; with nothing to
+     change, pass a blank note, `--input task=" "`, and the run goes straight on. It keeps the approved plan, the
      checkout as it is and the units already done, and plans nothing again; a fix made outside
      that branch (on the base branch) reaches it only when the note asks to merge it. It also
      keeps the settings copied into that checkout when it was made: compare

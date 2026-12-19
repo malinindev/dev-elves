@@ -144,7 +144,9 @@ function place(): { status: Status; findings: string } {
     parent = first === 0 ? base : order[first - 1];
     for (const sha of order.slice(first)) {
       const merged = tryGit('merge-tree', '--write-tree', `--merge-base=${sha}^`, parent, sha);
-      if (merged.status !== 0) {
+      // Exit 1 is a conflict; anything else is git failing (`--merge-base` needs git 2.40).
+      if (merged.status !== 0 && merged.status !== 1) return finish('failed', `git merge-tree failed (git 2.40 or later is needed): ${merged.stderr.trim()}`, false);
+      if (merged.status === 1) {
         const moved = [...target.keys()].map(short).join(', ');
         return finish('failed', `Moving ${moved} to the pull requests of the commits they fix conflicts at ${short(sha)} (${git('show', '-s', '--format=%s', sha)}):\n${merged.stdout.trim()}\nMake each fix apply at the end of its pull request, or fix it there another way.`, false);
       }
@@ -173,13 +175,15 @@ function place(): { status: Status; findings: string } {
     let failure = '';
     try {
       for (const k of changed) {
-        // Forced: a check that rewrote a tracked file leaves nothing behind for the next one.
-        const out = tryGit('checkout', '--quiet', '--force', '--detach', newTips[k]);
+        // Not forced: an untracked file in the way stops it rather than being overwritten.
+        const out = tryGit('checkout', '--quiet', '--detach', newTips[k]);
         if (out.status !== 0) {
           failure = `Cannot check out pull request ${all[k].name} with the moved fixes: ${out.stderr.trim()}`;
           break;
         }
         const checked = runChecks(checkCommands(input('verify_command'), input('integration_command') || input('verify_command')), `layer-${k + 1}`);
+        // What the checks rewrote in tracked files does not reach the next pull request's checks.
+        tryGit('reset', '--quiet', '--hard');
         if (!checked.passed) {
           failure = `Pull request ${all[k].name} fails the project's checks once the fixes for it move in (${checked.log}). Make the fixes work there.`;
           break;
@@ -198,7 +202,10 @@ function place(): { status: Status; findings: string } {
     ...(published ?? []).slice(0, -1).map((pr, k) => `update refs/heads/${pr.head} ${newTips[k]} ${tips[k]}`),
   ];
   const applied = spawnSync('git', ['update-ref', '-m', 'engineering-workflows: move fixes to their pull requests', '--stdin'], { input: `${updates.join('\n')}\n`, encoding: 'utf8' });
-  if (applied.status !== 0) return finish('failed', `The branches could not move to the new history: ${applied.stderr.trim()}`, false);
+  if (applied.status !== 0) {
+    record(tips);
+    return finish('failed', `The branches could not move to the new history: ${applied.stderr.trim()}`, false);
+  }
   const lines = [...target.entries()].map(([sha, k]) => `${short(sha)} (${git('show', '-s', '--format=%s', sha)}) to ${all[k].name}`);
   return finish('placed', [`Moved ${lines.join('; ')}.`, changed.length ? `Checked: ${changed.map(k => all[k].name).join(', ')}.` : ''].filter(Boolean).join(' '), true);
 }

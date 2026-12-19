@@ -77,19 +77,27 @@ type Outcome = { node_id: string; state: string; output?: Record<string, unknown
  * each step returned.
  */
 function keepValidation() {
-  const dir = join(adopted, '.archon', 'node-outcomes');
-  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => join(dir, f)) : [];
-  const latest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-  if (!latest) return;
-  const nodes = (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes.filter(n => n.node_id.startsWith('check__rounds.'));
+  const nodes = outcomes().filter(n => n.node_id.startsWith('check__rounds.'));
   const round = (n: Outcome) => n.loop_group_path?.find(p => p.groupId === 'check__rounds')?.iteration ?? 0;
+  // A later round's QA has already moved this one's recordings aside.
+  let qaLater = false;
   for (const last of [...new Set(nodes.map(round))].sort((a, b) => b - a)) {
-    if (keepRound(nodes.filter(n => round(n) === last), last)) return;
+    const these = nodes.filter(n => round(n) === last);
+    if (keepRound(these, last, qaLater)) return;
+    qaLater ||= these.some(n => n.node_id === 'check__rounds.qa__start' && !['skipped', 'pending'].includes(n.state));
   }
 }
 
+/** What each step of the adopted run returned, from Archon's latest record of its node outcomes. */
+function outcomes(): Outcome[] {
+  const dir = join(adopted, '.archon', 'node-outcomes');
+  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => join(dir, f)) : [];
+  const latest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  return latest ? (JSON.parse(readFileSync(latest, 'utf8')) as { nodes: Outcome[] }).nodes : [];
+}
+
 /** Keeps one round of the adopted run's final checks when it is whole; says whether it did. */
-function keepRound(nodes: Outcome[], last: number): boolean {
+function keepRound(nodes: Outcome[], last: number, qaLater: boolean): boolean {
   const at = (id: string) => nodes.find(n => n.node_id === `check__rounds.${id}`);
   const done = (id: string) => (at(id)?.state === 'completed' ? (at(id)?.output ?? null) : null);
   const previous = savedFile(adopted);
@@ -106,7 +114,9 @@ function keepRound(nodes: Outcome[], last: number): boolean {
   const whole =
     done('integrate')?.passed === true && snapshot?.clean === true && consolidate !== null &&
     done('code-review')?.complete === true && done('requirements') !== null && done('tests') !== null &&
-    (done('qa__finish')?.ran === true || skipped('qa__finish')) &&
+    (done('qa__finish')?.ran === true ? !qaLater : skipped('qa__finish')) &&
+    // Fixes that could not move leave a pull request without them, whatever the checks said.
+    (skipped('place') || ['nothing', 'placed'].includes(String(done('place')?.status))) &&
     (consolidate.contradictions === true ? done('judge') !== null : skipped('judge')) &&
     (skipped('fix') || done('fix')?.status === 'complete');
   const tree = whole ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${String(snapshot?.sha)}^{tree}`], { encoding: 'utf8' }).stdout.trim() : '';
@@ -134,9 +144,14 @@ function keepRound(nodes: Outcome[], last: number): boolean {
 /** Takes over the adopted run's plan, research, build state, blind QA evidence and last validation. */
 function adopt() {
   // The build folder with its state, its reports and each unit's history, which later decisions read.
+  // Not the earlier run's app processes: their IDs may belong to others by now.
+  const own = (path: string) => basename(path) !== 'app.pids';
   for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'plan', 'qa', 'build']) {
-    if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true });
+    if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true, filter: own });
   }
+  // A run of a pack before 0.9.7 did not mark its simplified build: its outcomes tell.
+  const simplified = join(artifacts, 'build', 'simplified');
+  if (!existsSync(simplified) && existsSync(join(artifacts, 'build')) && outcomes().some(n => n.node_id === 'build__simplify' && n.state === 'completed')) writeFileSync(simplified, '');
   const note = input('task').trim();
   const file = join(artifacts, 'build', 'state.json');
   if (!existsSync(file)) return;

@@ -69,7 +69,7 @@ Rules for this pipeline, on top of the skill's own:
     tree, skipping commits that cannot run them, then `git bisect reset`), fix the cause in a
     commit of its own that holds only that fix, name the commit that broke them in `summary`,
     and list the fix in `moves` as `{ "commit": <the fix>, "into": <the commit that broke them> }`
-    when that commit is not this unit's. The final check moves the fix to the end of the pull
+    when that commit is not this unit's, or is a fix you listed in `moves` before. The final check moves the fix to the end of the pull
     request that holds the broken commit, so each pull request of a stack passes alone.
   Either way, make the code right: never weaken a test to make it pass.
 - When the guidance asks to move commits already made to the pull request of a commit they fix,
