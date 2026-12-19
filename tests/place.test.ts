@@ -162,14 +162,18 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(layers.map(l => s.git('show', '-s', '--format=%s', l.tip))).toEqual(['two: change b', 'three: change c']);
   });
 
-  test('a move that names no earlier commit of this run goes back to the fixer and leaves the list', () => {
+  test('a move that names no earlier commit of this run stays until a fixer has been told, and is dropped unless listed again', () => {
     const s = stack();
     const head = s.git('rev-parse', 'HEAD');
     const result = s.place({ fixed: { status: 'complete', moves: [{ commit: 'deadbeef', into: s.broke }, { commit: s.two, into: s.three }] } });
     expect(result.output).toMatchObject({ moved: false, status: 'failed' });
     expect(String(result.output?.findings)).toContain('deadbeef');
     expect(s.git('rev-parse', 'HEAD')).toBe(head);
-    expect(s.state().moves).toEqual([{ commit: s.fix, into: s.broke }]);
+    expect(s.state().moves).toHaveLength(3);
+    // A round without a fixer, such as the first one of a continued run, fails the same way.
+    expect(s.place().output).toMatchObject({ status: 'failed' });
+    expect(s.place({ fixed: { status: 'complete', moves: [] } }).output).toMatchObject({ status: 'placed' });
+    expect(s.state().moves).toEqual([]);
   });
 
   test('a fix of a fix follows it to its pull request', () => {
@@ -198,6 +202,20 @@ describe('fixes move to the pull request of the commit they fix', () => {
     const layers = JSON.parse(readFileSync(join(s.artifacts, 'build', 'layers.json'), 'utf8')) as { tip: string }[];
     expect(layers.map(l => l.tip)).toEqual([s.broke, s.two]);
     expect(s.state().moves).toHaveLength(1);
+  });
+
+  test('an ignored file a lower pull request tracks stops its check instead of being overwritten', () => {
+    const s = stack();
+    s.git('rm', '-q', 'b.txt');
+    writeFileSync(join(s.repo, '.gitignore'), 'b.txt\n');
+    s.git('add', '.gitignore');
+    s.git('commit', '-qm', 'three: stop tracking b');
+    writeFileSync(join(s.repo, 'b.txt'), 'kept locally\n');
+    const head = s.git('rev-parse', 'HEAD');
+    expect(s.place().output).toMatchObject({ moved: false, status: 'failed' });
+    expect(readFileSync(join(s.repo, 'b.txt'), 'utf8')).toBe('kept locally\n');
+    expect(s.git('rev-parse', 'HEAD')).toBe(head);
+    expect(s.git('symbolic-ref', '--short', 'HEAD')).toBe('work');
   });
 
   test('one pull request has nothing to move', () => {

@@ -22,7 +22,7 @@ export type SavedOutputs = {
   code_review: unknown;
   requirements: unknown;
   tests: unknown;
-  qa: unknown;
+  qa: { ran?: boolean } | null;
   consolidate: unknown;
   judge: unknown;
 };

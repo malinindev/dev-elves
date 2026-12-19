@@ -1,9 +1,8 @@
-// The build's outcome. A build that ends unblocked hands on simplified code, marked in the build
-// folder: a continued run whose build changes nothing does not simplify it again.
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+// The build's outcome. A build that ends unblocked hands on simplified code: a continued run whose
+// code is still that does not simplify it again.
 import { emit, input } from 'archon:script';
+import { markSimplified } from '../../.shared/simplified.ts';
 
 const blocked = input('blocked');
-if (!blocked) writeFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'build', 'simplified'), '');
+if (!blocked) markSimplified(process.env.ARTIFACTS_DIR ?? '');
 emit({ status: blocked ? 'blocked' : 'done', reason: blocked });

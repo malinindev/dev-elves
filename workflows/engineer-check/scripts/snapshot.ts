@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { markSimplified } from '../../.shared/simplified.ts';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const sha = git('rev-parse', 'HEAD');
@@ -20,4 +21,6 @@ const problems = [
   forbidden.length ? `Planning documents are committed and must not be: ${forbidden.join(', ')}. Remove them from the branch.` : '',
 ].filter(Boolean).join('\n');
 
+// Code the checks judge is not simplified again by a continued run.
+if (!problems) markSimplified(process.env.ARTIFACTS_DIR ?? '');
 emit({ sha, clean: problems === '', problems });

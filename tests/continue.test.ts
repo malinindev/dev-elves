@@ -72,7 +72,7 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
 function validated(
   old: string,
   sha: string,
-  options: { contradictions?: boolean; judged?: boolean; reused?: boolean; nextBegun?: boolean; reviewIncomplete?: boolean; qaNotRun?: boolean; fingerprint?: string; placeFailed?: boolean; qaBegunLater?: boolean; simplified?: boolean } = {},
+  options: { contradictions?: boolean; judged?: boolean; reused?: boolean; nextBegun?: boolean; reviewIncomplete?: boolean; qaNotRun?: boolean; fingerprint?: string; placeFailed?: boolean; noQa?: boolean; simplified?: boolean } = {},
 ) {
   const node = (id: string, output: unknown, round = 1, state = 'completed') => ({ node_id: `check__rounds.${id}`, state, output, loop_group_path: [{ groupId: 'check__rounds', iteration: round }] });
   const nodes = [
@@ -87,14 +87,15 @@ function validated(
           node('code-review', { complete: !options.reviewIncomplete, clean: true, blocking: 0, report: '/r.md' }, 2),
           node('requirements', { items: [{ id: 'R1', status: 'met', evidence: 'x' }] }, 2),
           node('tests', { problems: [] }, 2),
-          node('qa__finish', options.qaNotRun ? { ran: false, passed: false, report: '', problem: 'tool-missing' } : { ran: true, passed: true, report: '/qa.md', problem: '' }, 2),
+          options.noQa
+            ? node('qa__finish', null, 2, 'skipped')
+            : node('qa__finish', options.qaNotRun ? { ran: false, passed: false, report: '', problem: 'tool-missing' } : { ran: true, passed: true, report: '/qa.md', problem: '' }, 2),
           node('consolidate', { decision: 'accept', contradictions: Boolean(options.contradictions), findings: '', summary: 'fine' }, 2),
           node('judge', options.judged ? { decision: 'accept', findings: '', summary: 'judged' } : null, 2, options.judged ? 'completed' : 'skipped'),
         ]),
     ...(options.placeFailed ? [node('place', { moved: false, status: 'failed', findings: 'a move named no commit' }, 2)] : []),
-    // The person stopped the run as the next round's fix began, or once its QA had started.
-    ...(options.nextBegun ? [node('fix', null, 3, 'running')] : []),
-    ...(options.qaBegunLater ? [node('qa__start', { problem: '' }, 3)] : []),
+    // The person stopped the run once the next round's fix was done.
+    ...(options.nextBegun ? [node('fix', { status: 'complete', summary: 'fixed', blocker: '', moves: [] }, 3)] : []),
     ...(options.simplified ? [{ node_id: 'build__simplify', state: 'completed', output: null }] : []),
   ];
   writeJson(join(old, '.archon', 'node-outcomes', 'a.json'), { run_id: 'old', first_failed_node: null, nodes });
@@ -259,12 +260,16 @@ describe('a run continued after its final checks takes the validation they finis
     expect(JSON.parse(readFileSync(join(run.artifacts, 'check', 'saved.json'), 'utf8'))).toMatchObject({ run: 'first', round: 3 });
   });
 
-  test('a run stopped as the next round began keeps the round before it', () => {
+  test('a run stopped in the next round keeps the round before it, but not its QA recordings, which that round moves aside', () => {
     const run = earlierRun({ blocked: false });
-    validated(run.old, run.work, { nextBegun: true });
+    validated(run.old, run.work, { nextBegun: true, noQa: true });
     run.start('Go on.');
     expect(JSON.parse(readFileSync(join(run.artifacts, 'check', 'saved.json'), 'utf8'))).toMatchObject({ round: 2 });
     expect(reuse(run.artifacts, run.dir)).toMatchObject({ hit: true });
+    const withQa = earlierRun({ blocked: false });
+    validated(withQa.old, withQa.work, { nextBegun: true });
+    withQa.start('Go on.');
+    expect(existsSync(join(withQa.artifacts, 'check', 'saved.json'))).toBe(false);
   });
 
   test('a review that did not finish, or QA that did not run, is not kept', () => {
@@ -288,13 +293,16 @@ describe('a run continued after its final checks takes the validation they finis
     expect(reuse(changed.artifacts, changed.dir)).toMatchObject({ hit: false });
   });
 
-  test('a round whose fixes could not move, or whose QA recordings a later round moved aside, is not kept', () => {
-    for (const option of [{ placeFailed: true }, { qaBegunLater: true }]) {
-      const run = earlierRun({ blocked: false });
-      validated(run.old, run.work, option);
-      run.start('Go on.');
-      expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
-    }
+  test('a round whose fixes could not move is not kept, nor passed on', () => {
+    const run = earlierRun({ blocked: false });
+    validated(run.old, run.work, { placeFailed: true });
+    run.start('Go on.');
+    expect(existsSync(join(run.artifacts, 'check', 'saved.json'))).toBe(false);
+    const forwarded = earlierRun({ blocked: false });
+    validated(forwarded.old, forwarded.work, { reused: true, placeFailed: true });
+    writeJson(join(forwarded.old, 'check', 'saved.json'), { fingerprint: 'f', run: 'first', round: 3, outputs: {} });
+    forwarded.start('Go on.');
+    expect(existsSync(join(forwarded.artifacts, 'check', 'saved.json'))).toBe(false);
   });
 
   test("the earlier run's app process IDs are not taken over", () => {

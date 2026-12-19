@@ -73,15 +73,24 @@ function place(): { status: Status; findings: string } {
   restoreBranch(placingFile(artifacts));
   const state = read();
   const fixed = JSON.parse(input('fixed') || 'null') as { moves?: Move[] } | null;
-  // Kept before anything else: a placement that fails leaves them pending for the next round.
-  if (fixed?.moves?.length) {
-    addMoves(state, fixed.moves.map(m => ({ commit: resolve(m.commit) || m.commit, into: resolve(m.into) || m.into })));
-    write(state);
-  }
   const all = slices();
   const base = input('base');
   const list = git('rev-list', '--reverse', '--first-parent', `${base}..HEAD`).split('\n').filter(Boolean);
   const position = new Map(list.map((sha, i) => [sha, i]));
+  // A move names a commit of this run and an earlier one it fixes.
+  const placeable = (m: Move) => {
+    const at = position.get(resolve(m.commit));
+    const intoAt = position.get(resolve(m.into));
+    return at !== undefined && intoAt !== undefined && intoAt < at;
+  };
+  if (fixed) {
+    // The fixer of this round was told why earlier moves could not be placed: those it did not
+    // list again are dropped. Until a fixer has seen them, they stay, across a continued run too.
+    state.moves = (state.moves ?? []).filter(placeable);
+    addMoves(state, (fixed.moves ?? []).map(m => ({ commit: resolve(m.commit) || m.commit, into: resolve(m.into) || m.into })));
+    // Kept before anything else: a placement that fails leaves them pending for the next round.
+    write(state);
+  }
   const pending = state.moves ?? [];
   const finish = (status: Status, findings: string, clear: boolean) => {
     if (clear && pending.length) write({ ...read(), moves: [] });
@@ -108,24 +117,16 @@ function place(): { status: Status; findings: string } {
     writeFileSync(layersFile, JSON.stringify(layerTipsNow.map((tip, k) => ({ name: all[k].name, tip })), null, 2));
   };
 
-  // A move that names no commit of this run, or no earlier one, goes back to the fixer, and leaves
-  // the pending list so that a corrected one replaces it.
-  const valid = pending.filter(m => {
-    const at = position.get(resolve(m.commit));
-    const intoAt = position.get(resolve(m.into));
-    return at !== undefined && intoAt !== undefined && intoAt < at;
-  });
-  if (valid.length < pending.length) {
-    const wrong = pending.filter(m => !valid.includes(m)).map(m => `${m.commit} (fixes ${m.into})`);
-    write({ ...read(), moves: valid });
-    return { status: 'failed', findings: `These moves name no commit of this branch, or no earlier commit than the fix: ${wrong.join(', ')}. List each fix with the earlier commit of this run it fixes, by its current hash.` };
+  const wrong = pending.filter(m => !placeable(m)).map(m => `${m.commit} (fixes ${m.into})`);
+  if (wrong.length) {
+    return finish('failed', `These moves name no commit of this branch, or no earlier commit than the fix: ${wrong.join(', ')}. List each fix again with the earlier commit of this run it fixes, by its current hash; a move you do not list again is dropped.`, false);
   }
 
   // Each move, oldest fix first: its commit goes to the end of the pull request where the commit it
   // fixes ends up, so a fix of a fix follows it.
   const target = new Map<string, number>();
   const at = (ref: string) => position.get(resolve(ref))!;
-  for (const move of [...valid].sort((a, b) => at(a.commit) - at(b.commit))) {
+  for (const move of [...pending].sort((a, b) => at(a.commit) - at(b.commit))) {
     const into = target.get(resolve(move.into)) ?? layerOf(at(move.into));
     if (into < layerOf(at(move.commit))) target.set(resolve(move.commit), into);
   }
@@ -175,8 +176,8 @@ function place(): { status: Status; findings: string } {
     let failure = '';
     try {
       for (const k of changed) {
-        // Not forced: an untracked file in the way stops it rather than being overwritten.
-        const out = tryGit('checkout', '--quiet', '--detach', newTips[k]);
+        // Not forced: an untracked or ignored file in the way stops it rather than being overwritten.
+        const out = tryGit('checkout', '--quiet', '--no-overwrite-ignore', '--detach', newTips[k]);
         if (out.status !== 0) {
           failure = `Cannot check out pull request ${all[k].name} with the moved fixes: ${out.stderr.trim()}`;
           break;

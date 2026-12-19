@@ -454,11 +454,15 @@ describe('fixes of earlier commits, and a build that changed nothing', () => {
     expect(status()).toMatchObject({ changed: true });
     expect(result('')).toMatchObject({ status: 'done' });
     expect(status()).toMatchObject({ changed: false });
-    // Code this run changed needs it again, also when this run's build ends blocked.
-    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'U1'], { cwd: join(artifacts, '..') });
+    // Changed code needs it again, also when the run that changed it stopped before its end.
+    writeFileSync(join(artifacts, '..', 'changed.txt'), 'changed\n');
+    execFileSync('git', ['add', 'changed.txt'], { cwd: join(artifacts, '..') });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'U1'], { cwd: join(artifacts, '..') });
     expect(status()).toMatchObject({ changed: true });
-    writeFileSync(join(artifacts, 'build', 'started-on'), execFileSync('git', ['rev-parse', 'HEAD'], { cwd: join(artifacts, '..'), encoding: 'utf8' }));
-    expect(status()).toMatchObject({ changed: true });
+    // Code the final checks judged counts too: their fixes are not simplified again.
+    writeFileSync(join(artifacts, '..', '.git', 'info', 'exclude'), 'artifacts/\n');
+    expect(runScript('engineer-check/scripts/snapshot.ts', { base: 'HEAD~1' }, { artifacts }).output).toMatchObject({ clean: true });
+    expect(status()).toMatchObject({ changed: false });
   });
 });
 
