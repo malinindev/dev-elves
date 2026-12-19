@@ -17,6 +17,7 @@ the number type, when the document sets no range) does not make a requirement `n
 verdict the realistic cases support and add the edge to `evidence`, starting with
 `Edge outside realistic use:`.
 A requirement amended during implementation is judged as amended, and the amendment itself is
-listed as a deviation. Then list anything the change does that no requirement asked for.
+listed as a deviation. Then list anything the change does that neither a requirement nor the plan
+asks for: what the plan decides is no finding here.
 
 Report only what you checked.

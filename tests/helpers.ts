@@ -9,7 +9,8 @@ export const PACK = resolve(import.meta.dir, '..', 'workflows');
 const PRELOAD = resolve(import.meta.dir, 'archon-script.preload.ts');
 
 export function scratch(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'ew-test-'));
+  // Inside the run's root, which tests/scratch-root.preload.ts removes at the end.
+  const dir = mkdtempSync(join(process.env.EW_TEST_ROOT ?? tmpdir(), 'ew-test-'));
   mkdirSync(join(dir, 'artifacts'), { recursive: true });
   return dir;
 }

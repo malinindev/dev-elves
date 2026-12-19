@@ -64,6 +64,9 @@ if (phase === 'done' || state.applied.includes(state.token)) {
       state.fixes += 1;
       addMoves(fixed.moves);
       if (head() === state.fix_base) {
+        // A fix that changed no code meets the same code again: one more validation, for what it may
+        // have amended in the documents, and then what stays open is a remark, not another fix.
+        state.fixes = Math.max(state.fixes, limit);
         state.phase = 'validate';
       } else {
         const findings = relative(artifacts, state.findings);

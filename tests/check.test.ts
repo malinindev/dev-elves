@@ -284,13 +284,13 @@ describe('the steps of the final check', () => {
     expect(state(artifacts)).toMatchObject({ fix_moves: null, fixes: 1, outcome: 'published' });
   });
 
-  test('a fix that changed nothing goes straight to validation', () => {
+  test('a fix that changed no code goes straight to a last validation, with no fix left after it', () => {
     const artifacts = setup();
     pick(artifacts);
     record(artifacts, 'validate', { verdict: { decision: 'fix', findings: '/f.md', summary: '' } });
     pick(artifacts);
     record(artifacts, 'fix', { fixed: { status: 'complete', summary: 'already fine', blocker: '', moves: [] } });
-    expect(pick(artifacts)).toMatchObject({ phase: 'validate' });
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate', fixes_left: false });
   });
 
   test('a fix that did not complete is undone and tried once more; then it is a remark and fixes run out', () => {
