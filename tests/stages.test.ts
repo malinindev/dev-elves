@@ -559,6 +559,13 @@ describe('blind QA result', () => {
   });
 });
 
+/** A home whose login profile puts a folder of its own first on PATH. */
+function profileHome() {
+  const home = scratch();
+  for (const file of ['.profile', '.bash_profile']) writeFileSync(join(home, file), 'PATH="/from-profile:$PATH"\n');
+  return home;
+}
+
 describe('project check commands', () => {
   const check = (inputs: Record<string, string>) => {
     const artifacts = join(scratch(), 'artifacts');
@@ -578,6 +585,11 @@ describe('project check commands', () => {
   });
   test('nothing configured passes without running', () => {
     expect(check({ command: '' })).toMatchObject({ ran: false, passed: true });
+  });
+  test("a check runs in the run's environment: a login profile puts no other program first", () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const inputs = { label: 'integration', fallback: '', first: '', command: 'case "$PATH" in /from-profile*) exit 1;; esac' };
+    expect(runScript('.shared/scripts/check-command.ts', inputs, { artifacts, env: { HOME: profileHome() } }).output).toMatchObject({ ran: true, passed: true });
   });
 });
 
@@ -673,7 +685,7 @@ describe('delivery verified against GitHub', () => {
 describe('blind QA starts the apps the change touches', () => {
   const server = `node -e "require('http').createServer((q, r) => r.end('ok')).listen(process.env.PORT)"`;
   const apps = `- name: shop\n  paths: [apps/shop/]\n  start: ${server}\n- name: admin\n  paths: [apps/admin/]\n  start: ${server}\n`;
-  function qaStart(changed: string, qaApps: string, devices = 'desktop') {
+  function qaStart(changed: string, qaApps: string, devices = 'desktop', home = process.env.HOME ?? '') {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const sh = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
@@ -689,7 +701,7 @@ describe('blind QA starts the apps the change touches', () => {
     const bin = join(dir, 'bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
-    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
     const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, devices, base }, { artifacts, cwd: dir, env }).output;
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
     return started;
@@ -707,6 +719,10 @@ describe('blind QA starts the apps the change touches', () => {
   test('a phone gets its own browser', () => {
     expect(qaStart('apps/shop/page.js', apps, 'desktop, mobile')).toMatchObject({ problem: '', devices: 'desktop,mobile' });
     expect(qaStart('apps/shop/page.js', apps, 'tablet')).toMatchObject({ problem: 'not-configured' });
+  });
+  test("an app starts in the run's environment: a login profile puts no other program first", () => {
+    const guarded = `- name: shop\n  paths: [apps/shop/]\n  start: case "$PATH" in /from-profile*) exit 1;; esac; ${server}\n`;
+    expect(qaStart('apps/shop/page.js', guarded, 'desktop', profileHome())).toMatchObject({ problem: '' });
   });
   test('a malformed app list is a configuration problem', () => {
     expect(qaStart('apps/shop/page.js', '- name: shop\n  start: x\n')).toMatchObject({ problem: 'not-configured' });

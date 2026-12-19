@@ -1,6 +1,7 @@
 // Runs the project's check commands, no LLM, and logs them to a file of the run's artifacts. Each
 // command runs in a shell of its own: chained in one shell, a `set -e` in the first would not stop
-// it.
+// it. Not a login shell: it would read the profile again and could put other programs first on
+// PATH, such as a `claude` without the run's login.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +22,7 @@ export function runChecks(commands: string[], label: string): { ran: boolean; pa
   let output = '';
   let passed = true;
   for (const command of commands) {
-    const result = spawnSync('bash', ['-lc', command], { encoding: 'utf8', timeout: Math.max(deadline - Date.now(), 1), maxBuffer: 256 * 1024 * 1024 });
+    const result = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: Math.max(deadline - Date.now(), 1), maxBuffer: 256 * 1024 * 1024 });
     output += `$ ${command}\n${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? `\n${result.error.message}` : ''}\n`;
     // A command killed at the deadline can still exit 0 from its own signal handler.
     if (result.error || result.status !== 0) {

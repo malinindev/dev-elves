@@ -66,7 +66,8 @@ async function startApp(app: App, guard: string): Promise<{ url: string } | { er
   const url = `http://localhost:${port}`;
   const logFile = join(dir, `app-${app.name}.log`);
   const log = openSync(logFile, 'a');
-  const child = spawn(guard, ['--kill-after=30s', '2h', 'bash', '-lc', app.start], {
+  // In the run's environment, as the project's checks run (.shared/run-checks.ts).
+  const child = spawn(guard, ['--kill-after=30s', '2h', 'bash', '-c', app.start], {
     detached: true,
     stdio: ['ignore', log, log],
     env: { ...process.env, PORT: String(port) },
