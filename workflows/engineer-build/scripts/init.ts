@@ -1,4 +1,4 @@
-// Builds the loop's state from the approved plan's units. A resumed run keeps its state.
+// Builds the loop's state from the plan's units. A resumed run keeps its state.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit } from 'archon:script';

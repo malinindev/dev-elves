@@ -9,7 +9,7 @@ provider: claude
 
 inputs:
   task: { required: true, description: The task text. }
-  adopted: { default: "false", description: "true when the run goes on from an earlier run's approved plan." }
+  adopted: { default: "false", description: "true when the run goes on from an earlier run's plan." }
 
 returns: result
 

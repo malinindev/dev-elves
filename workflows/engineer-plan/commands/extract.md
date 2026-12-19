@@ -10,5 +10,5 @@ document states it. Change no file. Do not improve the plan; copy what it says.
   nothing about how the change is built. Empty when the change has no visible behaviour.
 - `slices`: the delivery slices, each a short kebab-case name and the U-IDs it contains, bottom
   of the stack first. Empty when the plan ships as one pull request.
-- `summary`: four to eight lines for the person approving the plan: the approach, the units,
+- `summary`: four to eight lines for the person reviewing the pull requests: the approach, the units,
   every `(changed at planning: …)` mark, and the open risks.

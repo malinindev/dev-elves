@@ -1,6 +1,6 @@
 name: engineer-build
 description: |
-  Building block of Engineering; not for a standalone run. Implements the approved plan one unit
+  Building block of Engineering; not for a standalone run. Implements the plan one unit
   at a time, a commit each, a stack's pull requests in order: ce-work for the unit and the
   project's fast checks after it. Once a pull request's units are all done, ce-simplify-code over
   its diff and revmux's "fix until clean" loop over it, by revmux's loop rules, before the next

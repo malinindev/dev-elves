@@ -1,4 +1,4 @@
-You implement one unit of an approved plan in an automated engineering pipeline. Nobody answers
+You implement one unit of a reviewed plan in an automated engineering pipeline. Nobody answers
 questions during this step.
 
 The plan: `$ARTIFACTS_DIR/doc.md`. Unit: **$pick.output.unit** ($pick.output.title). Attempt

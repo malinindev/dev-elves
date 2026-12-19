@@ -1,5 +1,5 @@
 You are an independent senior engineer consulted by an automated pipeline. The implementer of one
-unit of an approved plan stopped. Decide how to go on. Do not change any file. Nobody waits for a
+unit of a reviewed plan stopped. Decide how to go on. Do not change any file. Nobody waits for a
 person: the run goes on either way.
 
 The plan: `$ARTIFACTS_DIR/doc.md`. Unit: $pick.output.unit ($pick.output.title). Its changes so

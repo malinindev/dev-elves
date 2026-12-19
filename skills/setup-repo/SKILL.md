@@ -34,7 +34,9 @@ When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`. When `doc_language` or `title_language` is missing, ask for them as in
 step 4 and add them to the file where it is: a file tracked by git then needs a commit, so say
 so. When `verify_command` or `integration_command` runs a test suite (see step 3), say so and
-offer the targeted version. Otherwise change nothing unless the user asks, say the repository is
+offer the targeted version. When `review_bots` is missing, find the bots as in step 3 and offer
+the line. Since 0.10.0 the plan has no approval: Archon refuses to start a run while the file still has
+`approve_plan`, so remove that line (say so). Otherwise change nothing unless the user asks, say the repository is
 ready, and stop here.
 
 ## 3. Find what the project needs
@@ -91,6 +93,24 @@ the pull request whose commit broke it.
     QA starts the apps whose `paths` the change touches, or all of them when it touches none.
 - `qa_devices`: `desktop,mobile` when the project's docs require the mobile version to work (an
   emulated phone checks every scenario too); otherwise leave it out, and QA checks the desktop.
+- `review_bots`: the bots that review pull requests here, which delivery asks to review each
+  pull request and every fix it pushes. Find them in the last 20 merged pull requests
+  (`gh pr list --state merged --limit 20 --json number`): the logins ending in `[bot]` in each one's
+  reviews and review comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews` and `…/comments`),
+  and the comments people wrote to start them (`gh api repos/{owner}/{repo}/issues/<n>/comments`),
+  such as `@codex review` or `bugbot run`. Only bots that review code: not CI, deploy, dependency
+  or tracker bots. One line per bot, `<bot login>: <request command>`, `{number}` for the pull
+  request; the command is the trigger the history shows, as a comment, or for Copilot a reviewer
+  request:
+
+  ```yaml
+  review_bots: |
+    chatgpt-codex-connector[bot]: gh pr comment {number} --body '@codex review'
+    cursor[bot]: gh pr comment {number} --body 'bugbot run'
+    copilot-pull-request-reviewer[bot]: gh pr edit {number} --add-reviewer @copilot
+  ```
+
+  Leave it out when no bot reviewed the recent pull requests.
 
 Checkout setup, in this shape (both keys are lists):
 
@@ -117,7 +137,8 @@ Leave out what you cannot find. Never invent a script the project does not have.
 Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
 files, and the full test suites stay in CI. For each setting left out, say what that means:
 without `verify_command`, only the implementer checks its own work; without a way to start the
-app, a change to the UI stops as blocked.
+app, blind QA does not run and a UI change's pull requests say so in their open remarks; without
+`review_bots`, no bot is asked to review.
 
 Ask, in one message, unless the user already said:
 
