@@ -12,14 +12,16 @@ minor ones when cheap. A fix that brings in a new mistake costs another round, s
 
 - Fix the class, not the instance: find every other place in the plan with the same problem
   (other units, folders, routes, screens) and fix them too.
+- The plan holds no code: no code blocks, snippets, signatures or diffs, also when a point
+  suggests one. Answer such a point with what the code must do, in words.
 - Change only what the point needs. Add no code detail it does not require (paths, line numbers,
   hook or function names): each one is a new claim that can be wrong. Check every claim you add
   against the code.
 - A point that needs a product or design decision you cannot make from the task, the
-  requirements and the code: do not decide it, add it under the plan's open questions for the
-  person.
-- When you are sure a point is wrong, leave the plan as it is and add a line under the plan's open
-  questions that says so and why.
+  requirements and the code, or a point you think is wrong: do not decide alone. Ask Codex with
+  `codex exec --sandbox read-only "<the point, the options or your evidence, the files involved>"`
+  and follow its answer. Write the decision and its reason in the plan under `## Decisions`, marked
+  `(agreed with Codex)`; nobody answers open questions during the run.
 
 Keep U-IDs stable and keep the `(changed at planning: …)` marks; mark each requirement you change
 the same way. Change no file in the repository checkout.

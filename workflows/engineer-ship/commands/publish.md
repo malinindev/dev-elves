@@ -8,6 +8,9 @@ answers questions during this step.
 - Blind QA report, when it exists: `$ARTIFACTS_DIR/qa/report.md`.
 - Task key: `$INPUTS.task_key` (empty when the task has none).
 
+Pull requests are never drafts: open each one ready for review, never with `--draft`, and when one
+is a draft (`gh pr view <url> --json isDraft`), mark it ready with `gh pr ready <url>`.
+
 ## Branch names and titles, when the task key is set
 
 The project's tooling may read the key from them, such as its release automation.
@@ -46,17 +49,19 @@ skill with `mode:pipeline babysit:off`, and:
   `single_fallback: true` and say so in `note`.
 - The description says what changed and why, from the plan, and how it was verified, including the
   blind QA result. Never paste local file paths.
+- Write no `## Open remarks` section: the run writes it into every description itself once the
+  delivery is over, from the remarks it collected until then.
 
 ## Later publishes (`prs.json` exists)
 
 Push the new commits: `git push --force-with-lease` for one pull request, `gh stack push` for a
 stack (validation may have moved fixes into earlier commits, which rewrites them). Do not open new
-pull requests.
+pull requests. When you edit a description, keep its `## Open remarks` section as it is.
 
 ## Always
 
-Check each pull request with `gh pr view <url> --json baseRefName,headRefName,headRefOid`: the base
-is right and the head is the commit you pushed. Then write `$ARTIFACTS_DIR/ship/prs.json` as a JSON
+Check each pull request with `gh pr view <url> --json baseRefName,headRefName,headRefOid,isDraft`:
+the base is right, the head is the commit you pushed, and it is not a draft. Then write `$ARTIFACTS_DIR/ship/prs.json` as a JSON
 array of `{ "url", "base", "head" }` (`base` and `head` are branch names), bottom first, and leave
 the checkout on the top pull request's branch.
 

@@ -1,21 +1,30 @@
-# A run started with `--adopt` on one whose build was blocked: it takes over the approved plan
-# and the build state, so research and planning are skipped and the build goes on from the
-# blocked unit. Here the unit stays blocked, and the run ends blocked again.
+# A run started with `--adopt` on one stopped while a pull request's review loop was under way: it
+# takes over the plan and the build state, so research and planning are skipped and the build goes
+# on from that loop's fix. The final check goes on with the revmux loop over its own fixes.
+preflight: { ready: true }
 start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
 research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }
-pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start: abc123, since: "", findings: "", review: "", serious: "[]", guidance: "A person continued it", can_consult: true, integration: "" }
-implement: { status: blocked, summary: "", blocker: "A test outside the unit fails on the start commit too", spec_conflict: "", moves: [] }
-consult: { decision: stop, guidance: "Fix the foreign test first", spec_amendment: "" }
-record: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
-build__status: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2, changed: true }
-build__result: { status: blocked, reason: "U1: A test outside the unit fails on the start commit too" }
-finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: A test outside the unit fails on the start commit too" }
+pick: { finished: false, phase: fix, unit: "", title: "", mode: implement, attempt: 0, start: abc123, findings: "", guidance: "", can_consult: false, integration: "pnpm knip", task: pr-1, profile: comprehensive, scope: "Review the changes", goal: "g", report: "/r/02/findings.md", previous: "/r/01/findings.json", code: "2", checks: "", note: "Keep the old API" }
+fix: { status: fixed, summary: "Null check added", code: 1, repeated: [], excluded: [], prose_only: false, widened: false, moves: [] }
+verify: { ran: true, passed: true, log: "/v.log" }
+record: { finished: true, done: 2, total: 2 }
+build__result: { status: done, summary: "2 units built. Review loops: whole change: clean after 3 rounds." }
+check__context: { ui: true }
+next: { finished: false, phase: review, findings: "/a/check/findings-1.md", fix_moves: "[]", fixes_left: true, retries_left: true, integration: "", task: check-fixes-1, profile: comprehensive, start: abc555, scope: "Review the fixes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
+review-round: { complete: true, clean: true, blocking: 0, minor: 1, report: "/r/03/findings.md", list: "/r/03/findings.json", serious: "[]", round: 1, last: false }
+apply: { finished: true }
+check__open-remarks: { updated: 1, failed: [] }
+check__report: { summary: "Delivered with one open remark." }
+check__qa-ran: { ran: false }
+check__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }
+timing: { total: "1 h over 20 steps, $5.00 + not reported", file: "/a/timing.md" }
+finish: { outcome: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered with one open remark." }
 on-workflow-completed: { status: skipped }
 fixture:
   expect: completed
-  authored: blocked
-  reached: [research__saved, research__result, build__init, implement, consult, record, finish]
+  authored: pr-with-remarks
+  reached: [research__saved, build__init, fix, verify, record, review-round, apply, finish]
   inputs:
-    task: The failing test is fixed on main; go on
+    task: Keep the old API

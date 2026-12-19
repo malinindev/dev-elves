@@ -6,6 +6,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=toolchain/versions.env
+. toolchain/versions.env
 fail=0
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 bad() { printf '\033[31mFAIL:\033[0m %s\n' "$*" >&2; fail=1; }
@@ -30,9 +32,9 @@ if [ "$errors" != 0 ]; then
   archon validate workflows --workflow-source workflows || true
   bad "archon validate reported errors ($errors)"
 fi
-# Expected warnings: plugin skills (checked below) and `blocked`, which stops the item on purpose
-# so it shows in `archon workflow attention`.
-unexpected="$(echo "$report" | jq -r '.results[]? | .workflowName as $w | .issues[]? | select(.level == "warning") | select(.field != "skills") | select((.field == "stops" and (.message | test("outcome .blocked."))) | not) | "\($w): \(.message)"' 2>/dev/null)"
+# Expected warnings: plugin skills (checked below), and `failed`, which stops the item
+# on purpose so it shows in `archon workflow attention`.
+unexpected="$(echo "$report" | jq -r '.results[]? | .workflowName as $w | .issues[]? | select(.level == "warning") | select(.field != "skills") | select((.field == "stops" and (.message | test("outcome .failed."))) | not) | "\($w): \(.message)"' 2>/dev/null)"
 [ -z "$unexpected" ] || { echo "$unexpected"; bad "archon validate reported unexpected warnings"; }
 
 step "Workflow fixtures (dry runs, no model calls)"
@@ -54,6 +56,16 @@ if available="$(gh api "repos/$repo/git/trees/$sha?recursive=1" --jq '.tree[].pa
   echo "  checked against $repo@${sha:0:12}"
 else
   bad "cannot read $repo@$sha from GitHub (gh api); is gh signed in?"
+fi
+
+step "The revmux skill is pinned at the commit of the revmux CLI the pack installs"
+ref="$(jq -r '.plugins[] | select(.name == "revmux") | .source.ref' .claude-plugin/marketplace.json)"
+pinned="$(jq -r '.plugins[] | select(.name == "revmux") | .source.sha' .claude-plugin/marketplace.json)"
+[ "$ref" = "v$REVMUX_VERSION" ] || bad "the revmux plugin's ref is $ref, the CLI's version v$REVMUX_VERSION"
+if tagged="$(gh api "repos/umputun/revmux/git/ref/tags/v$REVMUX_VERSION" --jq .object.sha)"; then
+  [ "$tagged" = "$pinned" ] || bad "the revmux plugin is pinned at $pinned, tag v$REVMUX_VERSION is $tagged"
+else
+  bad "cannot read tag v$REVMUX_VERSION of umputun/revmux from GitHub (gh api)"
 fi
 
 step "Claude Code marketplace"

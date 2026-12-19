@@ -1,11 +1,13 @@
 name: engineer
 description: |
   Engineering: takes a specification, a bug or a technical task to a reviewed pull request or
-  stack of pull requests. Researches the code, plans with ce-plan (a person approves the plan),
-  implements unit by unit with a revmux review of each, validates the whole change independently
-  (code review, requirements, test quality, blind QA with video), delivers and watches CI.
+  stack of pull requests, without waiting for a person. Checks the machine first, researches the
+  code, plans with ce-plan (reviewed by revmux and Codex), implements unit by unit, reviews each
+  pull request with revmux's "fix until clean" loop, validates the whole change (requirements,
+  blind QA with video), delivers it, has the review bots review it and watches CI. What it cannot
+  settle becomes an open remark of the pull requests. Ends with a table of time and cost by step.
   Inputs: task (text); the item's specification is read automatically. Started with
-  `--adopt <run>`, it goes on from that run's approved plan and build: task is then the person's
+  `--adopt <run>`, it goes on from that run's plan and finished work: task is then the person's
   note, and the later steps work on the first run's task followed by that note.
   Result: { outcome, pr_urls, document, summary }.
 
@@ -14,12 +16,12 @@ provider: claude
 display:
   label: Engineering
   short: Plan, code, PR
-  blurb: Plans, implements unit by unit with reviews, validates independently and delivers a pull request or a stack.
+  blurb: Plans, implements unit by unit, reviews each pull request until clean, validates and delivers a pull request or a stack.
   outcomes:
     pr-ready: { label: "PR ready", story: "The change is validated and its pull requests are ready for review" }
+    pr-with-remarks: { label: "PR with open remarks", story: "The pull requests are published; their descriptions list what the run could not settle" }
     needs-spec: { label: "needs a spec", story: "The feature needs a specification first, so Specification runs" }
-    spec-change: { label: "spec cannot be built", story: "A requirement cannot be built as written, so Specification revises it" }
-    blocked: { label: "blocked", story: "The run needs a person; the result says why" }
+    failed: { label: "failed", story: "The run could not plan or publish the change; the result says why" }
     stopped: { label: "stopped by you", story: "A person stopped Engineering" }
 
 inputs:
@@ -36,11 +38,23 @@ inputs:
     result_of: specify
     description: The item's latest specification, or null for a bug or technical task.
 
-returns: { node: finish, outcome: outcome, ends: [pr-ready, stopped], summary: summary }
+returns: { node: finish, outcome: outcome, ends: [pr-ready, pr-with-remarks, stopped], summary: summary }
 
 nodes:
+  - id: preflight
+    display: { label: "Check the machine" }
+    script: preflight
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ready: { type: boolean }
+      required: [ready]
+
   - id: start
     display: { label: "Start" }
+    depends_on: [preflight]
     script: start
     runtime: bun
     output_format:
@@ -62,7 +76,7 @@ nodes:
       task: $start.output.task
       adopted: $start.output.adopted
 
-  # A run adopted from an earlier one (`--adopt`) goes on from its approved plan: no new plan.
+  # A run adopted from an earlier one (`--adopt`) goes on from its plan: no new plan.
   - id: plan
     depends_on: [research]
     when: "$research.output.enough == 'true' && $research.output.adopted == 'false'"
@@ -92,22 +106,37 @@ nodes:
       ui: $research.output.ui
       task_key: $start.output.task_key
 
+  # Runs however the stages ended, failed ones too.
+  - id: timing
+    display: { label: "Time and cost" }
+    depends_on: [research, plan, build, check]
+    trigger_rule: all_done
+    script: timing
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        total: { type: string }
+        file: { type: string }
+      required: [total, file]
+
   - id: finish
     display: { label: "Result" }
-    depends_on: [research, plan, build, check]
+    depends_on: [research, plan, build, check, timing]
     trigger_rule: none_failed_min_one_success
     script: finish
     runtime: bun
     with:
       research: $research.output
       plan: { from: $plan.output, if_skipped: null }
-      build: { from: $build.output, if_skipped: null }
       check: { from: $check.output, if_skipped: null }
+      timing: { from: $timing.output, if_skipped: null }
     output_format:
       type: object
       additionalProperties: false
       properties:
-        outcome: { type: string, enum: [pr-ready, needs-spec, spec-change, blocked, stopped] }
+        outcome: { type: string, enum: [pr-ready, pr-with-remarks, needs-spec, failed, stopped] }
         pr_urls: { type: array, items: { type: string } }
         document: { type: string }
         summary: { type: string }
@@ -122,6 +151,7 @@ nodes:
     with:
       script: $INPUTS.on_workflow_completed
       event: on_workflow_completed
-      base: $start.output.base
+      # A run the preflight refused has no start: the hook then takes the commit the checkout is on.
+      base: { from: $start.output.base, if_skipped: "" }
       result_node: finish
-      files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md"}'
+      files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md", "remarks": "remarks.md", "timing": "timing.md"}'

@@ -153,13 +153,29 @@ nodes:
       result_node: ""
       files: '{"brief": "brief.md"}'
 
+  # Runs however the steps ended, failed ones too.
+  - id: timing
+    display: { label: "Time and cost" }
+    depends_on: [decision]
+    trigger_rule: all_done
+    script: timing
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        total: { type: string }
+        file: { type: string }
+      required: [total, file]
+
   - id: finish
     display: { label: "Result" }
-    depends_on: [decision, on-brief-approved]
+    depends_on: [timing, decision, on-brief-approved]
     trigger_rule: none_failed_min_one_success
     script: finish
     runtime: bun
     with:
+      timing: { from: $timing.output, if_skipped: null }
       decision: $decision.output.decision
       text: $decision.output.text
       target: $INPUTS.target

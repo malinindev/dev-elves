@@ -1,31 +1,63 @@
-# A large plan: revmux reviews it once and finds problems, the planner fixes them and Codex checks
-# that fix (a dry run plays one round), then the person stops. Nothing is built.
-start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: "", adopted: false }
+# A large plan: revmux finds a problem, Codex rates it a plan-level one, the planner fixes it and
+# Codex checks the fix. Nothing waits for a person: the plan goes on to the build, which simplifies
+# the pull request, and the final check runs blind QA on the UI change. The delivered pull request
+# carries an open remark.
+preflight: { ready: true }
+start: { base: abc123, task: "Add a usage report", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
-research__research: { kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
-research__result: { adopted: false, kind: feature, size: large, ui: false, enough: true, missing: "", summary: "stub" }
+research__research: { kind: feature, size: large, ui: true, enough: true, missing: "", summary: "stub" }
+research__result: { adopted: false, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "stub" }
 plan__context: { size: large }
 plan__plan-large: { status: planned, reason: "" }
 plan__planned: { status: planned, reason: "" }
-plan__plan-review: { complete: true, clean: false, blocking: 1, minor: 0, report: "/r/01/findings.md", serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]', round: 1, last: false }
+plan__plan-review: { complete: true, clean: false, blocking: 2, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: '[{"id":"grounding-1","title":"U3 reads a missing table"},{"id":"bugs-1","title":"Off by one"}]', round: 1, last: false }
+plan__rate: { serious: [{ id: grounding-1, title: "U3 reads a missing table" }], demoted: [{ id: bugs-1, why: "code-level: the build's checks catch it" }], open: true }
+plan__rated: { valid: true, open: true, fix: true, serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]', demoted: '[{"id":"bugs-1","title":"Wrong import","why":"code-level"}]', findings: "/a/plan/to-fix-1.md" }
 fix-round: { report: "/r/01/findings.md", serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]', round: 2 }
 fix-snapshot: { diff: "`git diff --no-index /a/plan/before-fix-2.md /a/doc.md`" }
 fix: "stub: grounding-1 fixed"
 fix-check: { resolved: [{ id: grounding-1, status: fixed, evidence: "U2 creates the table" }], findings: [] }
 fix-verdict: { clean: true, done: true, report: "/p/fix-check-2.md", serious: "[]", minor: 0, round: 2 }
-plan__review-state: { reviewed: true, clean: true, open: false, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
-snapshot: { revision: false }
-changes: { line: "" }
-state: { reviewed: true, clean: true, open: false, line: "Independent review found 1 problem; the planner fixed it and Codex checked the fix." }
-extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
-approve: { decision: stop, text: "Not now" }
-plan__decision: { decision: stop, text: "Not now" }
-plan__result: { status: stopped, reason: "Stopped by a person. Not now", units: 0, stack: false, digest: "" }
-finish: { outcome: stopped, pr_urls: [], document: "", summary: "Stopped by a person. Not now" }
+plan__review-state: { clean: true, line: "The plan review found problems; the planner fixed them and Codex checked the fix.", notes: [] }
+plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, title: "report shows", steps: "Open the report." }], slices: [], summary: "stub" }
+plan__result: { status: approved, reason: "", units: 1, stack: false, digest: "d1" }
+plan__on-plan-approved: { status: skipped }
+build__init: { units: 1 }
+pick: { finished: false, phase: simplify, unit: "", title: "", mode: implement, attempt: 0, start: abc123, findings: "", guidance: "", can_consult: false, integration: "pnpm knip", task: pr-1, profile: comprehensive, scope: "Review the changes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
+simplify: "stub: simplified"
+verify: { ran: true, passed: true, log: "/v.log" }
+record: { finished: true, done: 1, total: 1 }
+build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
+check__context: { ui: true }
+next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+place: { moved: false, status: nothing, findings: "" }
+integrate: { ran: true, passed: true, log: "/i.log" }
+snapshot: { sha: abc999, clean: true, problems: "" }
+reuse: { hit: false, saved: "", note: "", fingerprint: "f1" }
+requirements: { items: [{ id: R1, status: met, evidence: "x" }, { id: R2, status: unclear, evidence: "no test" }], unrequested: [], deviations: [] }
+qa__start: { apps: "web: http://localhost:3000", devices: desktop, scenarios: "## AE1", problem: "", error: "" }
+qa__qa: { results: [{ id: AE1, device: desktop, status: pass, observed: "the report shows" }], summary: "passed" }
+qa__stop: { status: skipped }
+qa__finish: { ran: true, passed: true, report: "/qa.md", problem: "" }
+verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated, with open remarks." }
+ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
+ship__evidence: { attached: 1, error: "" }
+ship__once: { first: true }
+ship__compound: { changed: true, files: [docs/solutions/report.md] }
+ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
+ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
+apply: { finished: true }
+check__open-remarks: { updated: 1, failed: [] }
+check__report: { summary: "Delivered with one open remark." }
+check__qa-ran: { ran: true }
+check__on-qa-completed: { status: skipped }
+check__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }
+timing: { total: "2 h over 60 steps, $12.00 + not reported", file: "/a/timing.md" }
+finish: { outcome: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered with one open remark." }
 on-workflow-completed: { status: skipped }
 fixture:
   expect: completed
-  authored: stopped
-  reached: [plan__plan-review, fix, fix-check, fix-verdict, plan__review-state, approve, finish]
+  authored: pr-with-remarks
+  reached: [plan__plan-review, plan__rate, fix, fix-check, fix-verdict, plan__review-state, plan__extract, simplify, qa__qa, verdict, ship__publish, finish]
   inputs:
     task: Add a usage report for admins

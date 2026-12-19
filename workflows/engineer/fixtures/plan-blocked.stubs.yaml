@@ -1,0 +1,20 @@
+# The planner cannot write a plan the specification allows: the run fails with its reason, and
+# nothing is built.
+preflight: { ready: true }
+start: { base: abc123, task: "Add a usage report", has_spec: true, spec_approved: true, task_key: "", adopted: false }
+research__saved: { adopted: false, reuse: false, research: "" }
+research__research: { kind: feature, size: medium, ui: false, enough: true, missing: "", summary: "stub" }
+research__result: { adopted: false, kind: feature, size: medium, ui: false, enough: true, missing: "", summary: "stub" }
+plan__context: { size: medium }
+plan__plan-medium: { status: blocked, reason: "R3 needs an API the product does not have, and Codex found no amendment that keeps R3" }
+plan__planned: { status: blocked, reason: "R3 needs an API the product does not have, and Codex found no amendment that keeps R3" }
+plan__result: { status: blocked, reason: "R3 needs an API the product does not have, and Codex found no amendment that keeps R3", units: 0, stack: false, digest: "" }
+timing: { total: "6 min over 8 steps, $0.90", file: "/a/timing.md" }
+finish: { outcome: failed, pr_urls: [], document: "", summary: "Planning failed: R3 needs an API the product does not have" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: failed
+  reached: [plan__plan-medium, plan__result, timing, finish]
+  inputs:
+    task: Add a usage report for admins

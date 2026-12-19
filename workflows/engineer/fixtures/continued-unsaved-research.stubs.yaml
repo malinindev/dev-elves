@@ -1,21 +1,30 @@
 # `--adopt` on a run from before research was saved: the research runs again to classify the
-# task, but the approved plan is still taken over and the build goes on.
+# task, but the plan is still taken over. The build is finished; the final check fixes what its
+# validation found.
+preflight: { ready: true }
 start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
 research__saved: { adopted: true, reuse: false, research: "" }
 research__research: { kind: feature, size: large, ui: true, enough: false, missing: "scope", summary: "again" }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "again" }
 build__init: { units: 2 }
-pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start: abc123, since: "", findings: "", review: "", serious: "[]", guidance: "A person continued it", can_consult: true, integration: "" }
-implement: { status: blocked, summary: "", blocker: "A test outside the unit fails on the start commit too", spec_conflict: "", moves: [] }
-consult: { decision: stop, guidance: "Fix the foreign test first", spec_amendment: "" }
-record: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
-build__status: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2, changed: true }
-build__result: { status: blocked, reason: "U1: A test outside the unit fails on the start commit too" }
-finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: A test outside the unit fails on the start commit too" }
+pick: { finished: true, phase: finished, unit: "", title: "", mode: implement, attempt: 0, start: "", findings: "", guidance: "", can_consult: false, integration: "", task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+record: { finished: true, done: 2, total: 2 }
+build__result: { status: done, summary: "2 units built. Review loops: whole change: reviewed per unit by an earlier pack." }
+check__context: { ui: true }
+next: { finished: false, phase: fix, findings: "/a/check/findings-note.md", fix_moves: "null", fixes_left: true, retries_left: true, integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+fix-findings: { status: complete, summary: "Merged origin/main", blocker: "", moves: [] }
+verify-fix: { ran: true, passed: true, log: "/v.log" }
+apply: { finished: true }
+check__open-remarks: { updated: 1, failed: [] }
+check__report: { summary: "Delivered." }
+check__qa-ran: { ran: false }
+check__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered." }
+timing: { total: "1 h over 20 steps, $5.00", file: "/a/timing.md" }
+finish: { outcome: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered." }
 on-workflow-completed: { status: skipped }
 fixture:
   expect: completed
-  authored: blocked
-  reached: [research__saved, research__research, research__result, build__init, implement, consult, record, finish]
+  authored: pr-ready
+  reached: [research__research, build__init, record, fix-findings, verify-fix, apply, finish]
   inputs:
-    task: The failing test is fixed on main; go on
+    task: Merge origin/main first

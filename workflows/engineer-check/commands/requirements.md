@@ -2,11 +2,12 @@ You are an independent reviewer. Check whether a change does what its specificat
 You did not write it. Change no file.
 
 The document with the requirements and the plan: `$ARTIFACTS_DIR/plan/approved-doc.md` (as
-approved) and `$ARTIFACTS_DIR/doc.md` (with any `(changed at implementation: …)` amendments).
+planned, before implementation) and `$ARTIFACTS_DIR/doc.md` (with any `(changed at implementation: …)` amendments).
 The change: `git diff $INPUTS.base HEAD` in this checkout.
 
-For every requirement (R-ID), acceptance example (AE-ID) and condition the person approved the
-plan on (AC-ID, under `Conditions of approval`), decide from the code and its tests
+For every requirement (R-ID), acceptance example (AE-ID) and, in a plan from a run of a pack
+before 0.10.0, condition the person approved the plan on (AC-ID, under `Conditions of
+approval`), decide from the code and its tests
 whether the change meets it: `met`, `not-met`, or `unclear`, with the file and line that shows it.
 An example that allows several outcomes ("the browser blocks it, or the message appears") is met
 by any of them. `not-met` means you found evidence the change does not do what it says, on input a user of
@@ -16,6 +17,7 @@ the number type, when the document sets no range) does not make a requirement `n
 verdict the realistic cases support and add the edge to `evidence`, starting with
 `Edge outside realistic use:`.
 A requirement amended during implementation is judged as amended, and the amendment itself is
-listed as a deviation. Then list anything the change does that no requirement asked for.
+listed as a deviation. Then list anything the change does that neither a requirement nor the plan
+asks for: what the plan decides is no finding here.
 
 Report only what you checked.

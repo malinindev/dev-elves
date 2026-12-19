@@ -7,7 +7,7 @@ when behaviour changes.
 ## Principles
 
 - Ready-made tools first. Compound Engineering skills do the writing, planning, coding and
-  shipping; revmux does reviews; Playwright MCP is QA's browser; Archon runs, pauses, retries and
+  shipping; revmux does reviews and decides when a review loop ends; Playwright MCP is QA's browser; Archon runs, pauses, retries and
   stores. Own code only where none of them covers a need, and say which need.
 - YAML coordinates, scripts compute, agents judge (Archon's rule). A decision a later node
   branches on comes from a structured output or a script, never from parsing prose.
@@ -15,6 +15,9 @@ when behaviour changes.
   live in `$ARTIFACTS_DIR` and in the run's typed result.
 - What an agent can edit is not trusted: hooks and `.revmux/` rules are read from the run's start
   commit.
+- Engineering never waits for a person. What a run cannot settle within its limits becomes an open
+  remark of its pull requests (`workflows/.shared/remarks.ts`); a run fails only when it has
+  nothing to publish. Reviews follow revmux's own loop rules (`review-loop.ts`), not ours.
 
 ## Layout rules
 

@@ -1,181 +1,116 @@
-// Applies one iteration's results to the unit: done once the project's checks pass and the review
-// is clean, another round with the findings of both, a retry with an independent consultant's
-// guidance, or blocked past the limits. The first review of a unit is a full revmux review; after
-// a fix, Codex checks the fix, and the verdict on that check is computed here from its
-// dispositions. Serious findings about documentation only are carried to the final check instead
-// of holding the unit, and a review that could not complete costs no review round. Once the
-// unit's rounds run out, every further round needs an independent decision, and a unit gets
-// MAX_CONSULTS of them in all.
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+// Applies one iteration of the build. A unit is done once its checks pass, gets another attempt
+// with the log while they fail, and an independent decision when its implementer is stuck; past
+// those limits it counts as done with an open remark, never a stop. A phase of a pull request's
+// review loop goes by revmux's loop rules (review-loop.ts); what a loop leaves open becomes that
+// pull request's open remarks.
+import { execFileSync } from 'node:child_process';
 import { emit, input, refuse } from 'archon:script';
-import { addMoves, amendSpec, head, MAX_CONSULTS, type Move, read, summary, write } from '../../.shared/build-state.ts';
-import { aboutDocumentation, type FixCheck, judgeFix, type Serious } from '../../.shared/fix-check.ts';
+import { addMoves, amendSpec, discardTo, MAX_ATTEMPTS, MAX_CONSULTS, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
+import { addRemarks } from '../../.shared/remarks.ts';
+import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap } from '../../.shared/review-loop.ts';
 
 type Implemented = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; spec_conflict: string; moves?: Move[] };
 type Consulted = { decision: 'continue' | 'stop'; guidance: string; spec_amendment: string };
 type Checked = { ran: boolean; passed: boolean; log: string };
-type Reviewed = { complete: boolean; clean: boolean; report: string; serious: string };
-
-// Reviews in a row that could not complete, each already retried once inside the review step.
-const MAX_REVIEW_FAILURES = 2;
 const parse = <T>(text: string): T | null => (text && text !== 'null' ? (JSON.parse(text) as T) : null);
 
 const state = read();
-const unit = state.units.find(u => u.id === input('unit'));
-if (!input('unit')) {
-  // The iteration picked nothing: every unit is done, or the build is blocked.
-  emit(summary(state));
-} else if (!unit) {
-  refuse(`unknown unit ${input('unit')}`);
-} else if (state.applied.includes(state.token)) {
-  emit(summary(state));
+const phase = input('phase');
+const prs = pullRequests(state);
+const at = prs.findIndex((_, index) => state.loops[index]?.phase !== 'done');
+const progress = () => {
+  const done = state.units.filter(u => u.status === 'done').length;
+  emit({ finished: phase === 'finished', done, total: state.units.length });
+};
+
+if (phase === 'finished' || state.applied.includes(state.token)) {
+  progress();
+} else if (at < 0) {
+  refuse(`phase ${phase} with every pull request of the build finished`);
 } else {
   state.applied.push(state.token);
-  const implemented = parse<Implemented>(input('implemented'));
-  const consulted = parse<Consulted>(input('consulted'));
-  const consultedRounds = parse<Consulted>(input('consulted_rounds'));
+  const pr = prs[at];
+  const loop = state.loops[at];
   const checked = parse<Checked>(input('checked'));
-  const reviewed = parse<Reviewed>(input('reviewed'));
-  const fixChecked = parse<FixCheck>(input('fix_checked'));
-  const limit = Number(input('review_rounds')) || 3;
-  // This iteration's number, as `pick` gave it; every iteration that checks a fix raises it, so
-  // its report and finding IDs never repeat within the unit.
-  const iteration = unit.rounds + unit.checks + 1;
-  // Another round on the review findings: the code they were found in is the base of the next check.
-  const reviewRound = (report: string, serious: Serious[]) => {
-    unit.rounds += 1;
-    unit.mode = 'fix';
-    unit.review = report;
-    unit.serious = serious;
-    unit.reviewed_sha = head();
-  };
-  // A completed review: findings about documentation only go to the final check, the rest hold
-  // the unit. Any fix still gets the whole report, so a cheap documentation fix lands here.
-  const applyReview = (report: string, clean: boolean, serious: Serious[], passed: boolean) => {
-    unit.review_failures = 0;
-    for (const f of serious.filter(aboutDocumentation)) {
-      state.carried.push({ unit: unit.id, id: f.id, title: f.title, file: f.file ?? '', report });
+  if (phase === 'implement') {
+    const unit = state.units.find(u => u.id === input('unit'));
+    if (!unit) refuse(`unknown unit ${input('unit')}`);
+    else implemented(unit, pr.scope, parse<Implemented>(input('implemented')), parse<Consulted>(input('consulted')), checked);
+  } else if (!loop) {
+    refuse(`phase ${phase} before the pull request's loop started`);
+  } else if (phase === 'simplify') {
+    afterChecks(loop, checked);
+    loop.phase = 'review';
+  } else if (phase === 'review') {
+    addRemarks(loop.scope, afterReview(loop, parse<Reviewed>(input('reviewed')), roundsCap(input('review_rounds'))));
+  } else if (phase === 'fix') {
+    const fixed = parse<Fixed>(input('fixed'));
+    const { remarks, undo } = afterFix(loop, fixed);
+    if (undo && loop.before) discardTo(loop.before);
+    else {
+      afterChecks(loop, checked);
+      addMoves(state, fixed?.moves ?? []);
     }
-    const holding = serious.filter(f => !aboutDocumentation(f));
-    if (clean || (serious.length > 0 && holding.length === 0)) reviewClean(passed, clean ? '' : report);
-    else reviewRound(report, holding);
-  };
-  // The review could not complete (a reviewer or the review tool failed): no round is spent, the
-  // findings from before stand, the next iteration reviews again, and the unit stops once that
-  // keeps happening.
-  const reviewFailed = (what: string) => {
-    unit.review_failures += 1;
-    unit.mode = 'fix';
-    unit.findings = [unit.findings, `${what} Change nothing for that.`].filter(Boolean).join('\n\n');
-    if (unit.review_failures >= MAX_REVIEW_FAILURES) {
-      unit.status = 'blocked';
-      state.blocked = `${unit.id}: the review could not complete ${unit.review_failures} times in a row. ${what}`;
-    }
-  };
-  // A clean review ends the unit when the checks passed; otherwise the fix for the checks is
-  // checked from here on, with no review finding left to settle, and with the report of the
-  // carried findings, if any, to read.
-  const reviewClean = (passed: boolean, report: string) => {
-    if (passed) {
-      unit.status = 'done';
-      return;
-    }
-    unit.review = report;
-    unit.serious = [];
-    unit.reviewed_sha = head();
-  };
-
-  // The unit's history, a line per round and per decision, which every decision on it reads.
-  const history = (line: string) => {
-    mkdirSync(join(process.env.ARTIFACTS_DIR ?? '', 'build'), { recursive: true });
-    appendFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'build', `${unit.id}-history.md`), `- ${line}\n`);
-  };
-  // Why a unit whose rounds ran out stops: its rounds and what is open now.
-  const stillOpen = () => {
-    const open = [unit.serious.length > 0 ? `review findings, ${unit.review}` : '', unit.findings].filter(Boolean).join('; ');
-    return `${unit.id}: its rounds ran out (${unit.rounds} on review findings, ${unit.checks} on failing project checks). Still open: ${open}`;
-  };
-  // An independent decision: counted, its requirement change recorded, and kept in the history.
-  const decided = (why: string, decision: Consulted) => {
-    unit.consults += 1;
-    if (decision.spec_amendment) amendSpec(unit.id, decision.spec_amendment);
-    history(`Decision ${unit.consults} (${why}): ${decision.decision}. ${decision.guidance}`);
-  };
-  const blocker = implemented?.blocker || implemented?.spec_conflict || 'implementation failed';
-  // Fixes for what earlier commits broke: the final check moves them to their pull requests.
-  if (implemented?.moves?.length) {
-    addMoves(state, implemented.moves);
-    history(`Moves for the final check: ${implemented.moves.map(m => `${m.commit} into the pull request of ${m.into}`).join('; ')}`);
-  }
-
-  if (unit.mode === 'consult') {
-    // The rounds ran out; the decision says whether one more round goes on, and how.
-    if (consultedRounds) decided('the rounds ran out', consultedRounds);
-    if (!consultedRounds || consultedRounds.decision === 'stop') {
-      unit.status = 'blocked';
-      state.blocked = `${stillOpen()}. An independent reviewer stopped it: ${consultedRounds?.guidance || 'no decision'}`;
-    } else {
-      unit.mode = 'fix';
-      unit.guidance = consultedRounds.guidance;
-    }
-  } else if (!implemented || implemented.status !== 'complete') {
-    // No decision when none is left for the unit.
-    if (consulted) decided(`the implementer stopped: ${blocker}`, consulted);
-    if (!consulted || consulted.decision === 'stop') {
-      unit.status = 'blocked';
-      const why = consulted ? consulted.guidance : `No independent decision is left of the ${MAX_CONSULTS} a unit gets.`;
-      state.blocked = `${unit.id}: ${blocker} ${why}`.trim();
-    } else {
-      unit.mode = 'retry';
-      unit.guidance = consulted.guidance;
-    }
+    addRemarks(loop.scope, remarks);
   } else {
-    // The attempt followed the guidance it was given; the next one gets a decision of its own.
-    unit.guidance = '';
-    const passed = !checked || checked.passed;
-    if (passed) {
-      unit.findings = '';
-    } else {
-      unit.checks += 1;
-      unit.mode = 'fix';
-      unit.findings = `The project's checks failed after this unit. Read the log: ${checked.log}`;
-    }
-    let step = 'the review step failed before it reported';
-    if (reviewed?.complete === false) {
-      // Not a base for a check of the fix: the next review is a full one again.
-      step = `the review could not complete, ${reviewed.report}`;
-      reviewFailed(`The review could not complete (why, and any findings it got: ${reviewed.report}).`);
-    } else if (reviewed) {
-      step = `review, ${reviewed.report || 'clean'}`;
-      applyReview(reviewed.report, reviewed.clean, JSON.parse(reviewed.serious || '[]'), passed);
-    } else if (fixChecked) {
-      const report = join(process.env.ARTIFACTS_DIR ?? '', 'build', `${unit.id}-fix-check-${iteration}.md`);
-      step = `check of the fix, ${report}`;
-      const verdict = judgeFix(unit.serious ?? [], fixChecked, iteration, report);
-      applyReview(report, verdict.clean, verdict.serious, passed);
-    } else {
-      reviewFailed('The review step failed before it reported.');
-    }
-    if (unit.status === 'done') {
-      unit.review = '';
-      unit.serious = [];
-      state.last_done = unit.id;
-    }
-    const open = unit.serious.map(f => f.id).join(', ') || 'none';
-    const checks = !checked?.ran ? 'not run' : passed ? 'passed' : `failed, ${checked.log}`;
-    history(`Round ${iteration}: project checks ${checks}; ${step}; serious findings open: ${open}${unit.status === 'done' ? '; unit done' : ''}`);
-    // Two budgets of the same size: rounds that fix review findings, and rounds that fix failing
-    // project checks. Once one is spent, an independent consultant decides on each further round.
-    if (unit.status === 'pending' && (unit.rounds >= limit || unit.checks >= limit)) {
-      if (unit.consults < MAX_CONSULTS) {
-        unit.mode = 'consult';
-      } else {
-        unit.status = 'blocked';
-        state.blocked = `${stillOpen()}. No independent decision is left of the ${MAX_CONSULTS} a unit gets.`;
-      }
-    }
+    refuse(`unknown phase ${phase}`);
   }
   write(state);
-  emit(summary(state));
+  progress();
 }
+
+function implemented(unit: State['units'][number], scope: string, result: Implemented | null, decision: Consulted | null, checks: Checked | null) {
+  addMoves(state, result?.moves ?? []);
+  const finish = () => {
+    unit.status = 'done';
+    state.last_done = unit.id;
+  };
+  if (!result || result.status !== 'complete') {
+    const blocker = result?.blocker || result?.spec_conflict || 'the implementation step failed';
+    if (decision) {
+      unit.consults += 1;
+      if (decision.spec_amendment) amendSpec(unit.id, decision.spec_amendment);
+    }
+    if (decision?.decision === 'continue') {
+      unit.mode = 'retry';
+      unit.guidance = decision.guidance;
+      return;
+    }
+    // The run goes on without the unit's rest: the pull request's review and its remarks say what is missing.
+    const why = decision ? `An independent reviewer decided to go on without it: ${decision.guidance}` : `No independent decision is left of the ${MAX_CONSULTS} a unit gets.`;
+    // What it left uncommitted does not leak into the next unit; its commits stay.
+    discardTo('HEAD');
+    finish();
+    addRemarks(scope, [`Unit ${unit.id} (${unit.title}) stopped before it was done: ${blocker} ${why}`]);
+    return;
+  }
+  unit.guidance = '';
+  // A unit ends in its commit: changes left uncommitted get another attempt, and a unit that
+  // changed nothing is done with a remark that says so.
+  const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim();
+  if (dirty && unit.attempts + 1 < MAX_ATTEMPTS) {
+    unit.attempts += 1;
+    unit.mode = 'retry';
+    unit.findings = `The unit's changes are not committed: ${dirty.split('\n').join(', ')}. Commit what belongs to the unit and remove the rest.`;
+    return;
+  }
+  if (dirty) {
+    discardTo('HEAD');
+    addRemarks(scope, [`Unit ${unit.id} (${unit.title}) left changes uncommitted after its last attempt, and they were removed: ${dirty.split('\n').join(', ')}.`]);
+  }
+  if (unit.start_sha && execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() === unit.start_sha) {
+    addRemarks(scope, [`Unit ${unit.id} (${unit.title}) made no commit: the implementer reported it complete with nothing to change. ${result.summary}`.trim()]);
+  }
+  if (!checks || checks.passed) {
+    unit.findings = '';
+    finish();
+    return;
+  }
+  unit.attempts += 1;
+  unit.mode = 'retry';
+  unit.findings = `The project's checks failed after this unit. Read the log: ${checks.log}`;
+  // Past the attempts, the pull request's review loop gets the failing checks with its findings,
+  // and its remarks say when they still fail at its end.
+  if (unit.attempts >= MAX_ATTEMPTS) finish();
+}
+type State = ReturnType<typeof read>;

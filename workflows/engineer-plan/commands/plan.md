@@ -35,8 +35,10 @@ requirements and its Key Decisions: treat every Key Decision as
    committed to the repository.
 3. On top of the skill's own rules:
    - The plan records decisions, not code: per unit, what changes and why, the files, the
-     interfaces between units and what the tests prove. No line-by-line edits, code, exact
-     signatures or line numbers beyond what a decision needs: the implementer reads the code.
+     interfaces between units and what the tests prove. It holds no code and no code-level
+     decisions: no code blocks or snippets, no function signatures or type definitions, no
+     handler, event, import or variable names, no line numbers, no line-by-line edits. The
+     implementer reads the code and makes those choices; the build's checks and review catch them.
    - Each Implementation Unit is one step that ends green (it builds, its tests pass) and can be
      reviewed on its own: its tests and the code that makes them pass are in the same unit, never
      a unit of failing tests followed by a unit of code. For a bug, the unit that fixes it starts
@@ -49,11 +51,14 @@ requirements and its Key Decisions: treat every Key Decision as
      and the example says so. When the project lists several apps for blind QA (`qa_apps`
      below), each such example names the app it runs in.
    - When a requirement can be met in a better way than written, change it in the document and
-     mark it `(changed at planning: <why>)`. The person approving the plan sees the marks.
+     mark it `(changed at planning: <why>)`. The reviewer of the pull requests sees the marks.
    - When a requirement or a settled decision cannot be built, asks for the wrong thing or would
-     break something (the skill's `settled-decision-invalidated`), do not plan around it: return
-     `status: spec-change` with the reason.
+     break something (the skill's `settled-decision-invalidated`), do not plan around it and do
+     not stop: get an independent opinion with `codex exec --sandbox read-only "<the requirement,
+     the evidence and your proposed wording>"`. With Codex's agreement, change the requirement in
+     the document, mark it `(changed at planning: <why>, agreed with Codex)` and add a line to
+     `$ARTIFACTS_DIR/deviations.md`; otherwise plan it as written.
    - Size large: plan delivery as a stack of 2 to 6 pull requests. Group the units into slices of
      about 300 changed lines, each green and reviewable on its own, in a `Delivery slices`
      section. Size medium: slices only when the change will exceed about 750 lines.
-4. Return `status: planned`, or `spec-change` / `blocked` with `reason`.
+4. Return `status: planned`, or `blocked` with `reason` only when no plan can be written at all.

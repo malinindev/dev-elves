@@ -1,5 +1,5 @@
 // The research of this run, or the one saved by the run it goes on from, saved in research.json so
-// that a later run can go on from this one. A run that goes on from an approved plan had enough
+// that a later run can go on from this one. A run that goes on from an earlier plan had enough
 // input to plan.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';

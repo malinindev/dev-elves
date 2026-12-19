@@ -94,17 +94,20 @@ install_playwright_mcp() {
 }
 
 install_claude_plugins() {
-  say "Installing Compound Engineering at the commit pinned in .claude-plugin/marketplace.json"
+  say "Installing Compound Engineering and the revmux skill at the commits pinned in .claude-plugin/marketplace.json"
   if claude plugin marketplace list 2>/dev/null | grep -q 'engineering-workflows'; then
     claude plugin marketplace update engineering-workflows >/dev/null
   else
     claude plugin marketplace add "$ROOT" >/dev/null
   fi
-  if claude plugin list 2>/dev/null | grep -q 'compound-engineering@engineering-workflows'; then
-    claude plugin update compound-engineering@engineering-workflows >/dev/null
-  else
-    claude plugin install compound-engineering@engineering-workflows --scope user >/dev/null
-  fi
+  local plugin
+  for plugin in compound-engineering revmux; do
+    if claude plugin list 2>/dev/null | grep -q "$plugin@engineering-workflows"; then
+      claude plugin update "$plugin@engineering-workflows" >/dev/null
+    else
+      claude plugin install "$plugin@engineering-workflows" --scope user >/dev/null
+    fi
+  done
 }
 
 install_pack() {
@@ -149,8 +152,11 @@ report() {
   done
   gh auth status >/dev/null 2>&1 || warn "gh is not signed in: run 'gh auth login'"
   codex login status >/dev/null 2>&1 || warn "Codex is not signed in: run 'codex login'"
-  claude plugin list 2>/dev/null | grep -q 'compound-engineering@engineering-workflows' ||
-    warn "Compound Engineering is not installed for Claude Code"
+  local plugin
+  for plugin in compound-engineering revmux; do
+    claude plugin list 2>/dev/null | grep -q "$plugin@engineering-workflows" ||
+      warn "The $plugin plugin is not installed for Claude Code"
+  done
 }
 
 connect_project() {

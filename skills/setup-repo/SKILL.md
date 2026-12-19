@@ -33,7 +33,12 @@ Two files hold the setup:
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`. When `doc_language` or `title_language` is missing, ask for them as in
 step 4 and add them to the file where it is: a file tracked by git then needs a commit, so say
-so. Otherwise change nothing unless the user asks, say the repository is ready, and stop here.
+so. When `verify_command` or `integration_command` runs a test suite, or a check over the whole
+repository that the tool could scope to the change (see step 3), say so and offer the targeted
+version: an existing command keeps running as it is until the user takes it. When `review_bots` is missing, find the bots as in step 3 and offer
+the line. Since 0.10.0 the plan has no approval and `approve_plan` does nothing: remove that line
+when the file has it (say so). Otherwise change nothing unless the user asks, say the repository is
+ready, and stop here.
 
 ## 3. Find what the project needs
 
@@ -42,7 +47,13 @@ implies, the workspace layout, `Makefile` or `justfile`, CI workflows (`.github/
 `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `README` for how the project is tested and
 started.
 
-Settings:
+Settings. Both check commands run only lint, types, other static checks and the tests of the
+files the task changed. Never a test suite: not the repository's, not a package's or an app's
+(such as `turbo run test --affected`), and never a browser or end-to-end suite. CI runs those,
+split across machines. On one machine they take hours, and the checks run again at the end of
+every pull request of a stack and on every validation round. A test the task breaks without
+changing it is caught by CI: delivery waits for CI on every pull request and fixes a red one in
+the pull request whose commit broke it.
 
 - `verify_command`: the fast checks after each subtask, the way the project runs them. Lint and
   types over what the change reaches (in a monorepo, the affected packages, as CI does: for
@@ -54,14 +65,15 @@ Settings:
   failing `git diff` must fail the command (`set -o pipefail`), not run nothing. Never a test
   run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
   shared module that is hundreds of slow tests, which time out under load and block the task
-  for code it did not touch. The full suite is CI's, and delivery waits for CI.
+  for code it did not touch.
 - `integration_command`: the checks of the whole task, which run at the end of each pull request
-  of a stack and before independent validation: what CI runs beyond `verify_command` and fits a
-  local run, such as dead-code or rule checks, and the test suites of the packages the change
-  touches, as CI selects them (for example `turbo run test --affected` with
-  `TURBO_SCM_BASE=origin/$BASE_BRANCH`, and a separate suite such as browser user paths for an
-  affected app). Those catch a test the task breaks without changing it. Never the whole
-  repository's suite.
+  of a stack, before independent validation and after every fix: the static checks CI runs
+  beyond `verify_command`, such as dead-code or project rule checks, scoped to what the change
+  reaches the same way (the affected packages, or the files of
+  `git diff origin/$BASE_BRANCH...HEAD`) wherever the tool takes a scope. A check that only runs
+  over the whole repository (a dead-code check of exports, say) stays as it is only when it takes
+  a few minutes at most. No tests beyond those of `verify_command`. Leave it out when there is
+  nothing more; `verify_command` then runs instead.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
@@ -86,6 +98,24 @@ Settings:
     QA starts the apps whose `paths` the change touches, or all of them when it touches none.
 - `qa_devices`: `desktop,mobile` when the project's docs require the mobile version to work (an
   emulated phone checks every scenario too); otherwise leave it out, and QA checks the desktop.
+- `review_bots`: the bots that review pull requests here, which delivery asks to review each
+  pull request and every fix it pushes. Find them in the last 20 merged pull requests
+  (`gh pr list --state merged --limit 20 --json number`): the logins ending in `[bot]` in each one's
+  reviews and review comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews` and `…/comments`),
+  and the comments people wrote to start them (`gh api repos/{owner}/{repo}/issues/<n>/comments`),
+  such as `@codex review` or `bugbot run`. Only bots that review code: not CI, deploy, dependency
+  or tracker bots. One line per bot, `<bot login>: <request command>`, `{number}` for the pull
+  request; the command is the trigger the history shows, as a comment, or for Copilot a reviewer
+  request:
+
+  ```yaml
+  review_bots: |
+    chatgpt-codex-connector[bot]: gh pr comment {number} --body '@codex review'
+    cursor[bot]: gh pr comment {number} --body 'bugbot run'
+    copilot-pull-request-reviewer[bot]: gh pr edit {number} --add-reviewer @copilot
+  ```
+
+  Leave it out when no bot reviewed the recent pull requests.
 
 Checkout setup, in this shape (both keys are lists):
 
@@ -109,9 +139,11 @@ Leave out what you cannot find. Never invent a script the project does not have.
 
 ## 4. Ask the languages and how to save
 
-Show both files as YAML. For each setting left out, say what that means: without
-`verify_command`, only the implementer checks its own work; without a way to start the app, a
-change to the UI stops as blocked.
+Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
+files, and the full test suites stay in CI. For each setting left out, say what that means:
+without `verify_command`, only the implementer checks its own work; without a way to start the
+app, blind QA does not run and a UI change's pull requests say so in their open remarks; without
+`review_bots`, no bot is asked to review.
 
 Ask, in one message, unless the user already said:
 

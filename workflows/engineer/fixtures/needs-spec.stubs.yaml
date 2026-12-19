@@ -1,8 +1,10 @@
 # A vague feature with no specification: Engineering sends it to Specification before planning.
+preflight: { ready: true }
 start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 research__saved: { adopted: false, reuse: false, research: "" }
 research__research: { kind: feature, size: medium, ui: true, enough: false, missing: "What a saved draft keeps is open", summary: "stub" }
 research__result: { adopted: false, kind: feature, size: medium, ui: true, enough: false, missing: "What a saved draft keeps is open", summary: "stub" }
+timing: { total: "3 min over 4 steps, $0.40", file: "/a/timing.md" }
 finish: { outcome: needs-spec, pr_urls: [], document: "", summary: "What a saved draft keeps is open" }
 on-workflow-completed: { status: skipped }
 fixture:

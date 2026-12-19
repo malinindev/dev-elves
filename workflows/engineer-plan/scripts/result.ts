@@ -1,11 +1,11 @@
 // The plan stage's result, and the execution data later stages read from disk: the units the
 // build loop walks, the frozen acceptance scenarios blind QA checks, and the delivery slices.
-// Everything comes from the last extraction, which ran on the document as finally approved.
+// What the plan's review left open becomes an open remark of the whole change.
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import { lastOutput } from '../../.shared/outcomes.ts';
+import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
 type Scenario = { id: string; title: string; steps: string };
@@ -14,26 +14,14 @@ type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const planned = JSON.parse(input('planned')) as { status: string; reason: string };
-const reviewText = input('review');
-const review = (reviewText && reviewText !== 'null' ? JSON.parse(reviewText) : null) as { clean: boolean; line: string } | null;
-const extracted = (lastOutput('extract') ?? lastOutput('extract-auto')) as Extracted | null;
+const parse = <T>(name: string): T | null => {
+  const text = input(name);
+  return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
+};
+const review = parse<{ clean: boolean; line: string; notes?: string[] }>('review');
+const extracted = parse<Extracted>('extracted');
 
-/**
- * What the person approved the plan on: the text they gave with the approval, and the serious
- * findings still open in the review state they saw last. Each becomes a condition (AC-ID) the
- * units meet and the requirements check verifies.
- */
-function conditions() {
-  // One line, so the person's text cannot end the section with a heading of its own.
-  const text = input('decision') === 'approve' ? input('text').trim().replace(/\s*\n\s*/g, ' ') : '';
-  const seen = (lastOutput('state') ?? review) as { open: boolean; line: string } | null;
-  const items = [text, seen?.open ? `Every serious finding the plan's review left open is settled in the code: ${seen.line}` : ''].filter(Boolean);
-  if (items.length === 0) return;
-  const lines = items.map((item, i) => `- AC${i + 1}. ${item}`).join('\n');
-  appendFileSync(join(artifacts, 'doc.md'), `\n\n## Conditions of approval\n\nThe person approved this plan on these conditions. Every unit meets the ones that touch it.\n\n${lines}\n`);
-}
-
-/** The units with each after the ones it depends on, otherwise in the plan's order; a cycle keeps the plan's order, and the build stops on it. */
+/** The units with each after the ones it depends on, otherwise in the plan's order; a cycle keeps the plan's order. */
 function dependencyOrder(units: Unit[]) {
   const ordered: Unit[] = [];
   const placed = new Set<string>();
@@ -64,7 +52,7 @@ function approved(plan: Extracted) {
     plan.units.every(u => u.depends_on.every(d => sliceOf(d) <= sliceOf(u.id)));
   const slices = !stack ? [] : plan.slices.length > 1 && exact ? plan.slices : dependencyOrder(plan.units).map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
 
-  conditions();
+  if (review) addRemarks(WHOLE, [...(review.clean ? [] : [review.line]), ...(review.notes ?? [])]);
   const doc = readFileSync(join(artifacts, 'doc.md'), 'utf8');
   mkdirSync(join(artifacts, 'plan'), { recursive: true });
   mkdirSync(join(artifacts, 'qa'), { recursive: true });
@@ -76,22 +64,15 @@ function approved(plan: Extracted) {
   emit({ status: 'approved', reason: '', units: plan.units.length, stack, digest: createHash('sha256').update(doc).digest('hex') });
 }
 
+const fail = (reason: string) => emit({ status: 'blocked', reason, units: 0, stack: false, digest: '' });
 if (planned.status !== 'planned') {
-  emit({ status: planned.status, reason: planned.reason, units: 0, stack: false, digest: '' });
-} else if (input('decision') === 'auto' && review && !review.clean) {
-  // Approvals are off, so nobody weighed the open findings: stop rather than build on them.
-  emit({ status: 'blocked', reason: review.line, units: 0, stack: false, digest: '' });
-} else if (input('decision') === 'stop') {
-  emit({ status: 'stopped', reason: `Stopped by a person. ${input('text')}`.trim(), units: 0, stack: false, digest: '' });
-} else if (input('decision') === 'reject') {
-  // The approval loop ran out of rounds on a request for changes: nobody approved this plan.
-  emit({ status: 'blocked', reason: `The plan was not approved; the last answer asked for changes: ${input('text')}`, units: 0, stack: false, digest: '' });
+  fail(planned.reason);
 } else if (!extracted || extracted.units.length === 0) {
-  refuse('the approved plan has no implementation units');
+  refuse('the plan has no implementation units');
 } else if (new Set(extracted.units.map(u => u.id)).size !== extracted.units.length) {
-  emit({ status: 'blocked', reason: `The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`, units: 0, stack: false, digest: '' });
+  fail(`The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`);
 } else if (new Set(extracted.scenarios.map(s => s.id)).size !== extracted.scenarios.length) {
-  emit({ status: 'blocked', reason: `The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`, units: 0, stack: false, digest: '' });
+  fail(`The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`);
 } else {
   approved(extracted);
 }

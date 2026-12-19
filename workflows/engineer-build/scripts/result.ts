@@ -1,8 +1,8 @@
-// The build's outcome. A build that ends unblocked hands on simplified code: a continued run whose
-// code is still that does not simplify it again.
-import { emit, input } from 'archon:script';
-import { markSimplified } from '../../.shared/simplified.ts';
+// The build's outcome: every unit is done and every pull request went through its review loop.
+// What either left open is in the run's open remarks; the build never stops the run.
+import { emit } from 'archon:script';
+import { pullRequests, read } from '../../.shared/build-state.ts';
 
-const blocked = input('blocked');
-if (!blocked) markSimplified(process.env.ARTIFACTS_DIR ?? '');
-emit({ status: blocked ? 'blocked' : 'done', reason: blocked });
+const state = read();
+const loops = pullRequests(state).map((pr, index) => `${pr.scope}: ${state.loops[index]?.outcome || 'reviewed per unit by an earlier pack'}`);
+emit({ status: 'done', summary: `${state.units.length} units built. Review loops: ${loops.join('; ')}.` });

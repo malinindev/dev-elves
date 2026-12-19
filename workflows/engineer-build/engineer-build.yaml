@@ -1,11 +1,11 @@
 name: engineer-build
 description: |
-  Building block of Engineering; not for a standalone run. Implements the approved plan one unit
-  at a time, a stack's pull requests in order: ce-work for the unit, the project's checks (at the
-  end of a pull request, the whole task's too), a revmux review of the unit's commits, then fix
-  rounds, each checked by Codex, until clean, before the next unit starts. A stuck implementer, or
-  a unit whose rounds ran out, gets an independent Codex decision, recorded in the plan when it
-  changes a requirement; up to four, against a loop. Then ce-simplify-code over the whole change.
+  Building block of Engineering; not for a standalone run. Implements the plan one unit
+  at a time, a commit each, a stack's pull requests in order: ce-work for the unit and the
+  project's fast checks after it. Once a pull request's units are all done, ce-simplify-code over
+  its diff and revmux's "fix until clean" loop over it, by revmux's loop rules, before the next
+  pull request starts. What a loop or a stuck unit leaves open becomes an open remark of its pull
+  request; the build never waits for a person.
 
 provider: claude
 
@@ -27,17 +27,17 @@ nodes:
       required: [units]
 
   - id: units
-    display: { label: "Units, one at a time" }
+    display: { label: "Units and review loops" }
     depends_on: [init]
     loop_group:
-      # A guard for the whole build; each unit's own limits are in `record`.
-      max_iterations: 100
-      # Each unit starts fresh: the findings and decisions it needs are passed in explicitly.
+      # A guard for the whole build: each unit and each review loop has its own limits in `record`.
+      max_iterations: 300
+      # Each step starts fresh: what it needs is passed in explicitly.
       fresh_context: true
       until_bash: 'f=$record.output.finished; [ "$f" = true ]'
       nodes:
         - id: pick
-          display: { label: "Next unit" }
+          display: { label: "Next step" }
           script: pick
           runtime: bun
           output_format:
@@ -45,29 +45,36 @@ nodes:
             additionalProperties: false
             properties:
               finished: { type: boolean }
+              phase: { type: string, enum: [implement, simplify, review, fix, finished] }
               unit: { type: string }
               title: { type: string }
-              mode: { type: string, enum: [implement, fix, retry, consult] }
-              round: { type: number }
+              mode: { type: string, enum: [implement, retry] }
+              attempt: { type: number }
               start: { type: string }
-              since: { type: string }
               findings: { type: string }
-              review: { type: string }
-              serious: { type: string }
               guidance: { type: string }
               can_consult: { type: boolean }
               integration: { type: string }
-            required: [finished, unit, title, mode, round, start, since, findings, review, serious, guidance, can_consult, integration]
+              task: { type: string }
+              profile: { type: string, enum: [comprehensive, final] }
+              scope: { type: string }
+              goal: { type: string }
+              report: { type: string }
+              previous: { type: string }
+              code: { type: string }
+              checks: { type: string }
+              note: { type: string }
+            required: [finished, phase, unit, title, mode, attempt, start, findings, guidance, can_consult, integration, task, profile, scope, goal, report, previous, code, checks, note]
 
         - id: implement
           display: { label: "Implement the unit" }
           depends_on: [pick]
-          when: "$pick.output.finished == 'false' && $pick.output.mode != 'consult'"
+          when: "$pick.output.phase == 'implement'"
           command: implement
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
           plugins: [compound-engineering@engineering-workflows]
-          skills: [compound-engineering:ce-work, compound-engineering:ce-simplify-code, compound-engineering:ce-debug]
+          skills: [compound-engineering:ce-work, compound-engineering:ce-debug]
           output_format:
             type: object
             additionalProperties: false
@@ -94,11 +101,11 @@ nodes:
           command: consult
           provider: codex
           effort: high
-          # The consultant changes no file, so a failed attempt of any kind is safe to repeat.
-          retry: { max_attempts: 2, on_error: all }
+          # The consultant changes no file, so a failed attempt of any kind is safe to repeat once.
+          retry: { max_attempts: 1, on_error: all }
           with:
             situation: "The implementer stopped and reported (JSON): $implement.output"
-          output_format: &decision
+          output_format:
             type: object
             additionalProperties: false
             properties:
@@ -107,38 +114,64 @@ nodes:
               spec_amendment: { type: string }
             required: [decision, guidance, spec_amendment]
 
-        # The unit's rounds ran out: the same consultant decides whether one more round goes on.
-        # A node of its own, as `implement` is skipped here and a condition cannot read its output.
-        - id: consult-rounds
-          display: { label: "Independent decision on the rounds (Codex)" }
+        - id: simplify
+          display: { label: "Simplify the pull request" }
           depends_on: [pick]
-          when: "$pick.output.mode == 'consult'"
-          command: consult
-          provider: codex
-          effort: high
-          retry: { max_attempts: 2, on_error: all }
+          when: "$pick.output.phase == 'simplify'"
+          command: simplify
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-simplify-code]
           with:
-            situation: |
-              The unit's fix rounds ran out, and it still has open problems:
+            start: $pick.output.start
 
-              $pick.output.findings
+        - id: fix
+          display: { label: "Fix the review findings" }
+          depends_on: [pick]
+          when: "$pick.output.phase == 'fix'"
+          command: review-fix
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows, revmux@engineering-workflows]
+          skills: [revmux:revmux, compound-engineering:ce-debug]
+          with:
+            subject: "$pick.output.scope Goal: $pick.output.goal"
+            start: $pick.output.start
+            report: $pick.output.report
+            previous: $pick.output.previous
+            code: $pick.output.code
+            checks: $pick.output.checks
+            note: $pick.output.note
+          output_format: &fixed
+            type: object
+            additionalProperties: false
+            properties:
+              status: { type: string, enum: [fixed, stalled, failed] }
+              summary: { type: string }
+              code: { type: number }
+              repeated: { type: array, items: { type: string } }
+              excluded: { type: array, items: { type: string } }
+              prose_only: { type: boolean }
+              widened: { type: boolean }
+              moves: *moves
+            required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
 
-              The serious findings still open, by ID (JSON): $pick.output.serious
-          output_format: *decision
-
+        # The fast checks after a unit; after a change to the whole pull request, the checks of
+        # the whole task too, as CI will check it before the next pull request builds on it.
         - id: verify
           display: { label: "Project checks" }
-          depends_on: [implement]
-          when: "$implement.output.status == 'complete'"
+          depends_on: [pick, implement, simplify, fix]
+          trigger_rule: none_failed_min_one_success
+          when: "$pick.output.phase == 'simplify' || $pick.output.phase == 'fix' && $fix.output.status == 'fixed' || $pick.output.phase == 'implement' && $implement.output.status == 'complete'"
           script: check-command
           runtime: bun
-          # The fast checks, and at the end of a stack's pull request the checks of the whole task.
           with:
             command: $pick.output.integration
             fallback: $INPUTS.verify_command
             first: $INPUTS.verify_command
             label: verify
-          output_format: &checked
+          output_format:
             type: object
             additionalProperties: false
             properties:
@@ -147,25 +180,21 @@ nodes:
               log: { type: string }
             required: [ran, passed, log]
 
-        # The unit's first review is a full revmux review of all its commits. A blind second one
-        # would find new things elsewhere instead of confirming the fixes: after a fix, Codex
-        # checks the fix only, against the findings it had to settle. Both run after the
-        # project's checks, also when they failed, so the next fix gets everything at once.
         - id: review
-          display: { label: "Review (revmux)" }
-          depends_on: [implement, verify]
-          when: "$implement.output.status == 'complete' && $pick.output.since == ''"
+          display: { label: "Review round (revmux)" }
+          depends_on: [pick]
+          when: "$pick.output.phase == 'review'"
           script: revmux
           runtime: bun
           timeout: 3600000
           with:
-            task: build
-            profile: focused
+            task: $pick.output.task
+            profile: $pick.output.profile
             base: $INPUTS.base
-            scope: "Review only the changes of unit $pick.output.unit ($pick.output.title) of the plan in context/doc.md. Diff command: git diff $pick.output.start HEAD"
-            goal: "Unit $pick.output.unit of the plan in context/doc.md, built to its requirements, the conditions of approval (AC-IDs) that touch it and its verification contract."
+            scope: $pick.output.scope
+            goal: $pick.output.goal
             context_files: doc.md
-          output_format:
+          output_format: &reviewed
             type: object
             additionalProperties: false
             properties:
@@ -174,117 +203,44 @@ nodes:
               blocking: { type: number }
               minor: { type: number }
               report: { type: string }
+              list: { type: string }
               serious: { type: string }
               round: { type: number }
               last: { type: boolean }
-            required: [complete, clean, blocking, minor, report, serious, round, last]
-
-        - id: fix-check
-          display: { label: "Check of the fix (Codex)" }
-          depends_on: [implement, verify]
-          when: "$implement.output.status == 'complete' && $pick.output.since != ''"
-          command: fix-check
-          provider: codex
-          effort: high
-          # The check changes no file, so a failed attempt of any kind is safe to repeat.
-          retry: { max_attempts: 2, on_error: all }
-          with:
-            subject: "unit $pick.output.unit ($pick.output.title) of the plan"
-            findings: $pick.output.review
-            serious: $pick.output.serious
-            summary: $implement.output.summary
-            diff: "`git diff $pick.output.since HEAD` in the checkout"
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              resolved:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    id: { type: string }
-                    status: { type: string, enum: [fixed, justified, open] }
-                    evidence: { type: string }
-                  required: [id, status, evidence]
-              findings:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    severity: { type: string, enum: [critical, major, minor] }
-                    issue: { type: string }
-                    fix: { type: string }
-                    file: { type: string }
-                  required: [severity, issue, fix, file]
-            required: [resolved, findings]
+            required: [complete, clean, blocking, minor, report, list, serious, round, last]
 
         - id: record
-          display: { label: "Record the round" }
-          depends_on: [pick, implement, consult, consult-rounds, verify, review, fix-check]
+          display: { label: "Record the step" }
+          depends_on: [pick, implement, consult, simplify, fix, verify, review]
           trigger_rule: none_failed_min_one_success
           script: record
           runtime: bun
           with:
+            phase: $pick.output.phase
             unit: $pick.output.unit
             implemented: { from: $implement.output, if_skipped: null }
             consulted: { from: $consult.output, if_skipped: null }
-            consulted_rounds: { from: $consult-rounds.output, if_skipped: null }
+            fixed: { from: $fix.output, if_skipped: null }
             checked: { from: $verify.output, if_skipped: null }
             reviewed: { from: $review.output, if_skipped: null }
-            fix_checked: { from: $fix-check.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false
             properties:
               finished: { type: boolean }
-              blocked: { type: string }
               done: { type: number }
               total: { type: number }
-            required: [finished, blocked, done, total]
-
-  - id: status
-    display: { label: "Build status" }
-    depends_on: [units]
-    script: status
-    runtime: bun
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        finished: { type: boolean }
-        blocked: { type: string }
-        done: { type: number }
-        total: { type: number }
-        changed: { type: boolean }
-      required: [finished, blocked, done, total, changed]
-
-  # A continued run whose earlier build ended simplified and whose reopened unit changed nothing
-  # keeps that code.
-  - id: simplify
-    display: { label: "Simplify" }
-    depends_on: [status]
-    when: "$status.output.blocked == '' && $status.output.changed == 'true'"
-    command: simplify
-    mcp: { path: .ew-mcp.json, optional: true }
-    model: ['@ew-builder', sonnet]
-    plugins: [compound-engineering@engineering-workflows]
-    skills: [compound-engineering:ce-simplify-code]
+            required: [finished, done, total]
 
   - id: result
     display: { label: "Result" }
-    depends_on: [status, simplify]
-    trigger_rule: none_failed_min_one_success
+    depends_on: [units]
     runtime: bun
     script: result
-    with:
-      blocked: $status.output.blocked
     output_format:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [done, blocked] }
-        reason: { type: string }
-      required: [status, reason]
+        status: { type: string, enum: [done] }
+        summary: { type: string }
+      required: [status, summary]
