@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { recordRefusal } from '../../.shared/check-state.ts';
+import { returnToRunBranch } from '../../.shared/run-branch.ts';
 
 type Pr = { url: string; base: string; head: string };
 type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
@@ -129,6 +130,8 @@ let status = 'ready';
 // The publisher, the learnings step or the babysitter saves what a gate refused at the push.
 const refused = published.status === 'refused' || existsSync(join(artifacts, 'ship', 'refusal.md'));
 const problem = refused ? refusal() : published.status === 'published' ? deliveryProblem() : '';
+// Publishing and babysitting leave the checkout on a pull request's branch; the run goes on from its own.
+notes.push(returnToRunBranch());
 // A pull request GitHub shows closed or merged delivers nothing: the run failed to deliver.
 if (refused) status = 'refused';
 else if (published.status !== 'published' || !prs.length || closed) status = 'failed';

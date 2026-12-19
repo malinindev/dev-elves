@@ -103,8 +103,9 @@ Keep the current run's ID; it changes when one stage starts the next.
      made: compare `.archon/packs/malinindev.engineering-workflows.yaml` there (the
      `working_path` of `archon workflow get <runId> --json`) with `<repo>`'s, and pass each
      setting that differs with `--input <name>=<value>`. When Archon refuses because that checkout
-     is on another branch or on a detached HEAD (the run was stopped while it checked a lower
-     pull request of the stack), switch it back to the branch the message names, `git -C
+     is on another branch (a pack before 0.11.1 left it on the top pull request's branch) or on a
+     detached HEAD (the run was stopped while it checked a lower pull request of the stack), switch
+     it back to the branch the message names, `git -C
      <working_path> switch <branch>`, and start again. A run of a pack before 0.10.0 that already
      opened pull requests is not continued this way: the work goes on in those pull requests; one
      of 0.10.0 or later goes on from its final check with its pull requests. Any other failed run:

@@ -281,11 +281,15 @@ describe('a run that goes on from an earlier one', () => {
     const findings = join(run.old, 'check', 'findings-1.md');
     writeJson(join(run.old, 'check', 'state.json'), { phase: 'validate', findings, pr_urls: ['https://github.com/o/r/pull/1'] });
     writeFileSync(findings, 'R1 not met');
+    const branch = run.git('branch', '--show-current');
     expect(run.start('').output).toMatchObject({ adopted: true });
     expect(JSON.parse(readFileSync(join(run.artifacts, 'ship', 'prs.json'), 'utf8'))).toHaveLength(1);
     expect(run.check().findings).toBe(join(run.artifacts, 'check', 'findings-1.md'));
-    expect(run.git('rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/ppw-373');
+    // Archon adopts a run only on its own branch: the run stays there, brought up to GitHub's copy.
+    expect(run.git('branch', '--show-current')).toBe(branch);
+    expect(readFileSync(join(run.artifacts, 'run-branch'), 'utf8')).toBe(branch);
     expect(run.git('log', '-1', '--format=%s')).toBe('delivery fix');
+    expect(run.git('rev-parse', 'feature/ppw-373')).toBe(run.git('rev-parse', 'HEAD'));
   });
 
   test('a published run whose placement rewrote the stack before pushing keeps its local branch; an unexplained one is refused', () => {
@@ -293,7 +297,7 @@ describe('a run that goes on from an earlier one', () => {
       const run = earlierRun({ published: true });
       newBuild(run, 'done');
       writeJson(join(run.old, 'check', 'state.json'), { phase: 'validate', pr_urls: ['https://github.com/o/r/pull/1'] });
-      run.git('checkout', '-q', '--detach', run.base);
+      run.git('reset', '-q', '--hard', run.base);
       run.git('commit', '-q', '--allow-empty', '-m', 'placed fix');
       const placed = run.git('rev-parse', 'HEAD');
       run.git('branch', '-f', 'feature/ppw-373', placed);
@@ -307,7 +311,7 @@ describe('a run that goes on from an earlier one', () => {
     expect(kept.run.git('rev-parse', 'HEAD')).toBe(kept.placed);
     const refused = rewrite(false);
     expect(refused.result.status).not.toBe(0);
-    expect(refused.result.stderr).toContain("cannot go to the top one's branch feature/ppw-373");
+    expect(refused.result.stderr).toContain("its branch cannot be brought up to the top one's branch feature/ppw-373");
   });
 
   test('a note on a fix under way is added to its findings, and the fix keeps where its commits start', () => {

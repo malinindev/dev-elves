@@ -690,6 +690,21 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(qa, 'S1.png'), 'second');
     expect(evidence()).toEqual({ attached: 0, error: 'The blind QA recordings are of earlier code than the code published, so none were attached.' });
   });
+  test('delivery returns the checkout to the run\'s branch, moved up to the published code', () => {
+    const s = stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: s.work, encoding: 'utf8' }).trim();
+    writeFileSync(join(s.artifacts, 'run-branch'), 'main');
+    expect(deliver(s, 2)).toMatchObject({ status: 'ready', moved: false, note: '' });
+    expect(git('branch', '--show-current')).toBe('main');
+    expect(git('rev-parse', 'main')).toBe(s.head);
+    // A run's branch that went elsewhere is not moved: the note says what to do.
+    const apart = stack([{ branch: 'a', commits: 1 }]);
+    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'apart'], { cwd: apart.work });
+    execFileSync('git', ['branch', '-f', 'run', 'HEAD'], { cwd: apart.work });
+    execFileSync('git', ['reset', '-q', '--hard', 'HEAD~1'], { cwd: apart.work });
+    writeFileSync(join(apart.artifacts, 'run-branch'), 'run');
+    expect(String(deliver(apart, 0).note)).toContain("the run's branch run could not be moved up to it");
+  });
   test('a chained stack with green CI is ready', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]), 2)).toMatchObject({ status: 'ready', moved: false });
   });
@@ -734,6 +749,7 @@ describe('delivery verified against GitHub', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     writeFileSync(join(s.artifacts, 'plan', 'slices.json'), '[]');
     writeFileSync(join(s.artifacts, 'ship', 'refusal.md'), 'src/a.ts:3 comment retells the code');
+    writeFileSync(join(s.artifacts, 'run-branch'), 'main');
     const output = runScript(
       'engineer-ship/scripts/result.ts',
       { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
@@ -747,6 +763,7 @@ describe('delivery verified against GitHub', () => {
     // The refused code is on record before anything else can stop the run.
     const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: s.work, encoding: 'utf8' }).trim();
     expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'refused.json'), 'utf8'))).toEqual([{ tree, refusal: problem }]);
+    expect(execFileSync('git', ['branch', '--show-current'], { cwd: s.work, encoding: 'utf8' }).trim()).toBe('main');
   });
   test('a push a gate refused after the pull requests were published is refused too, with the pull requests kept', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
