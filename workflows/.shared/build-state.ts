@@ -32,10 +32,13 @@ export type Unit = {
 // A serious finding about documentation only, taken out of its unit: later units do not depend on
 // it, and the final check, which reviews the documents of the whole change, gets the list.
 export type Carried = { unit: string; id: string; title: string; file: string; report: string };
-export type State = { units: Unit[]; blocked: string; token: string; applied: string[]; carried: Carried[] };
+// `last_done`: the unit done last, which a continued run reopens after the final checks; a stack
+// builds its pull requests in order, so it need not be the plan's last unit.
+export type State = { units: Unit[]; blocked: string; token: string; applied: string[]; carried: Carried[]; last_done?: string };
 
-// Independent decisions a unit gets in all; past them, a stuck unit stops for a person.
-export const MAX_CONSULTS = 2;
+// Independent decisions a unit gets in all, a guard against a loop: each decision reads the unit's
+// history and stops it when an earlier decision was followed and the same problem stayed.
+export const MAX_CONSULTS = 4;
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const file = join(artifacts, 'build', 'state.json');
@@ -66,10 +69,41 @@ export function write(state: State) {
 }
 export const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
+// The pull requests of a stack, bottom first, each the units it ships; empty for one pull request.
+type Slice = { name: string; units: string[] };
+const slices = (): Slice[] => {
+  const path = join(artifacts, 'plan', 'slices.json');
+  return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Slice[]) : [];
+};
+const sliceOf = (all: Slice[], id: string) => all.findIndex(slice => slice.units.includes(id));
+
+/**
+ * The next unit whose dependencies are done: a unit already started first, so a continued run
+ * goes on where it stopped, then from the lowest slice: a stack's pull requests get their units
+ * in order.
+ */
 export function nextUnit(state: State): Unit | undefined {
   const known = new Set(state.units.map(u => u.id));
   const done = new Set(state.units.filter(u => u.status === 'done').map(u => u.id));
-  return state.units.find(u => u.status === 'pending' && u.depends_on.every(d => done.has(d) || !known.has(d)));
+  const ready = state.units.filter(u => u.status === 'pending' && u.depends_on.every(d => done.has(d) || !known.has(d)));
+  const all = slices();
+  const rank = (u: Unit) => (u.start_sha ? -2 : sliceOf(all, u.id));
+  // Stable: units of one slice keep the plan's order.
+  return ready.sort((a, b) => rank(a) - rank(b))[0];
+}
+
+/**
+ * Whether the unit ends a pull request of the stack that is not the last one: every other unit of
+ * its slice and of the slices below is done, and units are left above it. The last pull request's
+ * end is the final check's.
+ */
+export function endsPullRequest(state: State, unit: Unit): boolean {
+  const all = slices();
+  const index = sliceOf(all, unit.id);
+  if (all.length < 2 || index < 0) return false;
+  const below = new Set(all.slice(0, index + 1).flatMap(slice => slice.units));
+  const others = state.units.filter(u => u.id !== unit.id);
+  return others.every(u => !below.has(u.id) || u.status === 'done') && others.some(u => !below.has(u.id) && u.status !== 'done');
 }
 
 export function summary(state: State) {

@@ -67,6 +67,16 @@ describe('plan result', () => {
     expect(run('medium', 'auto').result).toMatchObject({ stack: false });
     expect(run('medium', 'auto', [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]).result).toMatchObject({ stack: true });
   });
+  test('slices where a unit depends on a later slice give way to one layer per unit, in dependency order', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# plan');
+    const units = [{ id: 'U1', title: 'a', depends_on: ['U2'] }, { id: 'U2', title: 'b', depends_on: [] }];
+    const plan = { ...extracted([]), output: { units, scenarios: [], slices: [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }], summary: '' } };
+    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'large', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [plan]) } });
+    expect(result.output).toMatchObject({ stack: true });
+    expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'slices.json'), 'utf8'))).toEqual([{ name: 'u2', units: ['U2'] }, { name: 'u1', units: ['U1'] }]);
+  });
   test('a plan that names a unit twice is blocked', () => {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
@@ -557,6 +567,9 @@ describe('project check commands', () => {
   test('the fast checks run before the integration checks and must pass too', () => {
     expect(check({ command: 'true', first: 'false' })).toMatchObject({ ran: true, passed: false });
     expect(check({ command: 'true', first: 'true' })).toMatchObject({ ran: true, passed: true });
+  });
+  test('a fast check that stops on its own error fails the step, followed by other checks or not', () => {
+    expect(check({ command: 'true', first: 'set -e; false; echo fast' })).toMatchObject({ ran: true, passed: false });
   });
   test('the same command runs once when it is both', () => {
     const artifacts = join(scratch(), 'artifacts');

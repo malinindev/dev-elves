@@ -1,6 +1,7 @@
-// Picks the unit this iteration works on: the first pending one whose dependencies are done.
-import { emit } from 'archon:script';
-import { head, MAX_CONSULTS, nextUnit, read, write } from '../../.shared/build-state.ts';
+// Picks the unit this iteration works on: the first pending one whose dependencies are done, from
+// the lowest slice of a stack first.
+import { emit, input } from 'archon:script';
+import { endsPullRequest, head, MAX_CONSULTS, nextUnit, read, write } from '../../.shared/build-state.ts';
 
 const state = read();
 const unit = state.blocked ? undefined : nextUnit(state);
@@ -11,7 +12,7 @@ if (!unit && !state.blocked && waiting.length > 0) {
   write(state);
 }
 if (!unit) {
-  emit({ finished: true, unit: '', title: '', mode: 'implement', round: 0, start: '', since: '', findings: '', review: '', serious: '[]', guidance: '', can_consult: false });
+  emit({ finished: true, unit: '', title: '', mode: 'implement', round: 0, start: '', since: '', findings: '', review: '', serious: '[]', guidance: '', can_consult: false, integration: '' });
 } else {
   if (!unit.start_sha) unit.start_sha = head();
   if (!state.token || state.applied.includes(state.token)) state.token = `${unit.id}-${Date.now()}`;
@@ -32,5 +33,8 @@ if (!unit) {
     guidance: unit.guidance,
     // Whether an independent decision is left for the unit, should its implementer get stuck.
     can_consult: unit.consults < MAX_CONSULTS,
+    // The checks of the whole task, which the unit also passes when it ends a pull request of a
+    // stack: each pull request is checked as CI will check it, before the next one builds on it.
+    integration: endsPullRequest(state, unit) ? input('integration_command').trim() : '',
   });
 }

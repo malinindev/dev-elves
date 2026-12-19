@@ -55,8 +55,13 @@ Settings:
   run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
   shared module that is hundreds of slow tests, which time out under load and block the task
   for code it did not touch. The full suite is CI's, and delivery waits for CI.
-- `integration_command`: checks CI runs that are more than `verify_command` and fit a local
-  run, such as dead-code or rule checks over the whole repository; never the full test suite.
+- `integration_command`: the checks of the whole task, which run at the end of each pull request
+  of a stack and before independent validation: what CI runs beyond `verify_command` and fits a
+  local run, such as dead-code or rule checks, and the test suites of the packages the change
+  touches, as CI selects them (for example `turbo run test --affected` with
+  `TURBO_SCM_BASE=origin/$BASE_BRANCH`, and a separate suite such as browser user paths for an
+  affected app). Those catch a test the task breaks without changing it. Never the whole
+  repository's suite.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
