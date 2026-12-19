@@ -7,4 +7,6 @@ Capture what a reviewer caught or what turned out different from what was believ
 qualifies, capture nothing: that is the right answer.
 
 When files changed, commit them in one commit, naming the files, and push the branch (for a
-stack, `gh stack push`). Return `changed: true` when you committed something.
+stack, `gh stack push`). Change only the documents the skill writes, never code. Return
+`changed: true` when you committed something, and `files`: the paths that commit changed (an empty
+list when none).

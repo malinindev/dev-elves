@@ -53,3 +53,21 @@ export function runScript(
   }
   return { status: result.status, output, stderr: result.stderr };
 }
+
+/**
+ * Puts stand-ins for the tools a run's preflight calls into `bin`: logged in, with the pack's
+ * Claude Code plugins. `broken` names tools that fail instead.
+ */
+export function fakeTools(bin: string, broken: string[] = []) {
+  mkdirSync(bin, { recursive: true });
+  const plugins = JSON.stringify([{ id: 'compound-engineering@engineering-workflows', enabled: true }, { id: 'revmux@engineering-workflows', enabled: true }]);
+  const tools: Record<string, string> = {
+    gh: 'exit 0',
+    codex: 'exit 0',
+    revmux: 'echo revmux v0.6.0',
+    claude: `case "$1 $2" in "auth status") echo '{"loggedIn":true}';; "plugin list") echo '${plugins}';; esac`,
+  };
+  for (const [name, body] of Object.entries(tools)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${broken.includes(name) ? 'echo "not logged in" >&2; exit 1' : body}\n`, { mode: 0o755 });
+  }
+}

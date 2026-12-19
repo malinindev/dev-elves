@@ -18,6 +18,9 @@ const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const layersFile = join(artifacts, 'build', 'layers.json');
 // The record before the last placement, for a placement stopped before its branches moved.
 const previousFile = join(artifacts, 'build', 'layers.previous.json');
+// The last ref transaction: the HEAD it set and the moves it placed. A placement stopped after the
+// transaction, before it cleared those moves, would replay commits no longer on the branch.
+const transactionFile = join(artifacts, 'build', 'placed.json');
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const tryGit = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
 const resolve = (ref: string) => {
@@ -93,6 +96,14 @@ function place(): { status: Status; findings: string } {
     addMoves(state, fixed.moves ?? []);
     // Kept before anything else: a placement that fails leaves them pending for the next round.
     write(state);
+  }
+  if (existsSync(transactionFile)) {
+    const done = JSON.parse(readFileSync(transactionFile, 'utf8')) as { head: string; moves: Move[] };
+    if (resolve('HEAD') === done.head) {
+      const placed = new Set(done.moves.map(m => m.commit));
+      state.moves = (state.moves ?? []).filter(m => !placed.has(resolve(m.commit) || m.commit));
+      write(state);
+    }
   }
   const pending = state.moves ?? [];
   const finish = (status: Status, findings: string, clear: boolean) => {
@@ -207,6 +218,7 @@ function place(): { status: Status; findings: string } {
     `update HEAD ${parent} ${head}`,
     ...(published ?? []).slice(0, -1).map((pr, k) => `update refs/heads/${pr.head} ${newTips[k]} ${tips[k]}`),
   ];
+  writeFileSync(transactionFile, JSON.stringify({ head: parent, moves: pending }, null, 2));
   const applied = spawnSync('git', ['update-ref', '-m', 'engineering-workflows: move fixes to their pull requests', '--stdin'], { input: `${updates.join('\n')}\n`, encoding: 'utf8' });
   if (applied.status !== 0) {
     record(tips);

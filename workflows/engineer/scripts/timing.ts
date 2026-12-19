@@ -1,0 +1,82 @@
+// Time and cost of every step of this run, from Archon's run log: one row per step (a step that
+// ran in a loop sums its runs), written to timing.md, added to the report and posted on the bottom
+// pull request. Loop groups are left out: their steps are counted. A step whose provider reports no
+// cost (Codex, and the review rounds revmux runs) shows that, never a guess.
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { emit, runId } from 'archon:script';
+
+type Spend = { source: string; value?: number; reason?: string };
+type Entry = { type?: string; duration_ms?: number; execution?: { path?: string; node?: { kind?: string }; spend?: { costUsd?: Spend } } };
+type Row = { step: string; runs: number; ms: number; cost: number; priced: boolean; unpriced: boolean };
+
+const artifacts = process.env.ARTIFACTS_DIR ?? '';
+// A run's artifacts are `<workspace>/artifacts/runs/<run>`; its log is `<workspace>/logs/<run>.jsonl`.
+const log = join(dirname(dirname(dirname(artifacts))), 'logs', `${runId()}.jsonl`);
+
+export function timingRows(text: string): Row[] {
+  const rows = new Map<string, Row>();
+  for (const line of text.split('\n')) {
+    if (!line.includes('"node_complete"')) continue;
+    let entry: Entry;
+    try {
+      entry = JSON.parse(line) as Entry;
+    } catch {
+      // A line cut short by a crash costs its step's row, not the table.
+      continue;
+    }
+    const execution = entry.execution;
+    if (entry.type !== 'node_complete' || !execution?.path || execution.node?.kind === 'loop_group') continue;
+    const row = rows.get(execution.path) ?? { step: execution.path, runs: 0, ms: 0, cost: 0, priced: false, unpriced: false };
+    row.runs += 1;
+    row.ms += entry.duration_ms ?? 0;
+    const cost = execution.spend?.costUsd;
+    if (cost?.source === 'provider' && typeof cost.value === 'number') {
+      row.cost += cost.value;
+      row.priced = true;
+    } else if (cost?.reason !== 'not_applicable') {
+      row.unpriced = true;
+    }
+    rows.set(execution.path, row);
+  }
+  return [...rows.values()];
+}
+
+const minutes = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
+const price = (row: Pick<Row, 'cost' | 'priced' | 'unpriced'>) =>
+  row.unpriced ? (row.priced ? `$${row.cost.toFixed(2)} + not reported` : 'not reported') : row.priced ? `$${row.cost.toFixed(2)}` : '—';
+
+const sum = (rows: Row[]) =>
+  rows.reduce((all, r) => ({ ms: all.ms + r.ms, cost: all.cost + r.cost, priced: all.priced || r.priced, unpriced: all.unpriced || r.unpriced }), { ms: 0, cost: 0, priced: false, unpriced: false });
+
+/** The run's total in one line, for its summary. */
+export const timingTotal = (rows: Row[]) => `${minutes(sum(rows).ms)} over ${rows.reduce((n, r) => n + r.runs, 0)} steps, ${price(sum(rows))}`;
+
+export function timingTable(rows: Row[]): string {
+  const total = sum(rows);
+  const lines = rows.map(r => `| ${r.step} | ${r.runs} | ${minutes(r.ms)} | ${price(r)} |`);
+  return [
+    '## Time and cost by step',
+    '',
+    '| Step | Runs | Time | Cost |',
+    '| --- | --- | --- | --- |',
+    ...lines,
+    `| **Total** | ${rows.reduce((n, r) => n + r.runs, 0)} | ${minutes(total.ms)} | ${price(total)} |`,
+    '',
+    'Steps run one after another, except where a stage runs checks side by side. "not reported": Codex and the revmux review rounds report no cost to Archon.',
+    '',
+  ].join('\n');
+}
+
+if (import.meta.main) {
+  const rows = existsSync(log) ? timingRows(readFileSync(log, 'utf8')) : null;
+  const table = rows ? timingTable(rows) : `## Time and cost by step\n\nArchon's run log was not found at ${log}.\n`;
+  writeFileSync(join(artifacts, 'timing.md'), table);
+  if (existsSync(join(artifacts, 'report.md'))) appendFileSync(join(artifacts, 'report.md'), `\n${table}`);
+  const prs = join(artifacts, 'ship', 'prs.json');
+  const bottom = existsSync(prs) ? (JSON.parse(readFileSync(prs, 'utf8')) as { url: string }[])[0]?.url : undefined;
+  const posted = bottom ? spawnSync('gh', ['pr', 'comment', bottom, '--body-file', join(artifacts, 'timing.md')], { encoding: 'utf8' }) : null;
+  if (posted && posted.status !== 0) console.error(`The time table could not be posted on ${bottom}: ${posted.stderr.trim()}`);
+  emit({ total: rows ? timingTotal(rows) : '', file: join(artifacts, 'timing.md') });
+}

@@ -4,7 +4,7 @@
 // The pack's own profiles are laid on top.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
 
 type Finding = {
@@ -75,7 +75,7 @@ function runRound(run: string, flags: string[] = []): Attempt {
     if (context) {
       mkdirSync(contextDir, { recursive: true });
       for (const name of context.split(/[\n,]/).map(n => n.trim()).filter(Boolean)) {
-        const file = join(artifacts, name);
+        const file = isAbsolute(name) ? name : join(artifacts, name);
         if (existsSync(file)) cpSync(file, join(contextDir, name.split('/').pop() ?? 'context.md'));
       }
     }
@@ -142,6 +142,8 @@ type Output = {
   blocking: number;
   minor: number;
   report: string;
+  // Every finding of the round as JSON, for the remarks a loop leaves.
+  list: string;
   serious: string;
   round: number;
   last: boolean;
@@ -193,12 +195,15 @@ function review(): Output {
     console.error(`The review did not complete: ${why}. Its report could not be written to ${report} either (${failed}).`);
     report = '';
   }
+  const json = JSON.stringify(findings.map(f => ({ id: f.id, severity: f.severity, title: f.title, file: f.file ?? '', line: f.line ?? 0 })), null, 2);
+  const list = report && !tryWrite(report.replace(/\.md$/, '.json'), json) ? report.replace(/\.md$/, '.json') : '';
   return {
     complete: !why,
     clean: !why && blocking.length === 0,
     blocking: blocking.length,
     minor: findings.length - blocking.length,
     report,
+    list,
     // The critical and major findings by ID: a later check of the fix must settle each of them.
     serious: JSON.stringify(blocking.map(f => ({ id: f.id, title: f.title, file: f.file ?? '' }))),
     round,
@@ -217,6 +222,6 @@ try {
   const report = join(root, `${task}-incomplete-${Date.now()}.md`);
   const failed = tryWrite(report, `The review did not complete: ${why}.\n`);
   if (failed) console.error(`The review did not complete: ${why}. Its report could not be written to ${report} (${failed}).`);
-  output = { complete: false, clean: false, blocking: 0, minor: 0, report: failed ? '' : report, serious: '[]', round: 1, last: false };
+  output = { complete: false, clean: false, blocking: 0, minor: 0, report: failed ? '' : report, list: '', serious: '[]', round: 1, last: false };
 }
 emit(output);

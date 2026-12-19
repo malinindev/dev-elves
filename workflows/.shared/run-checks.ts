@@ -1,9 +1,12 @@
 // Runs the project's check commands, no LLM, and logs them to a file of the run's artifacts. Each
 // command runs in a shell of its own: chained in one shell, a `set -e` in the first would not stop
 // it. Not a login shell: it would read the profile again and could put other programs first on
-// PATH, such as a `claude` without the run's login.
+// PATH, such as a `claude` without the run's login. Commands that passed on a clean checkout of
+// the same tree are not run again: the build's last checks and the final check's often see the
+// same code.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // For all of a call's commands together.
@@ -17,6 +20,10 @@ export function runChecks(commands: string[], label: string): { ran: boolean; pa
   if (commands.length === 0) return { ran: false, passed: true, log: '' };
   const dir = join(process.env.ARTIFACTS_DIR ?? '', 'checks');
   mkdirSync(dir, { recursive: true });
+  const passedFile = join(dir, 'passed.json');
+  const key = cleanTree() && createHash('sha256').update(JSON.stringify({ tree: cleanTree(), commands })).digest('hex');
+  const passedLogs = existsSync(passedFile) ? (JSON.parse(readFileSync(passedFile, 'utf8')) as Record<string, string>) : {};
+  if (key && passedLogs[key]) return { ran: true, passed: true, log: passedLogs[key] };
   const log = join(dir, `${label}-${Date.now()}.log`);
   const deadline = Date.now() + CHECKS_TIMEOUT_MS;
   let output = '';
@@ -31,5 +38,16 @@ export function runChecks(commands: string[], label: string): { ran: boolean; pa
     }
   }
   writeFileSync(log, output);
+  // Only a tree that was clean before and after: a check that wrote files judged other code.
+  if (passed && key && cleanTree() && key === createHash('sha256').update(JSON.stringify({ tree: cleanTree(), commands })).digest('hex')) {
+    writeFileSync(passedFile, JSON.stringify({ ...passedLogs, [key]: log }, null, 2));
+  }
   return { ran: true, passed, log };
+}
+
+/** The checkout's tree when nothing is changed or untracked, else ''. */
+function cleanTree(): string {
+  const status = spawnSync('git', ['status', '--porcelain'], { encoding: 'utf8' });
+  if (status.status !== 0 || status.stdout.trim()) return '';
+  return spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).stdout.trim();
 }

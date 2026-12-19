@@ -33,7 +33,9 @@ Two files hold the setup:
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`. When `doc_language` or `title_language` is missing, ask for them as in
 step 4 and add them to the file where it is: a file tracked by git then needs a commit, so say
-so. Otherwise change nothing unless the user asks, say the repository is ready, and stop here.
+so. When `verify_command` or `integration_command` runs a test suite (see step 3), say so and
+offer the targeted version. Otherwise change nothing unless the user asks, say the repository is
+ready, and stop here.
 
 ## 3. Find what the project needs
 
@@ -42,7 +44,13 @@ implies, the workspace layout, `Makefile` or `justfile`, CI workflows (`.github/
 `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `README` for how the project is tested and
 started.
 
-Settings:
+Settings. Both check commands run only lint, types, other static checks and the tests of the
+files the task changed. Never a test suite: not the repository's, not a package's or an app's
+(such as `turbo run test --affected`), and never a browser or end-to-end suite. CI runs those,
+split across machines. On one machine they take hours, and the checks run again at the end of
+every pull request of a stack and on every validation round. A test the task breaks without
+changing it is caught by CI: delivery waits for CI on every pull request and fixes a red one in
+the pull request whose commit broke it.
 
 - `verify_command`: the fast checks after each subtask, the way the project runs them. Lint and
   types over what the change reaches (in a monorepo, the affected packages, as CI does: for
@@ -54,14 +62,11 @@ Settings:
   failing `git diff` must fail the command (`set -o pipefail`), not run nothing. Never a test
   run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
   shared module that is hundreds of slow tests, which time out under load and block the task
-  for code it did not touch. The full suite is CI's, and delivery waits for CI.
+  for code it did not touch.
 - `integration_command`: the checks of the whole task, which run at the end of each pull request
-  of a stack and before independent validation: what CI runs beyond `verify_command` and fits a
-  local run, such as dead-code or rule checks, and the test suites of the packages the change
-  touches, as CI selects them (for example `turbo run test --affected` with
-  `TURBO_SCM_BASE=origin/$BASE_BRANCH`, and a separate suite such as browser user paths for an
-  affected app). Those catch a test the task breaks without changing it. Never the whole
-  repository's suite.
+  of a stack, before independent validation and after every fix: the static checks CI runs
+  beyond `verify_command`, such as dead-code or project rule checks. No tests beyond those of
+  `verify_command`. Leave it out when there is nothing more; `verify_command` then runs instead.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
@@ -109,9 +114,10 @@ Leave out what you cannot find. Never invent a script the project does not have.
 
 ## 4. Ask the languages and how to save
 
-Show both files as YAML. For each setting left out, say what that means: without
-`verify_command`, only the implementer checks its own work; without a way to start the app, a
-change to the UI stops as blocked.
+Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
+files, and the full test suites stay in CI. For each setting left out, say what that means:
+without `verify_command`, only the implementer checks its own work; without a way to start the
+app, a change to the UI stops as blocked.
 
 Ask, in one message, unless the user already said:
 

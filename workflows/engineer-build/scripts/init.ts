@@ -8,10 +8,9 @@ if (!exists()) {
   const units = JSON.parse(readFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'units.json'), 'utf8')) as Unit[];
   write({
     units: units.map(u => ({ ...unitStart(), id: u.id, title: u.title, depends_on: u.depends_on, status: 'pending' })),
-    blocked: '',
+    loops: [],
     token: '',
     applied: [],
-    carried: [],
   });
 }
 emit({ units: read().units.length });

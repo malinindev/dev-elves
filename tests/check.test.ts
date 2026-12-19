@@ -1,255 +1,295 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runScript, scratch } from './helpers.ts';
+import { runScript, scratch, writeJson } from './helpers.ts';
 
-const passed = { passed: true, log: '' };
-const clean = { clean: true, problems: '' };
+const met = { items: [{ id: 'R1', status: 'met', evidence: 'src/a.ts:1' }] };
+const qaPassed = { ran: true, passed: true, report: 'r', problem: '' };
+const remarks = (artifacts: string) => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8')) as { scope: string; text: string }[]).map(r => r.text) : []);
 
-function verdict(inputs: { integrate?: unknown; snapshot?: unknown; code_review?: unknown; consolidate?: unknown; judge?: unknown; place?: unknown; saved?: unknown }) {
+function verdict(overrides: Record<string, unknown> = {}, doc = '- R1. Resets.\n') {
   const artifacts = join(scratch(), 'artifacts');
   mkdirSync(join(artifacts, 'check'), { recursive: true });
+  writeFileSync(join(artifacts, 'doc.md'), doc);
   const log = join(artifacts, 'integration.log');
   writeFileSync(log, 'type error in src/a.ts');
   const values: Record<string, unknown> = {
-    ui: 'false',
-    fixed: null,
-    requirements: null,
-    tests: null,
+    integrate: { passed: true, log },
+    snapshot: { sha: 'abc', clean: true, problems: '' },
+    place: { status: 'nothing', findings: '' },
+    requirements: met,
     qa: null,
-    integrate: inputs.integrate ?? passed,
-    snapshot: inputs.snapshot ?? clean,
-    code_review: inputs.code_review ?? { complete: true, clean: true, report: '' },
-    consolidate: inputs.consolidate === undefined ? { decision: 'accept', findings: '', summary: 'fine' } : inputs.consolidate,
-    judge: inputs.judge ?? null,
-    place: inputs.place ?? { moved: false, status: 'nothing', findings: '' },
-    saved: inputs.saved ? JSON.stringify(inputs.saved) : '',
+    ui: false,
+    fixes_left: true,
+    retries_left: true,
+    fingerprint: 'f1',
+    saved: '',
+    ...overrides,
   };
   const integrate = values.integrate as { passed: boolean; log: string };
   if (!integrate.passed) integrate.log = log;
-  const strings = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
-  return runScript('engineer-check/scripts/verdict.ts', strings, { artifacts }).output;
+  const inputs = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'string' ? v : k === 'ui' || k.endsWith('_left') ? String(v) : JSON.stringify(v)]));
+  const output = runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output;
+  return { output, artifacts, findings: output?.findings ? readFileSync(String(output.findings), 'utf8') : '' };
 }
 
 describe('validation verdict', () => {
-  test('accepts what the consolidation accepts', () => {
-    expect(verdict({})).toMatchObject({ decision: 'accept' });
+  test('green checks, a clean checkout and met requirements are accepted, with no remark', () => {
+    const { output, artifacts } = verdict();
+    expect(output).toMatchObject({ decision: 'accept', summary: 'Validated.' });
+    expect(remarks(artifacts)).toEqual([]);
   });
-  test('failed integration checks are a fix, whatever the reviewers say', () => {
-    expect(verdict({ integrate: { passed: false, log: '' } })).toMatchObject({ decision: 'fix' });
+  test('failed project checks are a fix, with their log', () => {
+    const { output, findings } = verdict({ integrate: { passed: false, log: '' } });
+    expect(output).toMatchObject({ decision: 'fix' });
+    expect(findings).toContain('type error in src/a.ts');
   });
   test('an unclean checkout is a fix', () => {
-    expect(verdict({ snapshot: { clean: false, problems: 'docs/plans/x.md committed' } })).toMatchObject({ decision: 'fix' });
+    expect(verdict({ snapshot: { sha: 'a', clean: false, problems: 'docs/plans/x.md committed' } }).output).toMatchObject({ decision: 'fix' });
   });
-  test('an incomplete code review cannot be accepted', () => {
-    expect(verdict({ code_review: { complete: false, clean: false, report: '' } })).toMatchObject({ decision: 'revalidate' });
+  test('fixes that could not move to their pull requests are a fix', () => {
+    expect(verdict({ place: { status: 'failed', findings: 'pull request one fails its checks' } }).output).toMatchObject({ decision: 'fix' });
   });
-  test('the judge decides over the consolidation', () => {
-    expect(verdict({ judge: { decision: 'fix', findings: 'QA was right', summary: '' } })).toMatchObject({ decision: 'fix' });
-  });
-});
-
-function round(artifacts: string, verdictValue: unknown, shipped: unknown, limit = '3', previous: unknown = null, fixed: unknown = null) {
-  return runScript(
-    'engineer-check/scripts/round.ts',
-    { verdict: JSON.stringify(verdictValue), shipped: JSON.stringify(shipped), check_rounds: limit, previous: previous ? JSON.stringify(previous) : '', fixed: JSON.stringify(fixed) },
-    { artifacts },
-  ).output;
-}
-
-describe('validation and delivery rounds', () => {
-  const accept = { decision: 'accept', findings: '', summary: '' };
-  const ready = { status: 'ready', pr_urls: ['https://github.com/o/r/pull/1'], moved: false, note: '' };
-  const fresh = () => {
-    const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    return artifacts;
-  };
-
-  test('done when accepted, delivered and nothing moved', () => {
-    expect(round(fresh(), accept, ready)).toMatchObject({ next: 'done', pr_urls: ready.pr_urls });
-  });
-  test('code that moved after validation is validated again', () => {
-    expect(round(fresh(), accept, { ...ready, moved: true })).toMatchObject({ next: 'revalidate' });
-  });
-  test('pull requests that need a person block the run', () => {
-    expect(round(fresh(), accept, { ...ready, status: 'needs-human', note: 'conflict' })).toMatchObject({ next: 'blocked' });
-  });
-  test('a fix in the last allowed round blocks instead', () => {
-    const artifacts = fresh();
-    const fix = { decision: 'fix', findings: 'f', summary: 'still failing' };
-    const first = round(artifacts, fix, null, '2');
-    expect(first).toMatchObject({ next: 'fix', round: 1 });
-    expect(round(artifacts, fix, null, '2', first)).toMatchObject({ next: 'blocked', round: 2 });
-  });
-  test('published pull requests are kept when a later round blocks', () => {
-    const artifacts = fresh();
-    const first = round(artifacts, accept, { ...ready, moved: true });
-    expect(round(artifacts, { decision: 'blocked', findings: '', summary: 'x' }, null, '3', first)).toMatchObject({ next: 'blocked', pr_urls: ready.pr_urls });
-  });
-  test('a fixer that cannot go on blocks the run', () => {
-    expect(round(fresh(), { decision: 'fix', findings: '', summary: '' }, null, '3', null, { status: 'blocked', blocker: 'R2 contradicts R4' })).toMatchObject({ next: 'blocked' });
-  });
-});
-
-describe('validation gates for checks the judge cannot waive', () => {
-  const qaPassed = { ran: true, passed: true, report: 'r', problem: '' };
-  test('a UI change without QA configured is blocked', () => {
-    expect(verdictWith({ ui: true, qa: null })).toMatchObject({ decision: 'blocked' });
-  });
-  test('a UI change whose QA failed a scenario is a fix, even when the consolidation accepts', () => {
-    expect(verdictWith({ ui: true, qa: { ran: true, passed: false, report: 'r', problem: 'failed' } })).toMatchObject({ decision: 'fix' });
+  test('a stack whose pull requests cannot be told apart is a remark, and the change is delivered', () => {
+    const { output, artifacts } = verdict({ place: { status: 'blocked', findings: 'cannot be told apart' } });
+    expect(output).toMatchObject({ decision: 'accept', summary: 'Validated, with open remarks.' });
+    expect(remarks(artifacts)[0]).toContain('cannot be told apart');
   });
   test('an unmet requirement is a fix', () => {
-    expect(verdictWith({ ui: true, qa: qaPassed, requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] } })).toMatchObject({ decision: 'fix' });
+    expect(verdict({ requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'no reset' }] } }).output).toMatchObject({ decision: 'fix' });
   });
-  test('a major test-quality problem is a fix', () => {
-    expect(verdictWith({ tests: { problems: [{ severity: 'major', where: 'a.test.ts:3', problem: 'asserts nothing' }] } })).toMatchObject({ decision: 'fix' });
+  test('a requirement that could not be shown met is a remark', () => {
+    const { output, artifacts } = verdict({ requirements: { items: [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'R2', status: 'unclear', evidence: 'no test' }] } }, '- R1. a\n- R2. b\n');
+    expect(output).toMatchObject({ decision: 'accept' });
+    expect(remarks(artifacts)).toEqual(['Requirement R2 could not be shown met: no test']);
   });
-  test('a review with blocking findings is a fix', () => {
-    expect(verdictWith({ code_review: { complete: true, clean: false, blocking: 2, report: 'r' } })).toMatchObject({ decision: 'fix' });
-  });
-  test('everything green and passed QA is accepted', () => {
-    expect(verdictWith({ ui: true, qa: qaPassed })).toMatchObject({ decision: 'accept' });
-  });
-});
-
-function verdictWith(overrides: Record<string, unknown>) {
-  const artifacts = join(scratch(), 'artifacts');
-  mkdirSync(join(artifacts, 'check'), { recursive: true });
-  const values: Record<string, unknown> = {
-    integrate: { passed: true, log: '' },
-    snapshot: { clean: true, problems: '' },
-    code_review: { complete: true, clean: true, blocking: 0, report: '' },
-    requirements: { items: [{ id: 'R1', status: 'met', evidence: 'src/a.ts:1' }] },
-    tests: { problems: [] },
-    qa: null,
-    consolidate: { decision: 'accept', findings: '', summary: '' },
-    judge: null,
-    fixed: null,
-    ui: false,
-    ...overrides,
-  };
-  const inputs = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, k === 'ui' ? String(v) : JSON.stringify(v)]));
-  return runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output;
-}
-
-describe('more gates', () => {
-  test('a fixer that could not go on blocks before delivery', () => {
-    expect(verdictWith({ fixed: { status: 'blocked', blocker: 'R2 contradicts R4' } })).toMatchObject({ decision: 'blocked' });
-  });
-  test('a UI change with no checkable scenario is blocked', () => {
-    expect(verdictWith({ ui: true, qa: { ran: false, passed: false, report: '', problem: 'no-scenarios' } })).toMatchObject({ decision: 'blocked' });
-  });
-  test('an empty requirements check is run again', () => {
-    expect(verdictWith({ requirements: { items: [] } })).toMatchObject({ decision: 'revalidate' });
+  test('past the fixes the check_rounds setting allows, what is unfixed is delivered as a remark', () => {
+    const { output, artifacts } = verdict({ integrate: { passed: false, log: '' }, fixes_left: false });
+    expect(output).toMatchObject({ decision: 'accept' });
+    expect(remarks(artifacts)[0]).toContain('(no fix of the final check was left for it)');
   });
 });
 
-describe('round three gates', () => {
-  test('a fix that failed is fixed again, never accepted', () => {
-    expect(verdictWith({ fixed: { status: 'failed', summary: 'tests still red', blocker: '' } })).toMatchObject({ decision: 'fix' });
+describe('validation gates for UI changes', () => {
+  test('QA that failed a scenario is a fix', () => {
+    expect(verdict({ ui: true, qa: { ran: true, passed: false, report: 'r', problem: 'failed' } }).output).toMatchObject({ decision: 'fix' });
   });
-  test('a fix that failed is fixed again even when the review must be rerun', () => {
-    expect(verdictWith({ fixed: { status: 'failed', summary: 's', blocker: '' }, code_review: { complete: false, clean: false, blocking: 0, report: '' } })).toMatchObject({ decision: 'fix' });
+  test('QA with no app configured, no tool, or no scenario is a remark, not a stop', () => {
+    for (const qa of [null, { ran: false, passed: false, report: '', problem: 'not-configured' }, { ran: false, passed: false, report: 'no browser', problem: 'tool-missing' }, { ran: false, passed: false, report: '', problem: 'no-scenarios' }]) {
+      const { output, artifacts } = verdict({ ui: true, qa });
+      expect(output).toMatchObject({ decision: 'accept' });
+      expect(remarks(artifacts)).toHaveLength(1);
+    }
   });
-  test('a requirements check that could not judge most requirements is run again', () => {
-    const items = [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'R2', status: 'unclear', evidence: '' }, { id: 'R3', status: 'unclear', evidence: '' }];
-    expect(verdictWith({ requirements: { items } })).toMatchObject({ decision: 'revalidate' });
-  });
-  test('a requirement dropped from the working document is still required', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    mkdirSync(join(artifacts, 'plan'), { recursive: true });
-    writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), '- R1. a\n- R2. b\n');
-    writeFileSync(join(artifacts, 'doc.md'), '- R1. a\n');
-    const inputs = {
-      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
-      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
-      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }] }),
-      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
-    };
-    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate' });
-  });
-  test('a requirements check that judged nothing is run again', () => {
-    expect(verdictWith({ requirements: { items: [{ id: 'R1', status: 'unclear', evidence: '' }] } })).toMatchObject({ decision: 'revalidate' });
-  });
-  test("the judge's reasoning reaches the fixer", () => {
-    const result = verdictWith({
-      requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] },
-      judge: { decision: 'fix', findings: 'keep validation as is', summary: 'AE2 assumes a baseline the product never had' },
-    });
-    expect(readFileSync(String(result?.findings), 'utf8')).toContain('AE2 assumes a baseline the product never had');
+  test('passed QA is accepted', () => {
+    expect(verdict({ ui: true, qa: qaPassed }).output).toMatchObject({ decision: 'accept', summary: 'Validated.' });
   });
 });
 
 describe('requirements coverage', () => {
+  test('a check that did not report, returned nothing, or could not judge most is run again', () => {
+    expect(verdict({ requirements: null }).output).toMatchObject({ decision: 'revalidate' });
+    expect(verdict({ requirements: { items: [] } }).output).toMatchObject({ decision: 'revalidate' });
+    const items = [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'R2', status: 'unclear', evidence: '' }, { id: 'R3', status: 'unclear', evidence: '' }];
+    expect(verdict({ requirements: { items } }, '- R1. a\n- R2. b\n- R3. c\n').output).toMatchObject({ decision: 'revalidate' });
+  });
+  test('a check that ran twice without judging leaves a remark and the change is delivered', () => {
+    const { output, artifacts } = verdict({ requirements: null, retries_left: false });
+    expect(output).toMatchObject({ decision: 'accept' });
+    expect(remarks(artifacts)[0]).toContain('It ran twice, so the requirements were not judged.');
+  });
   test('acceptance examples written as the planner writes them are required', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    writeFileSync(join(artifacts, 'doc.md'), '- R1. Resets.\n- R2. Copies.\n\n- AE1 (R1, R2). Given defaults, when Reset ...\n### AE2: copy\n');
-    const inputs = {
-      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
-      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
-      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'R2', status: 'met', evidence: 'x' }, { id: 'AE1', status: 'met', evidence: 'x' }] }),
-      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
-    };
-    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('AE2') });
+    const doc = '- R1. Resets.\n\n- AE1 (R1). Given defaults, when Reset ...\n### AE2: copy\n';
+    const items = [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'AE1', status: 'met', evidence: 'x' }];
+    expect(verdict({ requirements: { items } }, doc).output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('AE2') });
   });
-  test('a condition the person approved the plan on is required like a requirement', () => {
+  test('a requirement dropped from the working document is still required', () => {
     const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    writeFileSync(join(artifacts, 'doc.md'), '- R1. Resets.\n\n## Conditions of approval\n\n- AC1. Settle M1 in the code\n');
-    const inputs = {
-      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
-      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
-      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }] }),
-      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
-    };
-    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('AC1') });
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), '- R1. a\n- R2. b\n');
+    writeFileSync(join(artifacts, 'doc.md'), '- R1. a\n');
+    const inputs = { integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ sha: 'a', clean: true, problems: '' }), place: 'null', requirements: JSON.stringify(met), qa: 'null', ui: 'false', fixes_left: 'true', retries_left: 'true', fingerprint: '', saved: '' };
+    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate', summary: expect.stringContaining('R2') });
   });
-  test('a condition of approval must be shown met, and an AC line elsewhere is no condition', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    writeFileSync(join(artifacts, 'doc.md'), '- R1. Resets.\n\n## Verification\n\n- AC7. Some contract line\n\n## Conditions of approval\n\n- AC1. Settle M1 in the code\n\n## Notes\n\n- AC9. Not a condition\n');
-    const inputs = {
-      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
-      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
-      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'AC1', status: 'unclear', evidence: 'no test shows it' }] }),
-      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
-    };
-    const result = runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output;
-    expect(result?.decision).toBe('fix');
-    expect(readFileSync(String(result?.findings), 'utf8')).toContain('Condition of approval AC1 is not shown met');
-  });
-  test('a requirements check that skips a requirement of the document is run again', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    writeFileSync(join(artifacts, 'doc.md'), '## Requirements\n\n- R1. Shows two decimals.\n- R2. Rejects zero people.\n\n## Examples\n\n- AE1. Given 100, 10, 3 ...\n');
-    const inputs = {
-      fixed: 'null', ui: 'false', integrate: JSON.stringify({ passed: true, log: '' }), snapshot: JSON.stringify({ clean: true, problems: '' }),
-      code_review: JSON.stringify({ complete: true, clean: true, blocking: 0, report: '' }), tests: JSON.stringify({ problems: [] }), qa: 'null', judge: 'null',
-      requirements: JSON.stringify({ items: [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'AE1', status: 'met', evidence: 'x' }] }),
-      consolidate: JSON.stringify({ decision: 'accept', findings: '', summary: '' }),
-    };
-    expect(runScript('engineer-check/scripts/verdict.ts', inputs, { artifacts }).output).toMatchObject({ decision: 'revalidate' });
+  test('a condition of approval an earlier pack wrote must be shown met; an AC line elsewhere is none', () => {
+    const doc = '- R1. Resets.\n\n## Verification\n\n- AC7. A contract line\n\n## Conditions of approval\n\n- AC1. Settle M1 in the code\n';
+    const items = [{ id: 'R1', status: 'met', evidence: 'x' }, { id: 'AC1', status: 'unclear', evidence: 'no test shows it' }];
+    const { output, findings } = verdict({ requirements: { items } }, doc);
+    expect(output).toMatchObject({ decision: 'fix' });
+    expect(findings).toContain('Condition of approval AC1 is not shown met');
   });
 });
 
-describe('fixes moved to their pull requests, and a validation taken from an earlier run', () => {
-  test('fixes that could not move are a fix, whatever the reviewers say', () => {
-    expect(verdict({ place: { moved: false, status: 'failed', findings: 'Pull request one fails the checks' } })).toMatchObject({ decision: 'fix' });
+describe('a validation of the same code', () => {
+  test('a fresh, clean one is saved for a later round, and a taken one goes through the same gates', () => {
+    const { artifacts } = verdict();
+    const saved = JSON.parse(readFileSync(join(artifacts, 'check', 'saved.json'), 'utf8'));
+    expect(saved).toMatchObject({ fingerprint: 'f1', outputs: { requirements: met, qa: null } });
+    const taken = JSON.stringify({ requirements: { items: [{ id: 'R1', status: 'not-met', evidence: 'x' }] }, qa: null });
+    expect(verdict({ requirements: null, saved: taken }).output).toMatchObject({ decision: 'fix' });
   });
-  test('a stack whose pull requests cannot be told apart blocks', () => {
-    expect(verdict({ place: { moved: false, status: 'blocked', findings: 'cannot be told' } })).toMatchObject({ decision: 'blocked' });
+});
+
+describe('the steps of the final check', () => {
+  function setup() {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'artifacts/\n');
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: dir });
+    return join(dir, 'artifacts');
+  }
+  const git = (artifacts: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: join(artifacts, '..'), encoding: 'utf8' }).trim();
+  const commit = (artifacts: string, name: string) => {
+    writeFileSync(join(artifacts, '..', `${name}.txt`), name);
+    git(artifacts, 'add', `${name}.txt`);
+    git(artifacts, 'commit', '-q', '-m', name);
+  };
+  const state = (artifacts: string) => JSON.parse(readFileSync(join(artifacts, 'check', 'state.json'), 'utf8'));
+  const pick = (artifacts: string, rounds = '3') => runScript('engineer-check/scripts/pick.ts', { check_rounds: rounds, integration_command: 'pnpm knip' }, { artifacts, cwd: join(artifacts, '..') }).output;
+  function record(artifacts: string, phase: string, results: Record<string, unknown> = {}, rounds = '3') {
+    const inputs: Record<string, string> = { phase, check_rounds: rounds, review_rounds: '5', verdict: 'null', shipped: 'null', fixed: 'null', review_fixed: 'null', reviewed: 'null', checked: 'null' };
+    for (const [name, value] of Object.entries(results)) inputs[name] = typeof value === 'string' ? value : JSON.stringify(value);
+    return runScript('engineer-check/scripts/record.ts', inputs, { artifacts, cwd: join(artifacts, '..') }).output;
+  }
+  const accept = { decision: 'accept', findings: '', summary: 'Validated.' };
+  const ready = (fields: Record<string, unknown> = {}) => ({ status: 'ready', pr_urls: ['https://github.com/o/r/pull/1'], moved: false, note: '', residuals: '', ...fields });
+  const result = (artifacts: string) => runScript('engineer-check/scripts/result.ts', { summary: 's' }, { artifacts }).output;
+  function review(artifacts: string, blocking: number) {
+    const list = join(artifacts, `list-${Math.random().toString(36).slice(2)}.json`);
+    writeFileSync(list, JSON.stringify(Array.from({ length: blocking }, (_, i) => ({ id: `g-${i}`, severity: 'major', title: `Problem ${i}` }))));
+    return { complete: true, clean: blocking === 0, blocking, minor: 0, report: `${list}.md`, list, serious: '[]', round: 1, last: false };
+  }
+
+  test('an accepted change delivered ready ends published, as pr-ready', () => {
+    const artifacts = setup();
+    expect(pick(artifacts)).toMatchObject({ finished: false, phase: 'validate', fixes_left: true, retries_left: true, fix_moves: 'null' });
+    expect(record(artifacts, 'validate', { verdict: accept, shipped: ready() })).toEqual({ finished: true });
+    expect(pick(artifacts)).toMatchObject({ finished: true, phase: 'done' });
+    expect(result(artifacts)).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1'], remarks: 0, reason: '', summary: 's' });
   });
-  test('moved fixes do not stop an accepted change', () => {
-    expect(verdict({ place: { moved: true, status: 'placed', findings: 'Moved a fix' } })).toMatchObject({ decision: 'accept' });
+
+  test("what delivery left unanswered becomes remarks, and the result is pr-with-remarks", () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ residuals: 'Copilot did not answer' }) });
+    expect(remarks(artifacts)).toEqual(['Copilot did not answer']);
+    expect(result(artifacts)).toMatchObject({ status: 'pr-with-remarks', remarks: 1 });
   });
-  test("a taken validation goes through the same gates as the round's own", () => {
-    const accepted = { code_review: { complete: true, clean: true, report: '' }, requirements: null, tests: null, qa: null, consolidate: { decision: 'accept', findings: '', summary: 'fine' }, judge: null };
-    expect(verdict({ consolidate: null, saved: accepted })).toMatchObject({ decision: 'accept' });
-    const blocking = { ...accepted, code_review: { complete: true, clean: false, blocking: 2, report: '/r.md' } };
-    expect(verdict({ consolidate: null, saved: blocking })).toMatchObject({ decision: 'fix' });
+
+  test('a delivery that could not publish fails', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: { ...ready(), status: 'failed', note: 'push refused' } });
+    expect(result(artifacts)).toMatchObject({ status: 'failed', reason: 'Delivery failed. push refused' });
+  });
+
+  test('a fix of validation findings gets a review loop over its commits, then the change is validated again', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'fix', findings: join(artifacts, 'findings.md'), summary: 'R1 not met' } });
+    const base = git(artifacts, 'rev-parse', 'HEAD');
+    expect(pick(artifacts)).toMatchObject({ phase: 'fix', findings: join(artifacts, 'findings.md') });
+    commit(artifacts, 'fix');
+    record(artifacts, 'fix', { fixed: { status: 'complete', summary: '', blocker: '', moves: [{ commit: 'abc', into: 'def' }] }, checked: { passed: true, log: '' } });
+    const round = pick(artifacts);
+    expect(round).toMatchObject({ phase: 'review', task: 'check-fixes-1', start: base, profile: 'comprehensive', fix_moves: JSON.stringify([{ commit: 'abc', into: 'def' }]) });
+    expect(String(round?.scope)).toContain(`git diff ${base} HEAD`);
+    record(artifacts, 'review', { reviewed: review(artifacts, 1) });
+    expect(pick(artifacts)).toMatchObject({ phase: 'review-fix', task: 'check-fixes-1' });
+    commit(artifacts, 'review-fix');
+    record(artifacts, 'review-fix', { review_fixed: { status: 'fixed', summary: '', prose_only: false, widened: false, code: 0, repeated: [], moves: [] }, checked: { passed: true, log: '' } });
+    expect(pick(artifacts)).toMatchObject({ phase: 'review', profile: 'final' });
+    record(artifacts, 'review', { reviewed: review(artifacts, 0) });
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate', fixes_left: true });
+    // The placement that ran with this validation took the moves.
+    record(artifacts, 'validate', { verdict: accept, shipped: ready() });
+    expect(state(artifacts)).toMatchObject({ fix_moves: null, fixes: 1, outcome: 'published' });
+  });
+
+  test('a fix that changed nothing goes straight to validation', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'fix', findings: '/f.md', summary: '' } });
+    pick(artifacts);
+    record(artifacts, 'fix', { fixed: { status: 'complete', summary: 'already fine', blocker: '', moves: [] } });
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate' });
+  });
+
+  test('a fix that did not complete is undone and tried once more; then it is a remark and fixes run out', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'fix', findings: '/f.md', summary: '' } });
+    pick(artifacts);
+    const base = git(artifacts, 'rev-parse', 'HEAD');
+    commit(artifacts, 'half');
+    record(artifacts, 'fix', { fixed: { status: 'failed', summary: '', blocker: 'tests would not run', moves: [] } });
+    expect(git(artifacts, 'rev-parse', 'HEAD')).toBe(base);
+    expect(pick(artifacts)).toMatchObject({ phase: 'fix' });
+    record(artifacts, 'fix', { fixed: { status: 'blocked', summary: '', blocker: 'R2 contradicts R4', moves: [] } });
+    expect(remarks(artifacts)[0]).toContain('R2 contradicts R4');
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate', fixes_left: false });
+  });
+
+  test('a check that could not judge runs again at most twice', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: '' } });
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate', retries_left: true });
+    record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: '' } });
+    expect(pick(artifacts)).toMatchObject({ phase: 'validate', retries_left: false });
+  });
+
+  test('code that delivery changed is validated again, up to three deliveries, then shipped with a remark', () => {
+    const artifacts = setup();
+    for (let delivery = 1; delivery <= 2; delivery += 1) {
+      pick(artifacts);
+      expect(record(artifacts, 'validate', { verdict: accept, shipped: ready({ moved: true, note: 'babysitting fixed lint' }) })).toEqual({ finished: false });
+    }
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ moved: true, note: 'babysitting fixed lint' }) });
+    expect(state(artifacts)).toMatchObject({ phase: 'done', outcome: 'published', deliveries: 2 });
+    expect(remarks(artifacts)[0]).toContain('Delivery changed the code after the last of 3 validations');
+  });
+
+  test('a test CI found broken in a lower pull request is fixed there while fixes are left, else a remark', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'regression', note: 'test x fails on b' }) });
+    const fixing = pick(artifacts);
+    expect(fixing).toMatchObject({ phase: 'fix' });
+    expect(readFileSync(String(fixing?.findings), 'utf8')).toContain('test x fails on b');
+
+    const last = setup();
+    writeJson(join(last, 'check', 'state.json'), { fixes: 3 });
+    pick(last);
+    record(last, 'validate', { verdict: accept, shipped: ready({ status: 'regression', note: 'test x fails on b' }) });
+    expect(state(last)).toMatchObject({ phase: 'done', outcome: 'published' });
+    expect(remarks(last)[0]).toContain('No fix of the final check was left for it.');
+  });
+
+  test('red CI that is not this change\'s is a remark, and the change is delivered', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: accept, shipped: ready({ status: 'needs-human', residuals: 'test y fails on the base too' }) });
+    expect(result(artifacts)).toMatchObject({ status: 'pr-with-remarks', remarks: 2 });
+    expect(remarks(artifacts)).toEqual([expect.stringContaining('CI stays red'), 'test y fails on the base too']);
+  });
+
+  test('a replayed iteration is applied once', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: '' } });
+    record(artifacts, 'validate', { verdict: { decision: 'revalidate', findings: '', summary: '' } });
+    expect(state(artifacts).retries).toBe(1);
+  });
+
+  test("pick's output has every field its output_format requires", () => {
+    const artifacts = setup();
+    writeJson(join(artifacts, 'check', 'state.json'), {});
+    const picked = pick(artifacts);
+    const node = readFileSync(join(import.meta.dir, '..', 'workflows', 'engineer-check', 'engineer-check.yaml'), 'utf8').split('- id: next')[1] ?? '';
+    const required = /required: \[([^\]]+)\]/.exec(node)?.[1].split(',').map(name => name.trim()) ?? [];
+    expect(Object.keys(picked ?? {}).sort()).toEqual(required.sort());
   });
 });

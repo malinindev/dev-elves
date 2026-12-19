@@ -6,7 +6,12 @@ answers questions during this step.
   the stack first; an empty list means one pull request.
 - Already published: `$ARTIFACTS_DIR/ship/prs.json`, when it exists.
 - Blind QA report, when it exists: `$ARTIFACTS_DIR/qa/report.md`.
+- Open remarks, when the file exists: `$ARTIFACTS_DIR/remarks.md`, a `## <scope>` heading per
+  pull request (the slice's `name`) and `## whole change` for the change as a whole.
 - Task key: `$INPUTS.task_key` (empty when the task has none).
+
+Pull requests are never drafts: open each one ready for review, never with `--draft`, and when one
+is a draft (`gh pr view <url> --json isDraft`), mark it ready with `gh pr ready <url>`.
 
 ## Branch names and titles, when the task key is set
 
@@ -46,17 +51,22 @@ skill with `mode:pipeline babysit:off`, and:
   `single_fallback: true` and say so in `note`.
 - The description says what changed and why, from the plan, and how it was verified, including the
   blind QA result. Never paste local file paths.
+- The description ends with a `## Open remarks` section: the remarks under the pull request's own
+  heading in `remarks.md`, and on the top pull request (the only one, when there is one) also those
+  under `## whole change`, one bullet each, worded for the reviewer. These are what the run could
+  not settle and went on without; a reviewer decides on them. With none, leave the section out.
 
 ## Later publishes (`prs.json` exists)
 
 Push the new commits: `git push --force-with-lease` for one pull request, `gh stack push` for a
 stack (validation may have moved fixes into earlier commits, which rewrites them). Do not open new
-pull requests.
+pull requests. Bring each description's `## Open remarks` section up to date with `remarks.md`, as
+above, with `gh pr edit <url> --body-file <file>`, keeping the rest of the description.
 
 ## Always
 
-Check each pull request with `gh pr view <url> --json baseRefName,headRefName,headRefOid`: the base
-is right and the head is the commit you pushed. Then write `$ARTIFACTS_DIR/ship/prs.json` as a JSON
+Check each pull request with `gh pr view <url> --json baseRefName,headRefName,headRefOid,isDraft`:
+the base is right, the head is the commit you pushed, and it is not a draft. Then write `$ARTIFACTS_DIR/ship/prs.json` as a JSON
 array of `{ "url", "base", "head" }` (`base` and `head` are branch names), bottom first, and leave
 the checkout on the top pull request's branch.
 

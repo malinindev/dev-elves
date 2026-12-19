@@ -12,11 +12,6 @@ inputs:
     default: true
     section: Approvals
     description: A human approves the specification before Specification finishes.
-  approve_plan:
-    type: bool
-    default: true
-    section: Approvals
-    description: A human approves the technical plan before Engineering writes code.
 
   doc_language:
     default: ""
@@ -36,24 +31,28 @@ inputs:
     default: ""
     section: Checks
     description: >-
-      The project's fast checks after each subtask, such as types, lint and the related tests.
-      Runs in the run's checkout. Empty: the implementer's own verification is the only one.
+      The project's fast checks after each subtask: lint, types and the test files the task
+      changed. Never a test suite of the repository, a package or an app: CI runs those, split
+      across machines, and delivery waits for CI. Runs in the run's checkout. Empty: the
+      implementer's own verification is the only one.
   integration_command:
     default: ""
     section: Checks
     description: >-
       The checks of the whole task: at the end of each pull request of a stack but the top one,
       before independent validation, after every later change and on each pull request a fix
-      moves into. Include the test projects of the packages a task touches, the tests it can
-      break without changing them; not the whole repository's suite. Empty: verify_command runs
-      instead.
+      moves into. The static checks CI runs beyond verify_command, such as dead-code or rule
+      checks; no tests beyond verify_command's. Never a test suite, a browser one above all: it
+      runs on every pull request of a stack and every round, hours on one machine. A test the
+      task breaks without changing it is CI's to catch. Empty: verify_command runs instead.
 
   qa_start_command:
     default: ""
     section: QA
     description: >-
       Starts the app for blind QA, listening on $PORT, for example `pnpm --filter web dev --port $PORT`.
-      Required when a change touches UI: without it such a change stops as blocked.
+      Required when a change touches UI: without it blind QA does not run, and the pull requests
+      say so in their open remarks.
   qa_ready_path:
     default: "/"
     section: QA
@@ -82,14 +81,28 @@ inputs:
       auto: a Large task ships as a stack of pull requests and a Medium one when the plan cuts it
       into slices; always: every multi-unit plan ships as a stack; never: one pull request.
 
+  review_bots:
+    default: ""
+    section: Delivery
+    description: >-
+      The review bots that review every pull request after it is published and after each pushed
+      fix, one per line as `<bot login>: <request command>`, with {number} for the pull request,
+      such as `chatgpt-codex-connector[bot]: gh pr comment {number} --body '@codex review'`.
+      /setup-repo finds them in the repository's past pull requests. Empty: no bot reviews are
+      requested.
+
   review_rounds:
-    default: "3"
+    default: "5"
     section: Limits
-    description: Review rounds per subtask and for the plan; the first is a revmux review, the next are Codex checks of the fix.
+    description: >-
+      Review rounds of revmux's "fix until clean" loop over each pull request and over the final
+      check's fixes, at most 5 as revmux's loop allows; and rounds of the plan's review and fixes.
   check_rounds:
     default: "3"
     section: Limits
-    description: Rounds of independent validation and delivery for the whole change.
+    description: >-
+      Fixes the final check may make for what validation or CI found; past them, what is open
+      becomes an open remark of the pull requests.
   max_returns:
     default: "2"
     section: Limits
@@ -106,7 +119,7 @@ inputs:
   on_plan_approved:
     default: ""
     section: Hooks
-    description: Executable run after the technical plan is approved. Path relative to the project.
+    description: Executable run after the technical plan is ready, once its review is done. Path relative to the project.
   on_qa_completed:
     default: ""
     section: Hooks
@@ -134,8 +147,8 @@ bindings:
       brief: { result: "" }
       approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
-      approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
@@ -159,8 +172,8 @@ bindings:
       spec: { result: "" }
       approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
-      approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
@@ -179,15 +192,15 @@ bindings:
     limit: { starts: 5 }
     run_ended:
       workflow: engineer
-      outcome: [needs-spec, spec-change]
+      outcome: needs-spec
     inputs:
       task: { input: task }
       target: engineer
       reason: { result: /summary }
       approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
-      approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
@@ -213,8 +226,8 @@ bindings:
       reason: { result: /summary }
       approve_brief: { input: approve_brief }
       approve_spec: { input: approve_spec }
-      approve_plan: { input: approve_plan }
       stack: { input: stack }
+      review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }

@@ -3,8 +3,9 @@ description: |
   Building block of Engineering; not for a standalone run. Plans the change with ce-plan into
   $ARTIFACTS_DIR/doc.md (the same document as the specification), sized by the research: Sonnet
   for small, Opus for medium, Fable for large. Medium and large plans get an independent revmux
-  review, then fixes, each checked by Codex. A person approves the plan when approve_plan is on. Writes the execution data the
-  build and QA read.
+  review; Codex rates each serious finding against the plan's severity bar, and the planner fixes
+  those that hold, each fix checked by Codex. No person approves the plan: what the review leaves
+  open becomes an open remark. Writes the execution data the build and QA read.
 
 provider: claude
 
@@ -45,7 +46,7 @@ nodes:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [planned, spec-change, blocked] }
+        status: { type: string, enum: [planned, blocked] }
         reason: { type: string }
       required: [status, reason]
   - id: plan-medium
@@ -111,18 +112,58 @@ nodes:
         blocking: { type: number }
         minor: { type: number }
         report: { type: string }
+        list: { type: string }
         serious: { type: string }
         round: { type: number }
         last: { type: boolean }
-      required: [complete, clean, blocking, minor, report, serious, round, last]
+      required: [complete, clean, blocking, minor, report, list, serious, round, last]
 
-  # The planner fixes the findings and Codex checks that fix, until the check is clean or the
-  # review_rounds budget (the review above is round 1) runs out. An incomplete review is not
-  # fixed blind: its state goes to the person, or stops the run with approvals off.
+  # A finding is serious only by the plan's severity bar: a code-level mistake the build's checks
+  # catch is minor, and does not hold the plan.
+  - id: rate
+    display: { label: "Severity of the findings (Codex)" }
+    depends_on: [plan-review]
+    when: "$plan-review.output.complete == 'true' && $plan-review.output.clean == 'false'"
+    command: rate
+    provider: codex
+    effort: high
+    # The rating changes no file, so a failed attempt of any kind is safe to repeat.
+    retry: { max_attempts: 2, on_error: all }
+    with:
+      findings: $plan-review.output.report
+      serious: $plan-review.output.serious
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        serious:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              title: { type: string }
+            required: [id, title]
+        demoted:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              why: { type: string }
+            required: [id, why]
+        open: { type: boolean }
+      required: [serious, demoted, open]
+
+  # The planner fixes the serious findings and Codex checks that fix, until the check is clean or
+  # the review_rounds budget (the review above is round 1) runs out. An incomplete review is not
+  # fixed blind: what it found becomes an open remark.
   - id: review-fixes
     display: { label: "Fixes and their checks (Codex)" }
-    depends_on: [plan-review]
-    when: "$plan-review.output.complete == 'true' && $plan-review.output.clean == 'false' && $plan-review.output.last == 'false'"
+    depends_on: [rate]
+    when: "$rate.output.open == 'true'"
     loop_group:
       max_iterations: 10
       until_bash: 'd=$fix-verdict.output.done; [ "$d" = true ]'
@@ -136,7 +177,7 @@ nodes:
             console.log(JSON.stringify({ report: value('REPORT'), serious: value('SERIOUS'), round: Number(value('ROUND')) + 1 }));
           with:
             first_report: $plan-review.output.report
-            first_serious: $plan-review.output.serious
+            first_serious: $rate.output.serious
             first_round: $plan-review.output.round
             prev_report: $LOOP_PREV.fix-verdict.output.report
             prev_serious: $LOOP_PREV.fix-verdict.output.serious
@@ -234,30 +275,26 @@ nodes:
 
   - id: review-state
     display: { label: "Plan review state" }
-    depends_on: [planned, plan-review, review-fixes]
+    depends_on: [planned, plan-review, rate, review-fixes]
     trigger_rule: none_failed_min_one_success
     when: "$planned.output.status == 'planned'"
     script: review-state
     runtime: bun
-    output_format: &review-state
+    output_format:
       type: object
       additionalProperties: false
       properties:
-        reviewed: { type: boolean }
         clean: { type: boolean }
-        open: { type: boolean }
         line: { type: string }
-      required: [reviewed, clean, open, line]
+      required: [clean, line]
 
-  # Approvals off: extract the execution data once.
-  - id: extract-auto
+  - id: extract
     display: { label: "Execution data" }
     depends_on: [review-state]
-    when: "$review-state.output.clean == 'true' && $INPUTS.approve_plan == 'false'"
     command: extract
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
-    output_format: &extracted
+    output_format:
       type: object
       additionalProperties: false
       properties:
@@ -293,152 +330,22 @@ nodes:
         summary: { type: string }
       required: [units, scenarios, slices, summary]
 
-  # Approvals on: a person approves the plan. A request for changes is made, Codex checks that
-  # change (not the whole plan again, so the rounds converge), and the person sees what changed.
-  - id: plan-approval
-    display: { label: "Plan approval" }
-    depends_on: [review-state, extract-auto]
-    trigger_rule: none_failed_min_one_success
-    when: "$planned.output.status == 'planned' && $INPUTS.approve_plan == 'true'"
-    loop_group:
-      max_iterations: 10
-      until_bash: 'd=$approve.output.decision; [ "$d" = approve ] || [ "$d" = stop ]'
-      nodes:
-        - id: snapshot
-          display: { label: "Keep the version you saw" }
-          script: snapshot
-          runtime: bun
-          with:
-            document: doc.md
-            feedback: $LOOP_PREV.approve.output.text
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              revision: { type: boolean }
-            required: [revision]
-        - id: rework
-          display: { label: "Apply the requested changes" }
-          depends_on: [snapshot]
-          when: "$snapshot.output.revision == 'true'"
-          command: revise
-          mcp: { path: .ew-mcp.json, optional: true }
-          model: ['@ew-architect', opus]
-          effort: high
-          with:
-            source: "the person's request for changes; change only what it touches"
-            findings: $LOOP_PREV.approve.output.text
-        - id: recheck
-          display: { label: "Check of the changes (Codex)" }
-          depends_on: [rework]
-          command: recheck
-          provider: codex
-          effort: high
-          with:
-            request: $LOOP_PREV.approve.output.text
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              clean: { type: boolean }
-              findings:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    severity: { type: string, enum: [blocker, major, minor] }
-                    issue: { type: string }
-                    fix: { type: string }
-                  required: [severity, issue, fix]
-            required: [clean, findings]
-        - id: repair
-          display: { label: "Fix what the check found" }
-          depends_on: [recheck]
-          when: "$recheck.output.clean == 'false'"
-          command: revise
-          mcp: { path: .ew-mcp.json, optional: true }
-          model: ['@ew-architect', opus]
-          effort: high
-          with:
-            source: "the check of the person's requested changes"
-            findings: $recheck.output.findings
-        # Runs every round, also when the check failed: the state line then says so.
-        - id: changes
-          display: { label: "What changed" }
-          depends_on: [rework, recheck, repair]
-          trigger_rule: all_done
-          script: changes
-          runtime: bun
-          with:
-            document: doc.md
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              line: { type: string }
-            required: [line]
-        - id: extract
-          display: { label: "Execution data" }
-          depends_on: [changes]
-          command: extract
-          mcp: { path: .ew-mcp.json, optional: true }
-          model: ['@ew-assistant', sonnet]
-          output_format: *extracted
-        - id: state
-          display: { label: "Plan review state" }
-          depends_on: [extract]
-          script: review-state
-          runtime: bun
-          output_format: *review-state
-        - id: approve
-          display: { label: "Plan approval" }
-          depends_on: [state]
-          wait:
-            attention: |
-              The technical plan is ready for your approval (file doc.md of this run: the
-              specification with the plan added).
-              $changes.output.line
-              $extract.output.summary
-              $state.output.line
-            form: select
-            options:
-              - { id: approve, label: Approve, does: "Implementation starts. Text you add becomes conditions every unit meets." }
-              - { id: reject, label: Request changes, does: "The planner makes your changes; Codex checks that change, and you see what changed." }
-              - { id: stop, label: Stop, does: The run ends without code. }
-
-  - id: decision
-    display: { label: "Approval answer" }
-    depends_on: [planned, review-state, extract-auto, plan-approval]
-    trigger_rule: none_failed_min_one_success
-    script: approval
-    runtime: bun
-    with:
-      gate: plan-approval.approve
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        decision: { type: string, enum: [approve, reject, stop, auto] }
-        text: { type: string }
-      required: [decision, text]
-
   - id: result
     display: { label: "Result" }
-    depends_on: [decision]
+    depends_on: [planned, review-state, extract]
+    trigger_rule: none_failed_min_one_success
     script: result
     runtime: bun
     with:
       planned: $planned.output
       review: { from: $review-state.output, if_skipped: null }
-      decision: $decision.output.decision
-      text: $decision.output.text
+      extracted: { from: $extract.output, if_skipped: null }
       size: $context.output.size
     output_format:
       type: object
       additionalProperties: false
       properties:
-        status: { type: string, enum: [approved, spec-change, blocked, stopped] }
+        status: { type: string, enum: [approved, blocked] }
         reason: { type: string }
         units: { type: number }
         stack: { type: boolean }

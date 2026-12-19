@@ -1,9 +1,10 @@
-// The delivery round's result, checked against GitHub rather than against what the agents said:
-// as many pull requests as the plan has slices; every one open, carrying the task key (when the
-// task has one) in its branch and title, with green CI on its head; a stack
-// is chained (the bottom on the base branch, each next one on the layer below, every layer adding
-// commits and contained in the layer above); the top head is the validated commit; the checkout
-// is clean. Code that moved means it must be validated again.
+// The delivery's result, checked against GitHub rather than against what the agents said: as
+// many pull requests as the plan has slices; every one open and not a draft, carrying the task
+// key (when the task has one) in its branch and title, with green CI on its head, also when the
+// code moved; a stack is chained (the bottom on the base branch, each next one on the layer below,
+// every layer adding commits and contained in the layer above); the checkout is clean. Code that
+// moved after validation, beyond the learnings commit, is validated again. A regression is a test
+// this run broke in a lower layer than the one whose CI shows it: the next round fixes it there.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ import { emit, input } from 'archon:script';
 
 type Pr = { url: string; base: string; head: string };
 type Check = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
-type Remote = { state: string; title: string; headRefOid: string; headRefName: string; baseRefName: string; statusCheckRollup: Check[] };
+type Remote = { state: string; isDraft: boolean; title: string; headRefOid: string; headRefName: string; baseRefName: string; statusCheckRollup: Check[] };
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const baseBranch = process.env.BASE_BRANCH ?? '';
 const read = <T>(file: string, fallback: T): T => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as T) : fallback);
@@ -22,31 +23,40 @@ const taskKey = input('task_key').toLowerCase();
 const published = JSON.parse(input('published')) as { status: string; pr_urls: string[]; single_fallback: boolean; note: string };
 const babysat = JSON.parse(input('babysat') || 'null') as { status: string; residuals: string } | null;
 const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | null;
-const notes = [published.note, babysat?.residuals ?? '', evidence?.error ?? ''];
+const learnings = JSON.parse(input('learnings') || 'null') as { files: string[] } | null;
+const notes = [published.note, evidence?.error ?? ''];
+const reported = babysat?.status === 'needs-human' || babysat?.status === 'regression';
 
 const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
 const remote = prs.map(pr => {
-  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,title,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
+  const view = spawnSync('gh', ['pr', 'view', pr.url, '--json', 'state,isDraft,title,headRefOid,headRefName,baseRefName,statusCheckRollup'], { encoding: 'utf8' });
   return view.status === 0 ? (JSON.parse(view.stdout) as Remote) : null;
 });
 const layers = remote.every(r => r !== null) ? (remote as Remote[]) : [];
 if (layers.length) git('fetch', '--quiet', 'origin', baseBranch, ...layers.map(l => l.headRefName));
 
-/** Checks out the top branch and fast-forwards it to GitHub's copy, which babysitting may have updated. */
-function syncTop(branch: string): string {
-  if (git('checkout', '--quiet', branch).status !== 0) return `cannot check out ${branch}`;
-  if (git('merge', '--ff-only', '--quiet', `origin/${branch}`).status !== 0) return `the local ${branch} has diverged from GitHub's`;
-  return '';
+/**
+ * Fast-forwards the local branches to GitHub's copies, which babysitting may have updated, and
+ * leaves the top one checked out: the next round places fixes by the local branches.
+ */
+function syncLayers(branches: string[]): string {
+  const top = branches.at(-1) ?? '';
+  if (git('checkout', '--quiet', top).status !== 0) return `cannot check out ${top}`;
+  if (git('merge', '--ff-only', '--quiet', `origin/${top}`).status !== 0) return `the local ${top} has diverged from GitHub's`;
+  const diverged = branches.slice(0, -1).find(branch => git('fetch', '--quiet', 'origin', `${branch}:${branch}`).status !== 0);
+  return diverged ? `the local ${diverged} has diverged from GitHub's` : '';
 }
 
 const hasCi = existsSync('.github/workflows');
 const green = (c: Check) => (c.__typename === 'StatusContext' ? c.state === 'SUCCESS' : c.status === 'COMPLETED' && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion ?? ''));
 
-function deliveryProblem(moved: () => boolean): string {
+function deliveryProblem(): string {
   const planned = Math.max(slices.length, 1);
   const fellBack = planned > 1 && prs.length === 1 && published.single_fallback && input('stack') !== 'always';
   if (prs.length !== planned && !fellBack) return `the plan has ${planned} pull requests, ${prs.length} were published`;
   if (!layers.length || layers.some(l => l.state !== 'OPEN')) return `a pull request is not open or cannot be read: ${prs.map(p => p.url).join(', ')}`;
+  const draft = layers.find(l => l.isDraft);
+  if (draft) return `${draft.headRefName} is a draft`;
   for (const layer of taskKey ? layers : []) {
     if (!layer.headRefName.toLowerCase().includes(taskKey)) return `branch ${layer.headRefName} does not carry the task key ${taskKey}`;
     if (!layer.title.toLowerCase().includes(taskKey)) return `the pull request "${layer.title}" does not carry the task key ${taskKey} in its title`;
@@ -55,7 +65,7 @@ function deliveryProblem(moved: () => boolean): string {
   for (let i = 1; i < layers.length; i += 1) {
     if (layers[i].baseRefName !== layers[i - 1].headRefName) return `layer ${i + 1} targets ${layers[i].baseRefName}, not the layer below (${layers[i - 1].headRefName})`;
   }
-  const sync = syncTop(layers.at(-1)?.headRefName ?? '');
+  const sync = syncLayers(layers.map(l => l.headRefName));
   if (sync) return sync;
   for (let i = 0; i < layers.length; i += 1) {
     const below = i === 0 ? `origin/${baseBranch}` : layers[i - 1].headRefOid;
@@ -63,8 +73,9 @@ function deliveryProblem(moved: () => boolean): string {
     const above = i + 1 < layers.length ? layers[i + 1].headRefOid : 'HEAD';
     if (git('merge-base', '--is-ancestor', layers[i].headRefOid, above).status !== 0) return `${layers[i].headRefName} is not contained in the layer above it`;
   }
-  // Code that moved is validated again, and its CI is checked on that round's delivery.
-  if (moved()) return '';
+  // Red CI is what babysitting reports when a test is not this change's or a lower layer broke it.
+  if (reported) return '';
+  if (dirty() || layers.at(-1)?.headRefOid !== head()) return 'the checkout is not at the top pull request\'s head, or has uncommitted changes';
   for (const layer of layers) {
     const red = layer.statusCheckRollup.filter(c => !green(c)).map(c => c.name ?? c.context ?? 'a check');
     if (red.length) return `CI is not green on ${layer.headRefName}: ${red.join(', ')}`;
@@ -75,17 +86,19 @@ function deliveryProblem(moved: () => boolean): string {
 
 const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = () => execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() !== '';
-const movedNow = () => dirty() || head() !== checked || layers.at(-1)?.headRefOid !== head();
+// The learnings commit is the only change after validation that is not validated again.
+const changedFiles = () => execFileSync('git', ['diff', '--name-only', checked, 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+const movedNow = () => dirty() || changedFiles().some(file => !(learnings?.files ?? []).includes(file));
 
 let status = 'ready';
-const problem = published.status === 'published' ? deliveryProblem(movedNow) : '';
+const problem = published.status === 'published' ? deliveryProblem() : '';
 if (published.status !== 'published') status = 'failed';
 else if (problem) [status, notes[0]] = ['failed', `Delivery check: ${problem}.`];
-else if (babysat?.status === 'needs-human') status = 'needs-human';
+else if (reported) status = babysat?.status ?? 'failed';
 else if (babysat?.status !== 'ready') status = 'failed';
 
 const top = layers.at(-1);
 const moved = movedNow();
 if (moved) notes.push(`Validated ${checked.slice(0, 12)}; the branch is now at ${head().slice(0, 12)}${dirty() ? ' with uncommitted changes' : ''}; the top pull request's head is ${top?.headRefOid?.slice(0, 12) ?? 'unknown'}.`);
 
-emit({ status, pr_urls: prs.map(p => p.url), moved, note: notes.filter(Boolean).join('\n') });
+emit({ status, pr_urls: prs.map(p => p.url), moved, note: notes.filter(Boolean).join('\n'), residuals: babysat?.residuals ?? '' });

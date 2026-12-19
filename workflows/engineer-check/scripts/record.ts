@@ -1,0 +1,140 @@
+// Applies one iteration of the final check and decides the next phase. Nothing here waits for a
+// person: what the check cannot settle within its limits becomes an open remark of the pull
+// requests, and the change is delivered with it. Only a delivery that cannot publish fails.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { emit, input, refuse } from 'archon:script';
+import type { Move } from '../../.shared/build-state.ts';
+import { readCheck, writeCheck } from '../../.shared/check-state.ts';
+import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
+import { afterChecks, afterFix, afterReview, type Fixed, type Reviewed, roundsCap, startLoop } from '../../.shared/review-loop.ts';
+
+type Checked = { passed: boolean; log: string };
+type Fix = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; moves: Move[] };
+type Verdict = { decision: 'accept' | 'fix' | 'revalidate'; findings: string; summary: string };
+type Shipped = { status: 'ready' | 'needs-human' | 'regression' | 'failed'; pr_urls: string[]; moved: boolean; note: string; residuals: string };
+const parse = <T>(name: string): T | null => {
+  const text = input(name);
+  return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
+};
+const artifacts = process.env.ARTIFACTS_DIR ?? '';
+const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+// Deliveries whose code moved after validation, each validated again; past them it ships as it is.
+const MAX_DELIVERIES = 3;
+
+const state = readCheck();
+const phase = input('phase');
+if (phase === 'done' || state.applied.includes(state.token)) {
+  emit({ finished: state.phase === 'done' });
+} else {
+  state.applied.push(state.token);
+  const limit = Number(input('check_rounds')) || 3;
+  const fixesLeft = state.fixes < limit;
+  const done = (outcome: 'published' | 'failed', reason: string) => {
+    // What the last delivery left unanswered (bot comments, bots that did not answer) stays open.
+    if (outcome === 'published') addRemarks(WHOLE, (parse<Shipped>('shipped')?.residuals ?? '').split('\n'));
+    state.phase = 'done';
+    state.outcome = outcome;
+    state.reason = reason;
+  };
+  const toFix = (findings: string) => {
+    state.phase = 'fix';
+    state.findings = findings;
+    state.fix_base = '';
+  };
+  const addMoves = (moves: Move[] | undefined) => {
+    state.fix_moves = [...(state.fix_moves ?? []), ...(moves ?? [])];
+  };
+
+  if (phase === 'fix') {
+    const fixed = parse<Fix>('fixed');
+    if (fixed?.status !== 'complete' && state.fix_failures === 0) {
+      // Once more from where the fix started; what it committed is undone.
+      state.fix_failures = 1;
+      execFileSync('git', ['reset', '--hard', state.fix_base]);
+    } else {
+      state.fix_failures = 0;
+      state.fixes += 1;
+      addMoves(fixed?.moves);
+      if (fixed?.status !== 'complete') {
+        addRemarks(WHOLE, [`The fix of what validation found stopped (${fixed?.status ?? 'no report'}): ${fixed?.blocker || fixed?.summary || 'the step did not report'}. Those findings stay open: ${state.findings}`]);
+        // Validation takes what is there; with no fix left, it ships it with its open findings.
+        state.fixes = Math.max(state.fixes, limit);
+      }
+      if (head() === state.fix_base) {
+        state.phase = 'validate';
+      } else {
+        const findings = relative(artifacts, state.findings);
+        state.loop = startLoop(
+          `check-fixes-${state.fixes}`,
+          WHOLE,
+          state.fix_base,
+          `These commits fix what the validation of the whole change found, listed in context/${findings.split('/').pop()}. They settle those findings within the requirements and the plan in context/doc.md, and break nothing else. Judge them also by the repository rules its AGENTS.md files and rule documents set for the files they touch, and by their tests.`,
+          false,
+        );
+        afterChecks(state.loop, parse<Checked>('checked'));
+        state.phase = 'review';
+      }
+    }
+  } else if (phase === 'review' || phase === 'review-fix') {
+    const loop = state.loop;
+    if (!loop) refuse(`phase ${phase} with no review loop`);
+    else if (phase === 'review') {
+      addRemarks(WHOLE, afterReview(loop, parse<Reviewed>('reviewed'), roundsCap(input('review_rounds'))));
+    } else {
+      const fixed = parse<Fixed>('review_fixed');
+      const { remarks, undo } = afterFix(loop, fixed);
+      if (undo && loop.before) execFileSync('git', ['reset', '--hard', loop.before]);
+      else {
+        afterChecks(loop, parse<Checked>('checked'));
+        addMoves(fixed?.moves);
+      }
+      addRemarks(WHOLE, remarks);
+    }
+    if (loop?.phase === 'done') state.phase = 'validate';
+  } else if (phase === 'validate') {
+    // The placement this iteration ran took the fixes' moves.
+    state.fix_moves = null;
+    const verdict = parse<Verdict>('verdict');
+    const shipped = parse<Shipped>('shipped');
+    if (shipped?.pr_urls.length) state.pr_urls = shipped.pr_urls;
+    if (!verdict) {
+      done('failed', 'Validation recorded no verdict.');
+    } else if (verdict.decision === 'revalidate') {
+      state.retries += 1;
+    } else if (verdict.decision === 'fix') {
+      toFix(verdict.findings);
+    } else if (!shipped || shipped.status === 'failed') {
+      done('failed', `Delivery failed. ${shipped?.note ?? ''}`.trim());
+    } else if (shipped.status === 'regression') {
+      const note = `CI found tests this run broke in a lower pull request of the stack than the one whose CI shows them. ${shipped.note}`;
+      if (fixesLeft) toFix(regressionFindings(shipped.note));
+      else {
+        addRemarks(WHOLE, [`${note} No fix of the final check was left for it.`]);
+        done('published', verdict.summary);
+      }
+    } else if (shipped.status === 'needs-human') {
+      addRemarks(WHOLE, ['CI stays red in tests that are not this change\'s or that could not run here; the open items below say which.']);
+      done('published', verdict.summary);
+    } else if (shipped.moved && state.deliveries + 1 < MAX_DELIVERIES) {
+      // Delivery changed the code (a fix for CI or a bot's comment): it is validated again.
+      state.deliveries += 1;
+    } else {
+      if (shipped.moved) addRemarks(WHOLE, [`Delivery changed the code after the last of ${MAX_DELIVERIES} validations: ${shipped.note}`]);
+      done('published', [verdict.summary, shipped.note].filter(Boolean).join('\n'));
+    }
+  } else {
+    refuse(`unknown phase ${phase}`);
+  }
+  writeCheck(state);
+  emit({ finished: state.phase === 'done' });
+}
+
+/** The findings a fix gets for a test CI found broken in a lower pull request of the stack. */
+function regressionFindings(note: string): string {
+  const file = join(artifacts, 'check', `findings-${Date.now()}.md`);
+  mkdirSync(join(artifacts, 'check'), { recursive: true });
+  writeFileSync(file, `CI found tests this run broke in a lower pull request of the stack than the one whose CI shows them. Find the commit that broke them by bisecting from the commit the run started from to the head named below, not to HEAD, which a later pull request may have changed. Fix it and list the fix in \`moves\`, as the rules of this step say. What delivery found:\n\n${note}\n`);
+  return file;
+}

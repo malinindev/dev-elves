@@ -83,6 +83,19 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(s.git('rev-list', '--reverse', `${s.base}..HEAD`).split('\n')[0]).toBe(s.broke);
   });
 
+  test('a placement stopped after its branches moved, before it cleared the moves, is not replayed', () => {
+    const s = stack();
+    const fixed = { moves: [{ commit: s.fix, into: s.broke }] };
+    const before = readFileSync(join(s.artifacts, 'build', 'state.json'), 'utf8');
+    expect(s.place({ fixed }).output).toMatchObject({ status: 'placed' });
+    const head = s.git('rev-parse', 'HEAD');
+    // As the run left it when it stopped right after the ref transaction.
+    writeFileSync(join(s.artifacts, 'build', 'state.json'), before);
+    expect(s.place({ fixed }).output).toMatchObject({ moved: false, status: 'nothing' });
+    expect(s.git('rev-parse', 'HEAD')).toBe(head);
+    expect(s.state().moves).toEqual([]);
+  });
+
   test('a pull request that fails its checks with the fix changes nothing, and the move stays pending', () => {
     const s = stack();
     const head = s.git('rev-parse', 'HEAD');

@@ -28,34 +28,20 @@ describe('approval decision', () => {
 });
 
 describe('plan result', () => {
-  const extracted = (slices: unknown[]) => ({
-    node_id: 'plan__extract-auto',
-    state: 'completed',
-    output: {
-      units: [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U2', title: 'b', depends_on: ['U1'] }],
-      scenarios: [{ id: 'AE1', title: 'shows two decimals', steps: 'Enter 100, 10, 3. See 36.67.' }],
-      slices,
-      summary: 's',
-    },
-  });
-  function run(size: string, stack: string, slices: unknown[] = []) {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
+  const plan = (slices: unknown[] = [], units: unknown[] = [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U2', title: 'b', depends_on: ['U1'] }], scenarios: unknown[] = [{ id: 'AE1', title: 'shows two decimals', steps: 'Enter 100, 10, 3. See 36.67.' }]) => ({ units, scenarios, slices, summary: 's' });
+  function run(size: string, stack: string, extracted: unknown = plan(), extra: Record<string, string> = {}) {
+    const artifacts = join(scratch(), 'artifacts');
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const file = outcomes(dir, [extracted(slices)]);
-    const result = runScript(
-      'engineer-plan/scripts/result.ts',
-      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: '', size, stack },
-      { artifacts, env: { NODE_OUTCOMES_FILE: file } },
-    );
-    return { result: result.output, artifacts };
+    const inputs = { planned: JSON.stringify({ status: 'planned', reason: '' }), extracted: JSON.stringify(extracted), size, stack, ...extra };
+    return { result: runScript('engineer-plan/scripts/result.ts', inputs, { artifacts }).output, artifacts };
   }
 
-  test('writes the execution data from the approved plan', () => {
+  test('writes the execution data from the plan, with no approval', () => {
     const { result, artifacts } = run('small', 'auto');
     expect(result).toMatchObject({ status: 'approved', units: 2, stack: false });
     expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toContain('AE1');
     expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'units.json'), 'utf8'))).toHaveLength(2);
+    expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
   });
   test('a large plan ships as a stack', () => {
     expect(run('large', 'auto').result).toMatchObject({ stack: true });
@@ -65,104 +51,36 @@ describe('plan result', () => {
   });
   test('a medium plan stacks only when the plan cut it into slices', () => {
     expect(run('medium', 'auto').result).toMatchObject({ stack: false });
-    expect(run('medium', 'auto', [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]).result).toMatchObject({ stack: true });
+    expect(run('medium', 'auto', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }])).result).toMatchObject({ stack: true });
   });
   test('slices where a unit depends on a later slice give way to one layer per unit, in dependency order', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), '# plan');
     const units = [{ id: 'U1', title: 'a', depends_on: ['U2'] }, { id: 'U2', title: 'b', depends_on: [] }];
-    const plan = { ...extracted([]), output: { units, scenarios: [], slices: [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }], summary: '' } };
-    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'large', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [plan]) } });
-    expect(result.output).toMatchObject({ stack: true });
+    const { result, artifacts } = run('large', 'auto', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }], units, []));
+    expect(result).toMatchObject({ stack: true });
     expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'slices.json'), 'utf8'))).toEqual([{ name: 'u2', units: ['U2'] }, { name: 'u1', units: ['U1'] }]);
   });
   test('a plan that names a unit twice is blocked', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const twice = { ...extracted([]), output: { units: [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U1', title: 'b', depends_on: [] }], scenarios: [], slices: [], summary: '' } };
-    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'small', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [twice]) } });
-    expect(result.output).toMatchObject({ status: 'blocked' });
+    expect(run('small', 'auto', plan([], [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U1', title: 'b', depends_on: [] }], [])).result).toMatchObject({ status: 'blocked' });
   });
   test('a plan that names an acceptance scenario twice is blocked', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), '# plan');
     const scenario = { id: 'AE1', title: 'a', steps: 's' };
-    const twice = { ...extracted([]), output: { units: [{ id: 'U1', title: 'a', depends_on: [] }], scenarios: [scenario, scenario], slices: [], summary: '' } };
-    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'auto', text: '', size: 'small', stack: 'auto' }, { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [twice]) } });
-    expect(result.output).toMatchObject({ status: 'blocked' });
+    expect(run('small', 'auto', plan([], [{ id: 'U1', title: 'a', depends_on: [] }], [scenario, scenario])).result).toMatchObject({ status: 'blocked' });
   });
-  test('the approval text and the open findings of the review become conditions every unit meets', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const review = JSON.stringify({ reviewed: true, clean: false, open: true, line: 'after round 2 these remain: M1 (r.md)' });
-    const result = runScript(
-      'engineer-plan/scripts/result.ts',
-      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: 'Settle M1 in the code', size: 'large', stack: 'never', review },
-      { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([])]) } },
-    );
-    expect(result.output).toMatchObject({ status: 'approved' });
-    const approved = readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8');
-    expect(approved).toContain('## Conditions of approval');
-    expect(approved).toContain('- AC1. Settle M1 in the code');
-    expect(approved).toContain('- AC2. Every serious finding the plan\'s review left open is settled in the code: after round 2 these remain: M1');
-  });
-  test('a review that did not complete, or findings settled by the last change, are no condition', () => {
-    for (const [review, nodes] of [
-      [{ reviewed: true, clean: false, open: false, line: 'did not complete' }, []],
-      [{ reviewed: true, clean: false, open: true, line: 'M1 remains' }, [{ node_id: 'plan__plan-approval.state', state: 'completed', output: { reviewed: true, clean: true, open: false, line: 'nothing serious' }, loop_group_path: [{ groupId: 'plan__plan-approval', iteration: 2 }] }]],
-    ] as const) {
-      const dir = scratch();
-      const artifacts = join(dir, 'artifacts');
-      writeFileSync(join(artifacts, 'doc.md'), '# plan');
-      const result = runScript(
-        'engineer-plan/scripts/result.ts',
-        { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: '', size: 'large', stack: 'never', review: JSON.stringify(review) },
-        { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([]), ...nodes]) } },
-      );
-      expect(result.output).toMatchObject({ status: 'approved' });
-      expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
-    }
-  });
-  test('an approval text with headings of its own stays one condition inside the section', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const review = JSON.stringify({ reviewed: true, clean: false, open: true, line: 'M1 remains' });
-    runScript(
-      'engineer-plan/scripts/result.ts',
-      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'approve', text: 'Fix M1.\n\n## Notes\nAnd M2.', size: 'large', stack: 'never', review },
-      { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([])]) } },
-    );
-    const approved = readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8');
-    expect(approved).toContain('- AC1. Fix M1. ## Notes And M2.\n- AC2. Every serious finding');
-  });
-  test('a plain approval of a clean plan adds no conditions', () => {
-    const { artifacts } = run('small', 'auto');
+  test('what the review left open is an open remark of the whole change, not a condition of the plan', () => {
+    const review = JSON.stringify({ clean: false, line: 'after round 2 these remain: M1' });
+    const { result, artifacts } = run('large', 'never', plan(), { review });
+    expect(result).toMatchObject({ status: 'approved' });
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
+    expect(readFileSync(join(artifacts, 'remarks.md'), 'utf8')).toBe('## whole change\n\n- after round 2 these remain: M1\n');
   });
-  test('a spec change passes through without execution data', () => {
-    const dir = scratch();
-    const result = runScript(
-      'engineer-plan/scripts/result.ts',
-      { planned: JSON.stringify({ status: 'spec-change', reason: 'R3 cannot work' }), decision: 'auto', text: '', size: 'small', stack: 'auto' },
-      { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, []) } },
-    );
-    expect(result.output).toMatchObject({ status: 'spec-change', reason: 'R3 cannot work' });
+  test('a clean review leaves no remark', () => {
+    const { artifacts } = run('large', 'never', plan(), { review: JSON.stringify({ clean: true, line: 'nothing serious' }) });
+    expect(existsSync(join(artifacts, 'remarks.md'))).toBe(false);
   });
-  test('a request for changes left as the last answer is not an approval', () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const result = runScript(
-      'engineer-plan/scripts/result.ts',
-      { planned: JSON.stringify({ status: 'planned', reason: '' }), decision: 'reject', text: 'split U2', size: 'small', stack: 'auto' },
-      { artifacts, env: { NODE_OUTCOMES_FILE: outcomes(dir, [extracted([])]) } },
-    );
-    expect(result.output).toMatchObject({ status: 'blocked' });
+  test('a plan the planner could not write is blocked with its reason, without execution data', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'blocked', reason: 'R3 cannot work' }), extracted: 'null', size: 'small', stack: 'auto' }, { artifacts });
+    expect(result.output).toMatchObject({ status: 'blocked', reason: 'R3 cannot work' });
     expect(existsSync(join(artifacts, 'plan', 'units.json'))).toBe(false);
   });
 });
@@ -207,75 +125,43 @@ describe('a revision a person asked for', () => {
   });
 });
 
-describe('plan review state at approval', () => {
-  const node = (id: string, iteration: number, state: string, output?: unknown) => ({
-    node_id: `plan__plan-approval.${id}`,
-    state,
-    output,
-    loop_group_path: [{ groupId: 'plan__plan-approval', iteration }],
-  });
-  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '', serious: '[]', round: 1, last: false } };
-  const flawed = { ...reviewed, output: { ...reviewed.output, clean: false, blocking: 2, report: '/r/01/findings.md', serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]' } };
-  const verdict = (iteration: number, state: string, output?: unknown) => ({
-    node_id: 'plan__review-fixes.fix-verdict',
-    state,
-    output,
-    loop_group_path: [{ groupId: 'plan__review-fixes', iteration }],
-  });
-  function line(nodes: unknown[]) {
+describe('plan review state', () => {
+  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '/r/01/findings.md', serious: '[]', round: 1, last: false } };
+  const flawed = { ...reviewed, output: { ...reviewed.output, clean: false, blocking: 2, serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]' } };
+  const rate = (output: unknown) => ({ node_id: 'plan__rate', state: 'completed', output });
+  const verdict = (iteration: number, output: unknown) => ({ node_id: 'plan__review-fixes.fix-verdict', state: 'completed', output, loop_group_path: [{ groupId: 'plan__review-fixes', iteration }] });
+  function state(nodes: unknown[]) {
     const dir = scratch();
     return runScript('engineer-plan/scripts/review-state.ts', {}, { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, nodes) } }).output;
   }
 
-  test('before any request for changes, the plan review', () => {
-    expect(line([reviewed])).toMatchObject({ clean: true, line: 'Independent review (revmux, Claude and Codex): clean.' });
+  test('a small plan has no separate review', () => {
+    expect(state([])).toMatchObject({ clean: true });
   });
-  test('minor notes of a clean review reach the person, with their questions', () => {
-    const noted = { ...reviewed, output: { ...reviewed.output, minor: 2, report: '/r/01/findings.md' } };
-    expect(line([noted])).toMatchObject({ clean: true, line: expect.stringContaining('2 minor notes, read them for questions to you: /r/01/findings.md') });
-  });
-  test('review findings the planner fixed and Codex checked clean', () => {
-    const checked = verdict(1, 'completed', { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', minor: 1, round: 2 });
-    const state = line([flawed, checked]);
-    expect(state?.clean).toBe(true);
-    expect(String(state?.line)).toContain('the planner fixed them and Codex checked the fix');
-    expect(String(state?.line)).toContain('The last check left 1 minor notes: /p/fix-check-2.md');
-  });
-  test('what stays open after the last round is named', () => {
-    const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
-    expect(line([flawed, verdict(1, 'completed', { clean: false, done: false, report: '', serious: '[]', round: 2 }), open])).toMatchObject({ clean: false, open: true, line: expect.stringContaining('C3-1: U4 drops the index') });
+  test('a clean review names its minor notes', () => {
+    expect(state([{ ...reviewed, output: { ...reviewed.output, minor: 2 } }])).toMatchObject({ clean: true, line: expect.stringContaining('2 minor notes: /r/01/findings.md') });
   });
   test('an incomplete review is never clean', () => {
-    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, open: false, line: expect.stringContaining('did not complete') });
-    // What the reviewers that finished found is still open.
-    expect(line([{ ...reviewed, output: { ...reviewed.output, complete: false, clean: false, blocking: 1 } }])).toMatchObject({ clean: false, open: true });
+    expect(state([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, line: expect.stringContaining('did not complete') });
   });
-  test('after a request, the check of that change', () => {
-    const check = { clean: true, findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
-    expect(line([reviewed, node('rework', 1, 'completed', {}), node('recheck', 1, 'completed', check)])).toMatchObject({ clean: true, line: 'Codex checked your changes: nothing serious, 1 minor notes.' });
+  test('findings Codex rated code-level by the plan\'s bar leave the plan clean, with no fix', () => {
+    expect(state([flawed, rate({ serious: [], demoted: ['grounding-1'], open: false })])).toMatchObject({ clean: true, line: expect.stringContaining('code-level') });
   });
-  test('a check that failed is never shown as the old clean review', () => {
-    expect(line([reviewed, node('rework', 1, 'completed', {}), node('recheck', 1, 'failed')])).toMatchObject({ clean: false, reviewed: false });
+  test('a failed rating keeps the findings open', () => {
+    expect(state([flawed])).toMatchObject({ clean: false, line: expect.stringContaining('rating failed') });
   });
-  test('serious findings of the check and whether they were fixed', () => {
-    const check = { clean: false, findings: [{ severity: 'major', issue: 'U3 now runs before U2', fix: 'reorder' }] };
-    const fixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'completed', {})]);
-    expect(String(fixed?.line)).toContain('the planner fixed them');
-    const unfixed = line([reviewed, node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', check), node('repair', 2, 'failed')]);
-    expect(String(unfixed?.line)).toContain('fixing them failed');
+  test('serious findings the planner fixed and Codex checked clean', () => {
+    const open = rate({ serious: [{ id: 'grounding-1', title: 'U3 reads a missing table' }], demoted: [], open: true });
+    expect(state([flawed, open, verdict(1, { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', round: 2 })])).toMatchObject({ clean: true, line: expect.stringContaining('the planner fixed them') });
   });
-  test('what an earlier change left open stays open after a later clean change', () => {
-    const serious = { clean: false, findings: [{ severity: 'major', issue: 'U3 now runs before U2', fix: 'reorder' }] };
-    const state = line([reviewed, node('rework', 1, 'completed', {}), node('recheck', 1, 'completed', serious), node('repair', 1, 'failed'), node('rework', 2, 'completed', {}), node('recheck', 2, 'completed', { clean: true, findings: [] })]);
-    expect(state).toMatchObject({ clean: false, open: true });
-    expect(String(state?.line)).toContain('U3 now runs before U2');
+  test('what stays open after the last round is named', () => {
+    const open = rate({ serious: [{ id: 'grounding-1', title: 'U3 reads a missing table' }], demoted: [], open: true });
+    const last = verdict(2, { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
+    expect(state([flawed, open, verdict(1, { clean: false, done: false, report: '', serious: '[]', round: 2 }), last])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
   });
-  test('a clean check of a change keeps what the review left open in view', () => {
-    const open = verdict(2, 'completed', { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
-    const state = line([flawed, open, node('rework', 1, 'completed', {}), node('recheck', 1, 'completed', { clean: true, findings: [] })]);
-    expect(state?.clean).toBe(false);
-    expect(String(state?.line)).toContain('Codex checked your changes: nothing serious. Before your changes:');
-    expect(String(state?.line)).toContain('C3-1: U4 drops the index');
+  test('serious findings with no fix round allowed stay open', () => {
+    const open = rate({ serious: [{ id: 'grounding-1', title: 'U3 reads a missing table' }], demoted: [], open: true });
+    expect(state([flawed, open])).toMatchObject({ clean: false, line: expect.stringContaining('grounding-1: U3 reads a missing table') });
   });
 });
 
@@ -627,7 +513,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(artifacts, 'ship', 'prs.json'), JSON.stringify(prs));
     return { work, gh, artifacts, prs, head: sh(work, 'rev-parse', 'HEAD') };
   }
-  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head, taskKey = '') {
+  function deliver(s: ReturnType<typeof stack>, slices: number, fallback = false, checked = s.head, taskKey = '', babysat = { status: 'ready', residuals: '' }) {
     writeFileSync(join(s.artifacts, 'plan', 'slices.json'), JSON.stringify(Array.from({ length: slices }, (_, i) => ({ name: `s${i}`, units: [`U${i}`] }))));
     return runScript(
       'engineer-ship/scripts/result.ts',
@@ -636,7 +522,7 @@ describe('delivery verified against GitHub', () => {
         stack: 'auto',
         task_key: taskKey,
         published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: fallback, note: '' }),
-        babysat: JSON.stringify({ status: 'ready', residuals: '' }),
+        babysat: JSON.stringify(babysat),
         evidence: 'null',
       },
       { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
@@ -652,15 +538,46 @@ describe('delivery verified against GitHub', () => {
   test('one pull request is accepted for a stack only when GitHub refused stacks', () => {
     expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2, true)).toMatchObject({ status: 'ready' });
   });
+  test('a draft pull request fails', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const file = join(s.gh, '1.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"state":"OPEN"', '"state":"OPEN","isDraft":true'));
+    expect(deliver(s, 0)).toMatchObject({ status: 'failed', note: 'Delivery check: a is a draft.' });
+  });
   test('a layer that adds no commits fails', () => {
     expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'failed' });
   });
-  test('code that moved after validation is validated again, whatever its CI shows yet', () => {
-    const s = stack([{ branch: 'a', commits: 2 }]);
+  test('code that moved after validation is validated again, and its CI must still be green', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: s.work, encoding: 'utf8' }).trim();
+    const before = s.head;
+    writeFileSync(join(s.work, 'fix.txt'), 'fixed');
+    git('add', 'fix.txt');
+    git('commit', '-q', '-m', 'babysitting fix');
+    git('push', '-q', 'origin', 'a');
     const file = join(s.gh, '1.json');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"COMPLETED","conclusion":"SUCCESS"', '"IN_PROGRESS","conclusion":""'));
-    const before = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: s.work, encoding: 'utf8' }).trim();
+    writeFileSync(file, readFileSync(file, 'utf8').replace(before, git('rev-parse', 'HEAD')));
     expect(deliver(s, 0, false, before)).toMatchObject({ status: 'ready', moved: true });
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"COMPLETED","conclusion":"SUCCESS"', '"IN_PROGRESS","conclusion":""'));
+    expect(deliver(s, 0, false, before)).toMatchObject({ status: 'failed', moved: true });
+  });
+  test('a learnings commit after validation is no move', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: s.work, encoding: 'utf8' }).trim();
+    const before = s.head;
+    mkdirSync(join(s.work, 'docs'), { recursive: true });
+    writeFileSync(join(s.work, 'docs', 'learning.md'), 'learned');
+    git('add', 'docs');
+    git('commit', '-q', '-m', 'learnings');
+    git('push', '-q', 'origin', 'a');
+    const file = join(s.gh, '1.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace(before, git('rev-parse', 'HEAD')));
+    const output = runScript(
+      'engineer-ship/scripts/result.ts',
+      { checked: before, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: false, note: '' }), babysat: JSON.stringify({ status: 'ready', residuals: '' }), evidence: 'null', learnings: JSON.stringify({ files: ['docs/learning.md'] }) },
+      { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
+    ).output;
+    expect(output).toMatchObject({ status: 'ready', moved: false });
   });
   test('no CI result in a repository with workflows fails', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
@@ -679,6 +596,45 @@ describe('delivery verified against GitHub', () => {
     const file = join(s.gh, '1.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
     expect(deliver(s, 0)).toMatchObject({ status: 'failed' });
+  });
+  test('red CI that babysitting reports keeps its status: a lower layer broke a test, or a person must act', () => {
+    const s = stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]);
+    const file = join(s.gh, '2.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
+    expect(deliver(s, 2, false, s.head, '', { status: 'regression', residuals: 'test x fails on b and on a' })).toMatchObject({ status: 'regression', residuals: 'test x fails on b and on a' });
+    expect(deliver(s, 2, false, s.head, '', { status: 'needs-human', residuals: 'test y fails on the base too' })).toMatchObject({ status: 'needs-human' });
+    expect(deliver(s, 2, false, s.head, '', { status: 'ready', residuals: '' })).toMatchObject({ status: 'failed' });
+  });
+  describe('lower layers are brought to the copies babysitting pushed', () => {
+    // Babysitting fixed layer a on GitHub and rebuilt b over it; the local a is still the old one.
+    function pushedBelow() {
+      const s = stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: s.work, encoding: 'utf8' }).trim();
+      const old = git('rev-parse', 'a');
+      git('checkout', '-q', 'a');
+      git('commit', '-q', '--allow-empty', '-m', 'fix in a');
+      git('push', '-q', 'origin', 'a');
+      git('checkout', '-q', 'b');
+      git('rebase', '-q', 'a');
+      git('push', '-q', '-f', 'origin', 'b');
+      for (const [n, branch] of [[1, 'a'], [2, 'b']] as const) {
+        const file = join(s.gh, `${n}.json`);
+        writeFileSync(file, readFileSync(file, 'utf8').replace(/"headRefOid":"\w+"/, `"headRefOid":"${git('rev-parse', branch)}"`));
+      }
+      git('branch', '-f', 'a', old);
+      return { s, git, head: git('rev-parse', 'HEAD') };
+    }
+    test('a lower branch behind GitHub is fast-forwarded', () => {
+      const { s, git, head } = pushedBelow();
+      expect(deliver(s, 2, false, head)).toMatchObject({ status: 'ready' });
+      expect(git('rev-parse', 'a')).toBe(git('rev-parse', 'origin/a'));
+    });
+    test('a lower branch with commits GitHub does not have fails', () => {
+      const { s, git, head } = pushedBelow();
+      git('branch', '-f', 'a', git('commit-tree', '-p', 'origin/a', '-m', 'local only', 'origin/a^{tree}'));
+      expect(deliver(s, 2, false, head)).toMatchObject({ status: 'failed' });
+      expect(String(deliver(s, 2, false, head)?.note)).toContain('the local a has diverged');
+    });
   });
 });
 
@@ -785,5 +741,42 @@ describe('MCP servers of the agent steps', () => {
       up.stop(true);
       down.stop(true);
     }
+  });
+});
+
+describe('time and cost of a run', () => {
+  test('one row per step from the run log, a loop step summed over its runs, unpriced steps named', () => {
+    const workspace = scratch();
+    const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');
+    mkdirSync(join(workspace, 'logs'), { recursive: true });
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(artifacts, 'report.md'), '# Report\n');
+    const done = (path: string, ms: number, kind: string, costUsd: unknown) => JSON.stringify({ type: 'node_complete', duration_ms: ms, execution: { path, node: { kind }, spend: { costUsd } } });
+    writeFileSync(join(workspace, 'logs', 'run-1.jsonl'), [
+      JSON.stringify({ type: 'node_start', execution: { path: 'plan__plan-large' } }),
+      done('plan__plan-large', 600_000, 'agent', { source: 'provider', value: 1.5 }),
+      done('build__units.implement', 120_000, 'agent', { source: 'provider', value: 0.5 }),
+      done('build__units.implement', 180_000, 'agent', { source: 'provider', value: 0.25 }),
+      done('build__units.review', 900_000, 'exec', { source: 'unavailable', reason: 'not_applicable' }),
+      done('check__rounds.requirements', 30_000, 'agent', { source: 'unavailable', reason: 'unsupported' }),
+      done('build__units', 2_000_000, 'loop_group', { source: 'provider', value: 9 }),
+      '{"type":"node_complete", cut short',
+    ].join('\n'));
+    const output = runScript('engineer/scripts/timing.ts', {}, { artifacts, env: { PATH: `${join(workspace, 'none')}:${process.env.PATH}` } }).output;
+    expect(output).toMatchObject({ total: '31 min over 5 steps, $2.25 + not reported' });
+    const table = readFileSync(join(artifacts, 'timing.md'), 'utf8');
+    expect(table).toContain('| plan__plan-large | 1 | 10 min | $1.50 |');
+    expect(table).toContain('| build__units.implement | 2 | 5 min | $0.75 |');
+    expect(table).toContain('| build__units.review | 1 | 15 min | — |');
+    expect(table).toContain('| check__rounds.requirements | 1 | 30 s | not reported |');
+    expect(table).not.toContain('| build__units |');
+    expect(readFileSync(join(artifacts, 'report.md'), 'utf8')).toContain('## Time and cost by step');
+  });
+  test('a run with no log says so instead of a table', () => {
+    const workspace = scratch();
+    const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');
+    mkdirSync(artifacts, { recursive: true });
+    expect(runScript('engineer/scripts/timing.ts', {}, { artifacts }).output).toMatchObject({ total: '' });
+    expect(readFileSync(join(artifacts, 'timing.md'), 'utf8')).toContain("Archon's run log was not found");
   });
 });

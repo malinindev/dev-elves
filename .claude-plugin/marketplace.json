@@ -1,6 +1,8 @@
 {
   "name": "engineering-workflows",
-  "owner": { "name": "malinindev" },
+  "owner": {
+    "name": "malinindev"
+  },
   "metadata": {
     "description": "Third-party Claude Code plugins that engineering-workflows runs on, pinned to exact commits."
   },
@@ -13,6 +15,16 @@
         "repo": "EveryInc/compound-engineering-plugin",
         "ref": "compound-engineering-v3.41.0",
         "sha": "6ac8fc35e542f97f803031191513d17d99ba4999"
+      }
+    },
+    {
+      "name": "revmux",
+      "description": "revmux's Claude Code skill: the rules of its review rounds and of its \"fix until clean\" loop, at the version of the revmux CLI the pack installs.",
+      "source": {
+        "source": "github",
+        "repo": "umputun/revmux",
+        "ref": "v0.6.0",
+        "sha": "389d51f0b25d5d112ccd11051a07aa6da52d77a0"
       }
     }
   ]
