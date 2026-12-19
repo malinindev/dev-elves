@@ -8,7 +8,7 @@ import { runScript, scratch, writeJson } from './helpers.ts';
  * A checkout that started at `base` and holds a unit's earlier work, an Archon CLI that names the
  * item and recorded the earlier run's start, and the earlier run.
  */
-function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false, superseding = false } = {}) {
+function earlierRun({ withPlan = true, published = false, recorded = true, blocked = true, chained = false, superseding = false, lastDone = '' } = {}) {
   const dir = scratch();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
@@ -52,6 +52,7 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
     blocked: blocked ? 'U1: still failing project checks after 3 rounds.' : '',
     token: 'U1-1',
     applied: ['U1-1'],
+    ...(lastDone ? { last_done: lastDone } : {}),
   });
   writeFileSync(join(old, 'build', 'U1-history.md'), '- Round 1: project checks failed, /l.log; review, /r/findings.md; serious findings open: C2-1\n');
   writeFileSync(join(old, 'doc.md'), '# Plan\n\n- R1. Sidebar.\n');
@@ -96,6 +97,14 @@ describe('a run that goes on from an earlier one', () => {
     expect(state.units[1]).toMatchObject({ status: 'pending', mode: 'retry', rounds: 0, serious: [] });
     expect(state.units[1].guidance).toContain('Merge origin/main');
     expect(state.units[1].reviewed_sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test('a stack built in its own order reopens the unit done last, not the last in the plan', () => {
+    const { artifacts, start } = earlierRun({ blocked: false, lastDone: 'U1' });
+    start('Merge origin/main.');
+    const state = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8'));
+    expect(state.units[0]).toMatchObject({ status: 'pending', mode: 'retry' });
+    expect(state.units[1]).toMatchObject({ status: 'done' });
   });
 
   test('a run that adopted another started on its work: the base is the first run\'s', () => {

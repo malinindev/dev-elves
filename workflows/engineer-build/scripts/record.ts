@@ -155,6 +155,7 @@ if (!input('unit')) {
     if (unit.status === 'done') {
       unit.review = '';
       unit.serious = [];
+      state.last_done = unit.id;
     }
     const open = unit.serious.map(f => f.id).join(', ') || 'none';
     const checks = !checked?.ran ? 'not run' : passed ? 'passed' : `failed, ${checked.log}`;

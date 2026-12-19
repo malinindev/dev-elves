@@ -38,10 +38,16 @@ function approved(plan: Extracted) {
   const multi = plan.units.length > 1;
   let stack = multi && setting !== 'never';
   if (setting === 'auto') stack = input('size') === 'large' ? multi : plan.slices.length > 1;
-  // The plan's slices are used only when they cover every unit exactly once; otherwise every
-  // unit becomes its own layer, which is always a valid stack.
+  // The plan's slices are used only when they cover every unit exactly once and no unit depends
+  // on a later slice, which the build and the stack could not honour; otherwise every unit
+  // becomes its own layer, which is always a valid stack.
   const covered = plan.slices.flatMap(slice => slice.units);
-  const exact = covered.length === plan.units.length && plan.units.every(u => covered.includes(u.id)) && plan.slices.every(slice => slice.units.length > 0);
+  const sliceOf = (id: string) => plan.slices.findIndex(slice => slice.units.includes(id));
+  const exact =
+    covered.length === plan.units.length &&
+    plan.units.every(u => covered.includes(u.id)) &&
+    plan.slices.every(slice => slice.units.length > 0) &&
+    plan.units.every(u => u.depends_on.every(d => sliceOf(d) <= sliceOf(u.id)));
   const slices = !stack ? [] : plan.slices.length > 1 && exact ? plan.slices : plan.units.map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
 
   conditions();

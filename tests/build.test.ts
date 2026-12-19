@@ -10,6 +10,7 @@ type State = {
   token: string;
   applied: string[];
   carried: { unit: string; id: string; title: string; file: string; report: string }[];
+  last_done?: string;
 };
 
 function setup(units = [{ id: 'U1', title: 'one', depends_on: [] }, { id: 'U2', title: 'two', depends_on: ['U1'] }]) {
@@ -369,6 +370,16 @@ describe('a stack of pull requests', () => {
     expect(pickWith(artifacts)).toMatchObject({ unit: 'U1', mode: 'fix', integration: wide, findings: "The project's checks failed after this unit. Read the log: /wide.log" });
   });
 
+  test('the unit done last is recorded for a continued run to reopen', () => {
+    const artifacts = setup(units.slice(0, 2));
+    writeJson(join(artifacts, 'plan', 'slices.json'), [{ name: 'a', units: ['U2'] }, { name: 'b', units: ['U1'] }]);
+    for (const unit of ['U2', 'U1']) {
+      expect(pickWith(artifacts)).toMatchObject({ unit });
+      finish(artifacts, unit);
+    }
+    expect(state(artifacts)).toMatchObject({ last_done: 'U1' });
+  });
+
   test('one pull request has no checks of the whole task in the build', () => {
     const artifacts = setup();
     writeJson(join(artifacts, 'plan', 'slices.json'), []);
@@ -381,7 +392,7 @@ describe('a stack of pull requests', () => {
     const artifacts = join(scratch(), 'artifacts');
     const verify = (integration: string) => runScript('.shared/scripts/check-command.ts', { label: 'verify', command: integration, fallback: 'echo fast', first: 'echo fast' }, { artifacts }).output;
     expect(readFileSync(String(verify('')?.log), 'utf8').match(/fast|wide/g)).toEqual(['fast', 'fast']);
-    expect(readFileSync(String(verify('echo wide')?.log), 'utf8').match(/fast|wide/g)).toEqual(['fast', 'wide', 'fast', 'wide']);
+    expect(readFileSync(String(verify('echo wide')?.log), 'utf8').match(/fast|wide/g)).toEqual(['fast', 'fast', 'wide', 'wide']);
   });
 });
 

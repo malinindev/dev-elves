@@ -54,14 +54,15 @@ Rules for this pipeline, on top of the skill's own:
   write the test that reproduces it first, see it fail, then fix it.
 - The plan's conditions of approval (AC-IDs, at the end of the document) bind every unit they
   touch: meet the ones that touch this unit.
-- When the project's checks fail, or a test fails in a run of your own, find the cause before
-  changing anything: run the failing tests on the commit the run started from, $INPUTS.base, the
-  same way.
+- When the project's checks fail, or a test fails in a run of your own that was not meant to fail
+  (a test you wrote to reproduce a bug and a change you made to see a test fail are meant to), find
+  the cause before changing anything: run the failing tests on the commit the run started from,
+  $INPUTS.base, the same way.
   - They fail there too: the failure is not this task's. Never change those tests, their
     timeouts, their expectations or their skips, and do not work around it. Return
     `status: blocked` with the failing tests and that evidence in `blocker`.
-  - They pass there: this run broke them, and they are this unit's to fix, whichever unit's commit
-    broke them and whatever code that takes, production code included. Find that commit (for
+  - They pass there, or this task added them: this run broke them, and they are this unit's to
+    fix, whichever unit's commit broke them and whatever code that takes, production code included. Find that commit (for
     example `git bisect run` from $INPUTS.base to HEAD over only the failing tests, on a clean
     tree, skipping commits that cannot run them, then `git bisect reset`), fix the cause in a
     commit of this unit, and name the commit that broke them in `summary`.

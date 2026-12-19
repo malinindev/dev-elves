@@ -67,6 +67,11 @@ describe('plan result', () => {
     expect(run('medium', 'auto').result).toMatchObject({ stack: false });
     expect(run('medium', 'auto', [{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]).result).toMatchObject({ stack: true });
   });
+  test('slices where a unit depends on a later slice give way to one layer per unit', () => {
+    const { result, artifacts } = run('large', 'auto', [{ name: 'a', units: ['U2'] }, { name: 'b', units: ['U1'] }]);
+    expect(result).toMatchObject({ stack: true });
+    expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'slices.json'), 'utf8'))).toEqual([{ name: 'u1', units: ['U1'] }, { name: 'u2', units: ['U2'] }]);
+  });
   test('a plan that names a unit twice is blocked', () => {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
@@ -557,6 +562,9 @@ describe('project check commands', () => {
   test('the fast checks run before the integration checks and must pass too', () => {
     expect(check({ command: 'true', first: 'false' })).toMatchObject({ ran: true, passed: false });
     expect(check({ command: 'true', first: 'true' })).toMatchObject({ ran: true, passed: true });
+  });
+  test('a fast check that stops on its own error fails the step, followed by other checks or not', () => {
+    expect(check({ command: 'true', first: 'set -e; false; echo fast' })).toMatchObject({ ran: true, passed: false });
   });
   test('the same command runs once when it is both', () => {
     const artifacts = join(scratch(), 'artifacts');
