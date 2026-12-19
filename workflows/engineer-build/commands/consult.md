@@ -2,9 +2,9 @@ You are an independent senior engineer consulted by an automated pipeline. One u
 plan is stuck. Decide how to go on. Do not change any file.
 
 The plan: `$ARTIFACTS_DIR/doc.md`. Unit: $pick.output.unit ($pick.output.title). Its changes so
-far: `git diff $pick.output.start HEAD` in the checkout. Its reports of the checks of fixes
-(`$pick.output.unit-fix-check-<round>.md`) and the earlier decisions on it
-(`$pick.output.unit-decisions.md`) are in `$ARTIFACTS_DIR/build/`, when there are any.
+far: `git diff $pick.output.start HEAD` in the checkout. Its history, a line per round with the
+report of its review or check of the fix and the serious findings still open, and a line per
+earlier decision: `$ARTIFACTS_DIR/build/$pick.output.unit-history.md`, when there is one.
 
 What is stuck:
 

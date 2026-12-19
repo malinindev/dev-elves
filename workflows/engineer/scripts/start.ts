@@ -4,7 +4,7 @@
 // agent steps their MCP servers.
 //
 // A run started with `--adopt <run>` goes on from that run's approved plan instead: Archon hands
-// over its branch, and this script copies its plan, research and build state. Units that were
+// over its branch, and this script copies its plan, research and build folder. Units that were
 // done stay done; a blocked unit starts again with fresh budgets, a full review and the person's
 // note. With no blocked unit (the run stopped in the final checks), the last unit opens again with
 // the note, and a check of the changes it makes.
@@ -62,7 +62,8 @@ function unadoptable(base: string): string {
 
 /** Takes over the adopted run's plan, research and build state. */
 function adopt() {
-  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'plan', 'qa/scenarios.md', 'build/state.json']) {
+  // The build folder with its state, its reports and each unit's history, which later decisions read.
+  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'plan', 'qa/scenarios.md', 'build']) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true });
   }
   const note = input('task').trim();

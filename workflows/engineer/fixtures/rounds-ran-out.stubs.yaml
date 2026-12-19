@@ -7,10 +7,10 @@ research__result: { adopted: true, kind: feature, size: large, ui: true, enough:
 build__init: { units: 2 }
 pick: { finished: false, unit: U1, title: sidebar, mode: consult, round: 4, start: abc123, since: def456, findings: "Review findings to fix: /a/build/U1-fix-check-3.md", review: /a/build/U1-fix-check-3.md, serious: '[{"id":"bugs-1","title":"Scroll lost"}]', guidance: "", can_consult: true }
 consult-rounds: { decision: stop, guidance: "The findings contradict R3", spec_amendment: "" }
-record: { finished: true, blocked: "U1: still review findings after 3 rounds. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
-build__status: { finished: true, blocked: "U1: still review findings after 3 rounds. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
-build__result: { status: blocked, reason: "U1: still review findings after 3 rounds. An independent reviewer stopped it: The findings contradict R3" }
-finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: still review findings after 3 rounds" }
+record: { finished: true, blocked: "U1: its rounds ran out (3 on review findings, 0 on failing project checks). Still open: review findings, /a/build/U1-fix-check-3.md. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
+build__status: { finished: true, blocked: "U1: its rounds ran out (3 on review findings, 0 on failing project checks). Still open: review findings, /a/build/U1-fix-check-3.md. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
+build__result: { status: blocked, reason: "U1: its rounds ran out (3 on review findings, 0 on failing project checks). Still open: review findings, /a/build/U1-fix-check-3.md. An independent reviewer stopped it: The findings contradict R3" }
+finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: its rounds ran out" }
 on-workflow-completed: { status: skipped }
 fixture:
   expect: completed

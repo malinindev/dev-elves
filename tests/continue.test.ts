@@ -53,6 +53,7 @@ function earlierRun({ withPlan = true, published = false, recorded = true, block
     token: 'U1-1',
     applied: ['U1-1'],
   });
+  writeFileSync(join(old, 'build', 'U1-history.md'), '- Round 1: project checks failed, /l.log; review, /r/findings.md; serious findings open: C2-1\n');
   writeFileSync(join(old, 'doc.md'), '# Plan\n\n- R1. Sidebar.\n');
   writeFileSync(join(old, 'base'), work);
   if (published) writeJson(join(old, 'ship', 'prs.json'), [{ url: 'https://github.com/o/r/pull/1', base: 'main', head: 'feature/ppw-373' }]);
@@ -83,6 +84,8 @@ describe('a run that goes on from an earlier one', () => {
     expect(state.units[0].guidance).toContain('fixed on main');
     expect(state.units[0].guidance).toContain(base);
     expect(state.units[1]).toMatchObject({ status: 'pending', mode: 'fix' });
+    // Decisions on the unit in this run read what its rounds did in the earlier one.
+    expect(readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8')).toContain('serious findings open: C2-1');
   });
 
   test('a run stopped in the final checks reopens its last unit with the note, checked from here', () => {
