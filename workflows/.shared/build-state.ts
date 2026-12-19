@@ -13,8 +13,9 @@ export type Unit = {
   start_sha: string | null;
   rounds: number;
   checks: number;
+  // Independent decisions spent on the unit: for a stuck implementer, or when its rounds ran out.
   consults: number;
-  mode: 'implement' | 'fix' | 'retry';
+  mode: 'implement' | 'fix' | 'retry' | 'consult';
   // Why the project's checks failed, for the next fix; empty once they pass.
   findings: string;
   guidance: string;
@@ -32,6 +33,9 @@ export type Unit = {
 // it, and the final check, which reviews the documents of the whole change, gets the list.
 export type Carried = { unit: string; id: string; title: string; file: string; report: string };
 export type State = { units: Unit[]; blocked: string; token: string; applied: string[]; carried: Carried[] };
+
+// Independent decisions a unit gets in all; past them, a stuck unit stops for a person.
+export const MAX_CONSULTS = 2;
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const file = join(artifacts, 'build', 'state.json');

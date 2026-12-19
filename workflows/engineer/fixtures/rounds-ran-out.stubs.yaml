@@ -1,0 +1,20 @@
+# A unit whose fix rounds ran out goes to an independent decision instead of stopping: the
+# implementer and the checks are skipped in that iteration, and the decision is recorded. Here
+# the consultant stops it, as the findings contradict the plan, and the run ends blocked.
+start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
+research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
+research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
+build__init: { units: 2 }
+pick: { finished: false, unit: U1, title: sidebar, mode: consult, round: 4, start: abc123, since: def456, findings: "Review findings to fix: /a/build/U1-fix-check-3.md", review: /a/build/U1-fix-check-3.md, serious: '[{"id":"bugs-1","title":"Scroll lost"}]', guidance: "", can_consult: true }
+consult-rounds: { decision: stop, guidance: "The findings contradict R3", spec_amendment: "" }
+record: { finished: true, blocked: "U1: still review findings after 3 rounds. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
+build__status: { finished: true, blocked: "U1: still review findings after 3 rounds. An independent reviewer stopped it: The findings contradict R3", done: 0, total: 2 }
+build__result: { status: blocked, reason: "U1: still review findings after 3 rounds. An independent reviewer stopped it: The findings contradict R3" }
+finish: { outcome: blocked, pr_urls: [], document: "", summary: "Implementation blocked: U1: still review findings after 3 rounds" }
+on-workflow-completed: { status: skipped }
+fixture:
+  expect: completed
+  authored: blocked
+  reached: [build__init, consult-rounds, record, finish]
+  inputs:
+    task: Go on with the sidebar

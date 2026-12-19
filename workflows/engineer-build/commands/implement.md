@@ -14,7 +14,10 @@ unit only:
 - Mode `implement`: `mode:return-to-caller Implement unit $pick.output.unit ("$pick.output.title") of the plan at $ARTIFACTS_DIR/doc.md, and only that unit.`
 - Mode `fix`: `mode:return-to-caller Fix unit $pick.output.unit of the plan at $ARTIFACTS_DIR/doc.md. $pick.output.findings`
   Fix every critical and major finding, and minor ones when cheap. When you are sure a finding is
-  wrong, leave the code and say why in `summary`.
+  wrong, leave the code and say why in `summary`. When the unit's rounds ran out, an independent
+  reviewer gave it this one more round with a decision (empty otherwise): $pick.output.guidance
+  When there is one, end the work statement with `Follow this decision of an independent
+  reviewer: <the decision>.`
 - Mode `retry`: the previous attempt was blocked, and this is how to go on (a decision of an
   independent reviewer, or a person's note when they continued a stopped run):
   `$pick.output.guidance`. Continue the unit with that guidance:

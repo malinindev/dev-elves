@@ -3,10 +3,13 @@
 // guidance, or blocked past the limits. The first review of a unit is a full revmux review; after
 // a fix, Codex checks the fix, and the verdict on that check is computed here from its
 // dispositions. Serious findings about documentation only are carried to the final check instead
-// of holding the unit, and a review that could not complete costs no review round.
+// of holding the unit, and a review that could not complete costs no review round. Once the
+// unit's rounds run out, every further round needs an independent decision, and a unit gets
+// MAX_CONSULTS of them in all.
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import { amendSpec, head, read, summary, write } from '../../.shared/build-state.ts';
+import { amendSpec, head, MAX_CONSULTS, read, summary, write } from '../../.shared/build-state.ts';
 import { aboutDocumentation, type FixCheck, judgeFix, type Serious } from '../../.shared/fix-check.ts';
 
 type Implemented = { status: 'complete' | 'blocked' | 'failed'; summary: string; blocker: string; spec_conflict: string };
@@ -14,7 +17,6 @@ type Consulted = { decision: 'continue' | 'stop'; guidance: string; spec_amendme
 type Checked = { ran: boolean; passed: boolean; log: string };
 type Reviewed = { complete: boolean; clean: boolean; report: string; serious: string };
 
-const MAX_CONSULTS = 2;
 // Reviews in a row that could not complete, each already retried once inside the review step.
 const MAX_REVIEW_FAILURES = 2;
 const parse = <T>(text: string): T | null => (text && text !== 'null' ? (JSON.parse(text) as T) : null);
@@ -32,6 +34,7 @@ if (!input('unit')) {
   state.applied.push(state.token);
   const implemented = parse<Implemented>(input('implemented'));
   const consulted = parse<Consulted>(input('consulted'));
+  const consultedRounds = parse<Consulted>(input('consulted_rounds'));
   const checked = parse<Checked>(input('checked'));
   const reviewed = parse<Reviewed>(input('reviewed'));
   const fixChecked = parse<FixCheck>(input('fix_checked'));
@@ -83,17 +86,44 @@ if (!input('unit')) {
     unit.reviewed_sha = head();
   };
 
-  if (!implemented || implemented.status !== 'complete') {
+  // Why the unit's rounds are spent: the budget that ran out and the last findings.
+  const roundsSpent = () => {
+    const review = unit.rounds >= limit;
+    return `${unit.id}: still ${review ? 'review findings' : 'failing project checks'} after ${review ? unit.rounds : unit.checks} rounds. Last: ${review ? unit.review : unit.findings}`;
+  };
+  // An independent decision: counted, its requirement change recorded, and kept where the next
+  // decision on the unit reads it.
+  const decided = (what: string, decision: Consulted) => {
     unit.consults += 1;
-    if (consulted?.spec_amendment) amendSpec(unit.id, consulted.spec_amendment);
-    if (!consulted || consulted.decision === 'stop' || unit.consults > MAX_CONSULTS) {
+    if (decision.spec_amendment) amendSpec(unit.id, decision.spec_amendment);
+    mkdirSync(join(process.env.ARTIFACTS_DIR ?? '', 'build'), { recursive: true });
+    appendFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'build', `${unit.id}-decisions.md`), `## ${what}\n\n${decision.decision}: ${decision.guidance}\n\n`);
+  };
+
+  if (unit.mode === 'consult') {
+    // The rounds ran out; the decision says whether one more round goes on, and how.
+    if (consultedRounds) decided(`Decision ${unit.consults + 1}: the rounds ran out`, consultedRounds);
+    if (!consultedRounds || consultedRounds.decision === 'stop') {
       unit.status = 'blocked';
-      state.blocked = `${unit.id}: ${implemented?.blocker || 'implementation failed'} ${consulted?.guidance ?? ''}`.trim();
+      state.blocked = `${roundsSpent()} An independent reviewer stopped it: ${consultedRounds?.guidance || 'no decision'}`;
+    } else {
+      unit.mode = 'fix';
+      unit.guidance = consultedRounds.guidance;
+    }
+  } else if (!implemented || implemented.status !== 'complete') {
+    // No decision when none is left for the unit.
+    if (consulted) decided(`Decision ${unit.consults + 1}: the implementer stopped`, consulted);
+    if (!consulted || consulted.decision === 'stop') {
+      unit.status = 'blocked';
+      const why = consulted ? consulted.guidance : `No independent decision is left of the ${MAX_CONSULTS} a unit gets.`;
+      state.blocked = `${unit.id}: ${implemented?.blocker || 'implementation failed'} ${why}`.trim();
     } else {
       unit.mode = 'retry';
       unit.guidance = consulted.guidance;
     }
   } else {
+    // The attempt followed the guidance it was given; the next one gets a decision of its own.
+    unit.guidance = '';
     const passed = !checked || checked.passed;
     if (passed) {
       unit.findings = '';
@@ -117,15 +147,17 @@ if (!input('unit')) {
     if (unit.status === 'done') {
       unit.review = '';
       unit.serious = [];
-      unit.guidance = '';
     }
-  }
-  // Two budgets of the same size: rounds that fix review findings, and rounds that fix failing
-  // project checks.
-  if (unit.status === 'pending' && (unit.rounds >= limit || unit.checks >= limit)) {
-    unit.status = 'blocked';
-    const what = unit.rounds >= limit ? 'review findings' : 'failing project checks';
-    state.blocked = `${unit.id}: still ${what} after ${limit} rounds. Last: ${unit.rounds >= limit ? unit.review : unit.findings}`;
+    // Two budgets of the same size: rounds that fix review findings, and rounds that fix failing
+    // project checks. Once one is spent, an independent consultant decides on each further round.
+    if (unit.status === 'pending' && (unit.rounds >= limit || unit.checks >= limit)) {
+      if (unit.consults < MAX_CONSULTS) {
+        unit.mode = 'consult';
+      } else {
+        unit.status = 'blocked';
+        state.blocked = `${roundsSpent()} No independent decision is left of the ${MAX_CONSULTS} a unit gets.`;
+      }
+    }
   }
   write(state);
   emit(summary(state));

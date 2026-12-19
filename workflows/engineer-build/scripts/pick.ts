@@ -1,6 +1,6 @@
 // Picks the unit this iteration works on: the first pending one whose dependencies are done.
 import { emit } from 'archon:script';
-import { head, nextUnit, read, write } from '../../.shared/build-state.ts';
+import { head, MAX_CONSULTS, nextUnit, read, write } from '../../.shared/build-state.ts';
 
 const state = read();
 const unit = state.blocked ? undefined : nextUnit(state);
@@ -11,7 +11,7 @@ if (!unit && !state.blocked && waiting.length > 0) {
   write(state);
 }
 if (!unit) {
-  emit({ finished: true, unit: '', title: '', mode: 'implement', round: 0, start: '', since: '', findings: '', review: '', serious: '[]', guidance: '' });
+  emit({ finished: true, unit: '', title: '', mode: 'implement', round: 0, start: '', since: '', findings: '', review: '', serious: '[]', guidance: '', can_consult: false });
 } else {
   if (!unit.start_sha) unit.start_sha = head();
   if (!state.token || state.applied.includes(state.token)) state.token = `${unit.id}-${Date.now()}`;
@@ -30,5 +30,7 @@ if (!unit) {
     review: unit.review,
     serious: JSON.stringify(unit.serious ?? []),
     guidance: unit.guidance,
+    // Whether an independent decision is left for the unit, should its implementer get stuck.
+    can_consult: unit.consults < MAX_CONSULTS,
   });
 }
