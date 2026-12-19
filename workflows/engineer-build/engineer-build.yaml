@@ -2,9 +2,9 @@ name: engineer-build
 description: |
   Building block of Engineering; not for a standalone run. Implements the approved plan one unit
   at a time: ce-work for the unit, the project's checks, a revmux review of the unit's commits,
-  then fix rounds, each checked by Codex, until clean, before the next unit starts. A stuck implementer gets
-  an independent Codex decision, recorded in the plan when it changes a requirement. Then
-  ce-simplify-code over the whole change.
+  then fix rounds, each checked by Codex, until clean, before the next unit starts. A stuck
+  implementer, or a unit whose rounds ran out, gets an independent Codex decision, recorded in the
+  plan when it changes a requirement; a unit gets two. Then ce-simplify-code over the whole change.
 
 provider: claude
 
@@ -29,7 +29,8 @@ nodes:
     display: { label: "Units, one at a time" }
     depends_on: [init]
     loop_group:
-      max_iterations: 60
+      # A guard for the whole build; each unit's own limits are in `record`.
+      max_iterations: 100
       # Each unit starts fresh: the findings and decisions it needs are passed in explicitly.
       fresh_context: true
       until_bash: 'f=$record.output.finished; [ "$f" = true ]'
@@ -45,7 +46,7 @@ nodes:
               finished: { type: boolean }
               unit: { type: string }
               title: { type: string }
-              mode: { type: string, enum: [implement, fix, retry] }
+              mode: { type: string, enum: [implement, fix, retry, consult] }
               round: { type: number }
               start: { type: string }
               since: { type: string }
@@ -53,12 +54,13 @@ nodes:
               review: { type: string }
               serious: { type: string }
               guidance: { type: string }
-            required: [finished, unit, title, mode, round, start, since, findings, review, serious, guidance]
+              can_consult: { type: boolean }
+            required: [finished, unit, title, mode, round, start, since, findings, review, serious, guidance, can_consult]
 
         - id: implement
           display: { label: "Implement the unit" }
           depends_on: [pick]
-          when: "$pick.output.finished == 'false'"
+          when: "$pick.output.finished == 'false' && $pick.output.mode != 'consult'"
           command: implement
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
@@ -77,13 +79,15 @@ nodes:
         - id: consult
           display: { label: "Independent decision (Codex)" }
           depends_on: [implement]
-          when: "$implement.output.status != 'complete'"
+          when: "$implement.output.status != 'complete' && $pick.output.can_consult == 'true'"
           command: consult
           provider: codex
           effort: high
           # The consultant changes no file, so a failed attempt of any kind is safe to repeat.
           retry: { max_attempts: 2, on_error: all }
-          output_format:
+          with:
+            situation: "The implementer stopped and reported (JSON): $implement.output"
+          output_format: &decision
             type: object
             additionalProperties: false
             properties:
@@ -91,6 +95,25 @@ nodes:
               guidance: { type: string }
               spec_amendment: { type: string }
             required: [decision, guidance, spec_amendment]
+
+        # The unit's rounds ran out: the same consultant decides whether one more round goes on.
+        # A node of its own, as `implement` is skipped here and a condition cannot read its output.
+        - id: consult-rounds
+          display: { label: "Independent decision on the rounds (Codex)" }
+          depends_on: [pick]
+          when: "$pick.output.mode == 'consult'"
+          command: consult
+          provider: codex
+          effort: high
+          retry: { max_attempts: 2, on_error: all }
+          with:
+            situation: |
+              The unit's fix rounds ran out, and it still has open problems:
+
+              $pick.output.findings
+
+              The serious findings still open, by ID (JSON): $pick.output.serious
+          output_format: *decision
 
         - id: verify
           display: { label: "Project checks" }
@@ -188,7 +211,7 @@ nodes:
 
         - id: record
           display: { label: "Record the round" }
-          depends_on: [pick, implement, consult, verify, review, fix-check]
+          depends_on: [pick, implement, consult, consult-rounds, verify, review, fix-check]
           trigger_rule: none_failed_min_one_success
           script: record
           runtime: bun
@@ -196,6 +219,7 @@ nodes:
             unit: $pick.output.unit
             implemented: { from: $implement.output, if_skipped: null }
             consulted: { from: $consult.output, if_skipped: null }
+            consulted_rounds: { from: $consult-rounds.output, if_skipped: null }
             checked: { from: $verify.output, if_skipped: null }
             reviewed: { from: $review.output, if_skipped: null }
             fix_checked: { from: $fix-check.output, if_skipped: null }

@@ -25,7 +25,7 @@ const state = (artifacts: string) => JSON.parse(readFileSync(join(artifacts, 'bu
 const pick = (artifacts: string) => runScript('engineer-build/scripts/pick.ts', {}, { artifacts, cwd: join(artifacts, '..') }).output;
 const complete = JSON.stringify({ status: 'complete', summary: '', blocker: '', spec_conflict: '' });
 function record(artifacts: string, unit: string, results: Record<string, unknown>) {
-  const inputs: Record<string, string> = { unit, review_rounds: '3', implemented: 'null', consulted: 'null', checked: 'null', reviewed: 'null', fix_checked: 'null' };
+  const inputs: Record<string, string> = { unit, review_rounds: '3', implemented: 'null', consulted: 'null', consulted_rounds: 'null', checked: 'null', reviewed: 'null', fix_checked: 'null' };
   for (const [name, value] of Object.entries(results)) inputs[name] = typeof value === 'string' ? value : JSON.stringify(value);
   return runScript('engineer-build/scripts/record.ts', inputs, { artifacts }).output;
 }
@@ -199,14 +199,94 @@ describe('build loop state', () => {
     expect(state(artifacts).units[0]).toMatchObject({ status: 'done' });
   });
 
-  test('a unit still failing after review_rounds blocks the build', () => {
-    const artifacts = setup();
-    for (let round = 0; round < 3; round += 1) {
+  // Three rounds of a finding that stays open, the first a review and the others checks of the fix.
+  const open = { resolved: [{ id: 'bugs-1', status: 'open', evidence: 'a retry still loses the scroll' }], findings: [] };
+  function spendRounds(artifacts: string) {
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, reviewed: { complete: true, clean: false, report: 'r', serious: JSON.stringify([{ id: 'bugs-1', title: 'Scroll lost' }]) } });
+    for (let round = 2; round <= 3; round += 1) {
       pick(artifacts);
-      record(artifacts, 'U1', { implemented: complete, reviewed: { complete: true, clean: false, report: 'r' } });
+      record(artifacts, 'U1', { implemented: complete, fix_checked: open });
     }
-    expect(state(artifacts).blocked).toContain('U1');
+  }
+  const go = (guidance: string) => ({ decision: 'continue', guidance, spec_amendment: '' });
+
+  test('a unit whose rounds ran out gets an independent decision, not a stop', () => {
+    const artifacts = setup();
+    spendRounds(artifacts);
+    expect(state(artifacts)).toMatchObject({ blocked: '', units: [{ status: 'pending', mode: 'consult', rounds: 3 }, {}] });
+    expect(pick(artifacts)).toMatchObject({ unit: 'U1', mode: 'consult', serious: JSON.stringify([{ id: 'bugs-1', title: 'Scroll lost' }]) });
+  });
+
+  test('a decision to go on gives exactly one more round, checked against the same findings, with its guidance', () => {
+    const artifacts = setup();
+    spendRounds(artifacts);
+    pick(artifacts);
+    record(artifacts, 'U1', { consulted_rounds: go('keep the request until the dataset caught up') });
+    // The history the next decision reads: every round with its report and what stayed open, and the decision.
+    const history = readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8').split('\n');
+    expect(history[0]).toBe('- Round 1: project checks not run; review, r; serious findings open: bugs-1');
+    expect(history[2]).toContain('- Round 3: project checks not run; check of the fix, ');
+    expect(history[2]).toContain('U1-fix-check-3.md; serious findings open: bugs-1');
+    expect(history[3]).toBe('- Decision 1 (the rounds ran out): continue. keep the request until the dataset caught up');
+    const next = pick(artifacts);
+    expect(next).toMatchObject({ mode: 'fix', round: 4, guidance: 'keep the request until the dataset caught up' });
+    expect(String(next?.since)).toMatch(/^[0-9a-f]{40}$/);
+    expect(JSON.parse(String(next?.serious))).toEqual([{ id: 'bugs-1', title: 'Scroll lost' }]);
+    record(artifacts, 'U1', { implemented: complete, fix_checked: open });
+    expect(readFileSync(join(artifacts, 'build', 'U1-fix-check-4.md'), 'utf8')).toContain('OPEN bugs-1');
+    // The round used the guidance; the next round needs a decision of its own.
+    expect(pick(artifacts)).toMatchObject({ mode: 'consult', guidance: '', round: 5 });
+  });
+
+  test('the round a decision gave ends the unit when the check settles the findings', () => {
+    const artifacts = setup();
+    spendRounds(artifacts);
+    pick(artifacts);
+    record(artifacts, 'U1', { consulted_rounds: go('change the predicate') });
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: true, log: '' }, fix_checked: { resolved: [{ id: 'bugs-1', status: 'fixed', evidence: 'one scroll' }], findings: [] } });
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'done', guidance: '' });
+    expect(pick(artifacts)).toMatchObject({ unit: 'U2', mode: 'implement' });
+  });
+
+  test('past the decisions a unit gets, the next round still open stops the build', () => {
+    const artifacts = setup();
+    spendRounds(artifacts);
+    for (let decision = 1; decision <= 2; decision += 1) {
+      pick(artifacts);
+      record(artifacts, 'U1', { consulted_rounds: go(`try ${decision}`) });
+      pick(artifacts);
+      record(artifacts, 'U1', { implemented: complete, fix_checked: open });
+    }
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'blocked', rounds: 5, consults: 2 });
+    expect(state(artifacts).blocked).toContain('U1: its rounds ran out (5 on review findings, 0 on failing project checks). Still open: review findings, ');
+    expect(state(artifacts).blocked).toContain('U1-fix-check-5.md. No independent decision is left');
     expect(pick(artifacts)).toMatchObject({ finished: true });
+  });
+
+  test('a decision to stop when the rounds ran out stops the build with its reason', () => {
+    const artifacts = setup();
+    spendRounds(artifacts);
+    pick(artifacts);
+    record(artifacts, 'U1', { consulted_rounds: { decision: 'stop', guidance: 'the findings contradict R3', spec_amendment: '' } });
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'blocked', consults: 1 });
+    expect(state(artifacts).blocked).toContain('An independent reviewer stopped it: the findings contradict R3');
+  });
+
+  test('failing project checks run out the same way, and a stop names them as what is open', () => {
+    const artifacts = setup();
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: '/1.log' }, reviewed: { complete: true, clean: true, report: '' } });
+    for (let round = 2; round <= 3; round += 1) {
+      pick(artifacts);
+      record(artifacts, 'U1', { implemented: complete, checked: { ran: true, passed: false, log: `/${round}.log` }, fix_checked: { resolved: [], findings: [] } });
+    }
+    expect(readFileSync(join(artifacts, 'build', 'U1-history.md'), 'utf8')).toContain('- Round 3: project checks failed, /3.log; check of the fix, ');
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'pending', mode: 'consult', rounds: 0, checks: 3 });
+    expect(pick(artifacts)).toMatchObject({ mode: 'consult', serious: '[]', findings: "The project's checks failed after this unit. Read the log: /3.log" });
+    record(artifacts, 'U1', { consulted_rounds: { decision: 'stop', guidance: 'the suite needs a database', spec_amendment: '' } });
+    expect(state(artifacts).blocked).toBe("U1: its rounds ran out (0 on review findings, 3 on failing project checks). Still open: The project's checks failed after this unit. Read the log: /3.log. An independent reviewer stopped it: the suite needs a database");
   });
 
   test('a blocked implementer retries with the consultant guidance and records a spec change', () => {
@@ -218,6 +298,20 @@ describe('build loop state', () => {
     });
     expect(pick(artifacts)).toMatchObject({ unit: 'U1', mode: 'retry', guidance: 'use the cache' });
     expect(readFileSync(join(artifacts, 'deviations.md'), 'utf8')).toContain('R2 now reads from the cache');
+  });
+
+  test('a stuck implementer gets no decision once the unit has none left', () => {
+    const artifacts = setup();
+    spendRounds(artifacts);
+    pick(artifacts);
+    record(artifacts, 'U1', { consulted_rounds: go('try 1') });
+    pick(artifacts);
+    record(artifacts, 'U1', { implemented: complete, fix_checked: open });
+    pick(artifacts);
+    record(artifacts, 'U1', { consulted_rounds: go('try 2') });
+    expect(pick(artifacts)).toMatchObject({ mode: 'fix', can_consult: false });
+    record(artifacts, 'U1', { implemented: { status: 'blocked', summary: '', blocker: '', spec_conflict: 'R2 needs an API that is missing' } });
+    expect(state(artifacts).blocked).toBe('U1: R2 needs an API that is missing No independent decision is left of the 2 a unit gets.');
   });
 
   test('the consultant can stop the build', () => {

@@ -5,7 +5,7 @@ research__saved: { adopted: true, reuse: false, research: "" }
 research__research: { kind: feature, size: large, ui: true, enough: false, missing: "scope", summary: "again" }
 research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "again" }
 build__init: { units: 2 }
-pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start: abc123, since: "", findings: "", review: "", serious: "[]", guidance: "A person continued it" }
+pick: { finished: false, unit: U1, title: sidebar, mode: retry, round: 1, start: abc123, since: "", findings: "", review: "", serious: "[]", guidance: "A person continued it", can_consult: true }
 implement: { status: blocked, summary: "", blocker: "A test outside the unit fails on the start commit too", spec_conflict: "" }
 consult: { decision: stop, guidance: "Fix the foreign test first", spec_amendment: "" }
 record: { finished: true, blocked: "U1: A test outside the unit fails on the start commit too", done: 0, total: 2 }
