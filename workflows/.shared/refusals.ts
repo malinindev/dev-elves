@@ -19,7 +19,7 @@ const refusalsFile = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'refuse
  * is not, and neither is a move of only the boundaries between pull requests.
  */
 export function pushedState(base: string): string {
-  const log = execFileSync('git', ['log', '--first-parent', '--reverse', '--format=%T%x1f%B%x1e', `${base}..HEAD`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const log = execFileSync('git', ['log', '--no-show-signature', '--first-parent', '--reverse', '--format=%T%x1f%B%x1e', `${base}..HEAD`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const commits = log.split('\x1e').map(c => c.trim()).filter(Boolean).map(c => c.split('\x1f'));
   const baseTree = execFileSync('git', ['rev-parse', `${base}^{tree}`], { encoding: 'utf8' }).trim();
   const changing = commits.filter(([tree], i) => tree !== (i === 0 ? baseTree : commits[i - 1][0]));

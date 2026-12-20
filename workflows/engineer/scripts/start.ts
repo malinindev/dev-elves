@@ -115,7 +115,7 @@ function unrecordedMoves(group: string, steps: string[], recorder: string): Move
  * Validation and delivery run again from the start: they are one pass each, and the code may have
  * changed since.
  */
-function adopt(note: string) {
+function adopt(note: string, base: string) {
   // Not the earlier run's app processes and ports: those may belong to others by now, or to its
   // apps still running on its code.
   const own = (path: string) => !['app.pids', 'apps.json'].includes(basename(path));
@@ -124,7 +124,7 @@ function adopt(note: string) {
   }
   // A refusal the earlier run saved but did not record (it stopped in between) is recorded now:
   // left as it is, it would stop this run's first delivery as a refusal of its own.
-  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate refused a push of the earlier run.', firstRun().base);
+  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate refused a push of the earlier run.', base);
   // Validation and delivery run again, so only the remarks from before the earlier run's
   // validation stay (a run of a pack before 0.12.1 did not count them: all stay).
   const before = join(adopted, 'check', 'remarks-before');
@@ -212,7 +212,7 @@ if (why) {
   refuse(why);
 } else if (adopted) {
   const note = input('task').trim();
-  adopt(note);
+  adopt(note, first.base);
   // The task the later steps work on is the first run's; this run's input is a note on going on.
   const task = `${first.task || 'The task planned in the document.'}${note ? `\n\nContinued after the run stopped, with this note: ${note}` : ''}`;
   emit({ base: first.base, task, has_spec: false, spec_approved: false, task_key: taskKey, adopted: true });

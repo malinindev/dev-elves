@@ -440,7 +440,7 @@ describe('what a delivery ended with', () => {
     writeJson(join(c.artifacts, 'ship', 'refused.json'), [{ tree: top, refusal: 'old' }]);
     expect(c.run('head').output).toMatchObject({ refused: true });
   });
-  test('what a gate refused is keyed by the commits after the run\'s start, however long the history before it', () => {
+  test('what a gate refused is keyed by the commits after the run\'s start, however long the history before it and whether commits are signed', () => {
     const c = checkout();
     // 300 commits before the run's start, written at once.
     const branch = c.git('symbolic-ref', 'HEAD');
@@ -448,11 +448,17 @@ describe('what a delivery ended with', () => {
     execFileSync('git', ['fast-import', '--quiet'], { cwd: c.dir, input: stream });
     c.git('reset', '-q', '--hard');
     const start = c.git('rev-parse', 'HEAD');
+    // Signed commits, with git log set to print each signature check, which differs per key.
+    const keys = ['one', 'two'].map(name => join(scratch(), name));
+    for (const key of keys) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const allowed = join(scratch(), 'allowed');
+    writeFileSync(allowed, keys.map(key => `t@t ${readFileSync(`${key}.pub`, 'utf8')}`).join(''));
+    for (const [name, value] of [['gpg.format', 'ssh'], ['user.signingkey', `${keys[0]}.pub`], ['commit.gpgsign', 'true'], ['log.showSignature', 'true'], ['gpg.ssh.allowedSignersFile', allowed]]) c.git('config', name, value);
     c.commit('a', 'one');
     const recorder = join(scratch(), 'record.ts');
     writeFileSync(recorder, `import { recordRefusal } from '${join(PACK, '.shared', 'refusals.ts')}';\nrecordRefusal('gate output', '${start}');\n`);
     execFileSync('bun', [recorder], { cwd: c.dir, env: { ...process.env, ARTIFACTS_DIR: c.artifacts } });
-    c.git('commit', '-q', '--allow-empty', '-m', 'nothing');
+    c.git('-c', `user.signingkey=${keys[1]}.pub`, 'commit', '-q', '--allow-empty', '-m', 'nothing');
     expect(c.run('head', { base: start }).output).toMatchObject({ refused: true });
   });
   test('the pull requests an earlier attempt opened stay on record when a later one publishes nothing', () => {
