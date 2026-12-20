@@ -6,11 +6,13 @@
 // tester adds only the files of qa_fixtures and those the plan's scenarios name, copied into
 // `qa/files/`, inside the QA project its browser tool works in. A start that fails is
 // a QA result, not a node failure: what is missing on this machine or in its environment is said,
-// never blamed on the change.
+// never blamed on the change. Each line of qa_users is a lane: up to three testers work at once,
+// each with its own accounts, sessions and MCP config, and start deals the checks out to them.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
-import { loginProblem, MCP_FILE, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, startApps, stopApp, testerServer, writeTestProject } from '../../.shared/qa-app.ts';
+import { laneCount, loginProblem, mcpFile, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, startApps, stopApp, testerServer, writeTestProject } from '../../.shared/qa-app.ts';
+import { planLanes } from '../../.shared/qa-lanes.ts';
 import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
 // The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
@@ -52,8 +54,9 @@ async function start() {
   // none, so no replay runs a continued run's tests against apps it did not start.
   rmSync(join(dir, 'tests'), { recursive: true, force: true });
   rmSync(join(dir, 'results.json'), { force: true });
+  rmSync(join(dir, 'lanes'), { recursive: true, force: true });
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
-  const fail = (problem: string, error: string) => emit({ apps: '', projects: '', scenarios, login: '', users: '', fixtures: '', problem, error });
+  const fail = (problem: string, error: string) => emit({ apps: '', projects: '', scenarios, login: '', users: '', fixtures: '', lanes: 0, problem, error });
   if (!scenarios) return fail('no-scenarios', '');
   const playwright = playwrightDir();
   if (!playwright) return fail('tool-missing', 'playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh');
@@ -79,21 +82,31 @@ async function start() {
     DEADLINE,
   );
   if ('problem' in started) return fail(started.problem, started.error);
-  const second = Boolean(loginTest.trim()) && users.length === 2;
+  const second = Boolean(loginTest.trim()) && users[0]?.length === 2;
   writeTestProject(started.apps, devices.includes('mobile'), loginTest, playwright, second);
   const signedIn = signIn(loginTest, input('users'));
   if (signedIn.error) {
     stopApp();
     return fail('environment', signedIn.error);
   }
-  writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: { playwright: testerServer(dir, signedIn, loginTest, playwright, join(packDir(), '.shared', 'qa-tool-guard.ts')) } }));
+  const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
+  const ids = existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : [];
+  const lanes = laneCount(loginTest, users);
+  planLanes(ids, devices, lanes);
+  const guard = join(packDir(), '.shared', 'qa-tool-guard.ts');
+  signedIn.lanes.forEach((sessions, index) => {
+    const lane = index + 1;
+    writeFileSync(join(dir, 'lanes', String(lane), 'accounts.json'), JSON.stringify(loginTest.trim() ? (users[index] ?? []) : []));
+    writeFileSync(mcpFile(lane), JSON.stringify({ mcpServers: { playwright: testerServer(dir, sessions, loginTest, playwright, guard, lane) } }));
+  });
   emit({
     apps: started.apps.map(app => (started.apps.length === 1 ? app.url : `${app.name}: ${app.url}`)).join('\n'),
     projects: devices.join(','),
     scenarios,
     login: loginTest.trim() ? 'yes' : 'no',
-    users: loginTest.trim() ? (users.length ? users.map((user, i) => `${i ? 'second' : 'first'} user: ${user}`).join('\n') : 'first user only') : '',
+    users: loginTest.trim() ? (second ? 'a first and a second user' : 'a first user only') : '',
     fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${fixtures.files.length} files of qa_fixtures)`] : [])].join('\n'),
+    lanes,
     problem: '',
     error: '',
   });

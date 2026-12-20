@@ -8,7 +8,10 @@ description: |
   model, to prove fixes and to record the videos. qa_login_test signs in once, without a model,
   and every page and test starts from that saved session, so no secret reaches the tester; it
   adds only the files of qa_fixtures and those the scenarios name. When it could carry
-  out no scenario, the environment failed, not the change.
+  out no scenario, the environment failed, not the change. Up to three testers work at once, one
+  per line of qa_users, each session on a group of three checks; the pipeline takes an answer
+  only with what the tester saw and its test, or a block it can prove from the tool's own error,
+  and gives any other check to a new session, three sessions at most.
 
 provider: claude
 
@@ -44,77 +47,168 @@ nodes:
         login: { type: string }
         users: { type: string }
         fixtures: { type: string }
+        lanes: { type: number }
         problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment] }
         error: { type: string }
-      required: [apps, projects, scenarios, login, users, fixtures, problem, error]
+      required: [apps, projects, scenarios, login, users, fixtures, lanes, problem, error]
 
-  - id: qa
+  # The checks go out in small groups, a tester per group in a session of its own, to as many
+  # lanes as qa_users has lines of accounts (three for a guest); the lanes' testers work at once.
+  # The pack takes a result only when it is one and puts the rest back, with why, for another try.
+  - id: testers
     display: { label: "Blind QA" }
     depends_on: [start]
     when: "$start.output.apps != ''"
-    command: qa
-    model: ['@ew-qa', sonnet]
-    settingSources: []
-    allowed_tools: []
-    # What would fake the app's state or read its code, and recording outside the tests.
-    denied_tools:
-      - mcp__playwright__browser_run_code_unsafe
-      - mcp__playwright__browser_evaluate
-      - mcp__playwright__browser_drop
-      - mcp__playwright__browser_route
-      - mcp__playwright__browser_unroute
-      - mcp__playwright__browser_network_state_set
-      - mcp__playwright__browser_set_storage_state
-      - mcp__playwright__browser_cookie_set
-      - mcp__playwright__browser_cookie_delete
-      - mcp__playwright__browser_cookie_clear
-      - mcp__playwright__browser_localstorage_set
-      - mcp__playwright__browser_localstorage_delete
-      - mcp__playwright__browser_localstorage_clear
-      - mcp__playwright__browser_sessionstorage_set
-      - mcp__playwright__browser_sessionstorage_delete
-      - mcp__playwright__browser_sessionstorage_clear
-      - mcp__playwright__browser_annotate
-      - mcp__playwright__browser_start_recording
-      - mcp__playwright__browser_stop_recording
-      - mcp__playwright__browser_start_video
-      - mcp__playwright__browser_stop_video
-      - mcp__playwright__planner_setup_page
-      - mcp__playwright__planner_save_plan
-      - mcp__playwright__planner_submit_plan
-      - mcp__playwright__test_debug
-    mcp: { path: .ew-qa-mcp.json, optional: true }
-    # Archon holds it while a tool call is open; qa-tool-guard ends a call after 5 minutes.
-    idle_timeout: 600000
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        results:
-          type: array
-          items:
+    loop_group:
+      # Groups of three over at most three lanes, each check tried up to three times.
+      max_iterations: 200
+      fresh_context: true
+      until_bash: 'f=$lane-record.output.finished; [ "$f" = true ]'
+      nodes:
+        - id: lane-pick
+          display: { label: "Next groups" }
+          script: lane-pick
+          runtime: bun
+          with:
+            lanes: $start.output.lanes
+          output_format:
             type: object
             additionalProperties: false
             properties:
-              id: { type: string }
-              device: { type: string, enum: [desktop, mobile] }
-              status: { type: string, enum: [pass, fail, blocked] }
-              observed: { type: string }
-              test: { type: string }
-            required: [id, device, status, observed, test]
-        summary: { type: string }
-      required: [results, summary]
+              finished: { type: boolean }
+              has1: { type: boolean }
+              has2: { type: boolean }
+              has3: { type: boolean }
+              work1: { type: string }
+              work2: { type: string }
+              work3: { type: string }
+            required: [finished, has1, has2, has3, work1, work2, work3]
+
+        - id: tester-1
+          display: { label: "Tester, lane 1" }
+          depends_on: [lane-pick]
+          when: "$lane-pick.output.has1 == 'true'"
+          context: fresh
+          command: qa
+          with: { lane: "1", work: $lane-pick.output.work1 }
+          model: &tester-model ['@ew-qa', sonnet]
+          # Small groups end the long session the tester gave up in; high effort keeps it on each
+          # step until the scenario has a result.
+          effort: high
+          settingSources: []
+          allowed_tools: []
+          # What would fake the app's state or read its code, and recording outside the tests.
+          denied_tools: &tester-denied
+          - mcp__playwright__browser_run_code_unsafe
+          - mcp__playwright__browser_evaluate
+          - mcp__playwright__browser_drop
+          - mcp__playwright__browser_route
+          - mcp__playwright__browser_unroute
+          - mcp__playwright__browser_network_state_set
+          - mcp__playwright__browser_set_storage_state
+          - mcp__playwright__browser_cookie_set
+          - mcp__playwright__browser_cookie_delete
+          - mcp__playwright__browser_cookie_clear
+          - mcp__playwright__browser_localstorage_set
+          - mcp__playwright__browser_localstorage_delete
+          - mcp__playwright__browser_localstorage_clear
+          - mcp__playwright__browser_sessionstorage_set
+          - mcp__playwright__browser_sessionstorage_delete
+          - mcp__playwright__browser_sessionstorage_clear
+          - mcp__playwright__browser_annotate
+          - mcp__playwright__browser_start_recording
+          - mcp__playwright__browser_stop_recording
+          - mcp__playwright__browser_start_video
+          - mcp__playwright__browser_stop_video
+          - mcp__playwright__planner_setup_page
+          - mcp__playwright__planner_save_plan
+          - mcp__playwright__planner_submit_plan
+          - mcp__playwright__test_debug
+          mcp: { path: .ew-qa-mcp-1.json, optional: true }
+          # Archon holds it while a tool call is open; qa-tool-guard ends a call after 5 minutes.
+          idle_timeout: 600000
+          # A body step that fails ends the loop, every lane with it: one more try first.
+          retry: &tester-retry { max_attempts: 1, on_error: all }
+          output_format: &tester-answer
+            type: object
+            additionalProperties: false
+            properties:
+              results:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    device: { type: string, enum: [desktop, mobile] }
+                    status: { type: string, enum: [pass, fail, blocked] }
+                    observed: { type: string }
+                    test: { type: string }
+                    blocked_by: { type: string, enum: ["", tool, no-second-user, no-such-file] }
+                    evidence: { type: string }
+                  required: [id, device, status, observed, test, blocked_by, evidence]
+              summary: { type: string }
+            required: [results, summary]
+
+        - id: tester-2
+          display: { label: "Tester, lane 2" }
+          depends_on: [lane-pick]
+          when: "$lane-pick.output.has2 == 'true'"
+          context: fresh
+          command: qa
+          with: { lane: "2", work: $lane-pick.output.work2 }
+          model: *tester-model
+          effort: high
+          settingSources: []
+          allowed_tools: []
+          denied_tools: *tester-denied
+          mcp: { path: .ew-qa-mcp-2.json, optional: true }
+          idle_timeout: 600000
+          retry: *tester-retry
+          output_format: *tester-answer
+
+        - id: tester-3
+          display: { label: "Tester, lane 3" }
+          depends_on: [lane-pick]
+          when: "$lane-pick.output.has3 == 'true'"
+          context: fresh
+          command: qa
+          with: { lane: "3", work: $lane-pick.output.work3 }
+          model: *tester-model
+          effort: high
+          settingSources: []
+          allowed_tools: []
+          denied_tools: *tester-denied
+          mcp: { path: .ew-qa-mcp-3.json, optional: true }
+          idle_timeout: 600000
+          retry: *tester-retry
+          output_format: *tester-answer
+
+        - id: lane-record
+          display: { label: "Take the results" }
+          depends_on: [lane-pick, tester-1, tester-2, tester-3]
+          trigger_rule: all_done
+          script: lane-record
+          runtime: bun
+          with:
+            lanes: $start.output.lanes
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              finished: { type: boolean }
+            required: [finished]
 
   - id: stop
     display: { label: "Stop the app" }
-    depends_on: [start, qa]
+    depends_on: [start, testers]
     trigger_rule: all_done
     script: stop
     runtime: bun
 
   - id: finish
     display: { label: "QA report" }
-    depends_on: [qa, stop]
+    depends_on: [testers, stop]
     trigger_rule: all_done
     script: finish
     runtime: bun

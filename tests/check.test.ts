@@ -262,6 +262,19 @@ describe('the replay of every recorded scenario on the final code', () => {
     const seen = JSON.parse(c.read('qa/test-env.json'));
     expect(seen).toEqual({ auth: expect.stringMatching(/\S/), second: '', email: null });
   });
+  test("each test replays with the accounts of the lane it was recorded in", () => {
+    const c = checkout();
+    writeJson(join(c.qa, 'scenarios.json'), [{ id: 'AE1', criterion: 'R1', main: false, title: 'a' }, { id: 'AE2', criterion: 'R1', main: false, title: 'b' }]);
+    c.recordTest('tests/AE1.spec.ts');
+    c.recordTest('tests/AE2.spec.ts');
+    writeJson(join(c.qa, 'results.json'), [{ ...result('AE1', 'pass'), lane: 1 }, { ...result('AE2', 'pass'), lane: 2 }]);
+    const login = "await page.goto('/sign-in?user=' + process.env.EW_QA_USER);";
+    const settings = { ...c.qaSettings, qa_login_test: login, qa_users: 'ann@example.com\ncat@example.com' };
+    expect(c.run('replay', settings).output).toEqual({ ran: true, passed: true, failed: 0 });
+    expect(c.read('qa/runs.log')).toBe('sign-in ann@example.com\nsign-in cat@example.com\ntests/AE1.spec.ts\ntests/AE2.spec.ts\n');
+    // The last run, lane 2's, had lane 2's session.
+    expect(JSON.parse(c.read('qa/test-env.json')).auth).toEndWith('lane-2.json');
+  });
   test("main scenarios are recorded on video; a failing test leaves a screenshot and a remark; one with no test is said", () => {
     const c = checkout();
     writeJson(join(c.qa, 'scenarios.json'), [{ id: 'AE1', criterion: 'R1', main: true, title: 'a' }, { id: 'AE2', criterion: 'R1', main: false, title: 'b' }, { id: 'AE3', criterion: 'R2', main: true, title: 'c' }]);

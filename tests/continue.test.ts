@@ -438,13 +438,14 @@ describe('the preflight of a run', () => {
     writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');
     // The tester's whole path, walked once: both users signed in, the first fixture added from the
     // QA project, a test written there and replayed; nothing left in the checkout.
-    const users = { ...qa, qa_users: 'qa-owner@example.com, qa-second@example.com' };
+    // Every lane's accounts sign in; the path is walked in the first lane.
+    const users = { ...qa, qa_users: 'qa-owner@example.com, qa-second@example.com\nqa-owner-2@example.com, qa-second-2@example.com' };
     expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, users).output).toEqual({ ready: true });
     const project = join(preflight.dir, 'artifacts', 'qa-runtime', 'tester-check');
     expect(readFileSync(join(project, 'files', 'repo', 'fixtures', 'one.pdf'), 'utf8')).toBe('pdf');
-    expect(readFileSync(join(project, 'runs.log'), 'utf8')).toBe('sign-in qa-owner@example.com\nsign-in qa-second@example.com\ntests/ew-tester-check.spec.ts\n');
+    expect(readFileSync(join(project, 'runs.log'), 'utf8')).toBe('sign-in qa-owner@example.com\nsign-in qa-second@example.com\nsign-in qa-owner-2@example.com\nsign-in qa-second-2@example.com\ntests/ew-tester-check.spec.ts\n');
     expect(readFileSync(join(project, 'tests', 'ew-tester-check.spec.ts'), 'utf8')).toContain('secondPage');
-    expect(JSON.parse(readFileSync(join(project, 'test-env.json'), 'utf8')).second).toEndWith('auth-second.json');
+    expect(JSON.parse(readFileSync(join(project, 'test-env.json'), 'utf8')).second).toEndWith('lane-1-second.json');
     expect(existsSync(join(preflight.dir, 'artifacts', 'qa-runtime', 'apps.json'))).toBe(false);
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: preflight.dir, encoding: 'utf8' }).split('\n').filter(line => line && !/artifacts|bin|claude|fixtures|outside|via-link|etc-link/.test(line))).toEqual([]);
     const denied = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1' }, qa);

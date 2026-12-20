@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runTests, type Settings, signIn, writeTestProject } from '../workflows/.shared/qa-app.ts';
+import { type Answer, type Check, judge, lanesFinished, MAX_ATTEMPTS, pickGroup, planLanes, recordLane } from '../workflows/.shared/qa-lanes.ts';
 import { testerPathProblem } from '../workflows/.shared/qa-tester-check.ts';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -543,31 +544,31 @@ describe('completion events read the stage result, not a step of the same name',
 });
 
 describe('blind QA result', () => {
-  const pass = (id: string, device = 'desktop', test = `tests/${id}.spec.ts`) => ({ id, device, status: 'pass', observed: '', test });
-  function finish(results: unknown[], { ids = ['AE1', 'AE2'], projects = 'desktop', tests = ['AE1', 'AE2'] }: { ids?: string[]; projects?: string; tests?: string[] } = {}) {
+  const pass = (id: string, device = 'desktop', test = `tests/${id}.spec.ts`) => ({ id, device, status: 'pass', observed: '', test, lane: 1 });
+  /** The report of what the lanes kept: `kept` in lane 1, with the testers' summary `s`. */
+  function finish(kept: unknown[], { ids = ['AE1', 'AE2'], projects = 'desktop', tests = ['AE1', 'AE2'] }: { ids?: string[]; projects?: string; tests?: string[] } = {}) {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa', 'tests', 'mobile'), { recursive: true });
+    mkdirSync(join(artifacts, 'qa', 'lanes', '1'), { recursive: true });
     mkdirSync(join(artifacts, 'plan'), { recursive: true });
     writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(ids));
     for (const id of tests) writeFileSync(join(artifacts, 'qa', 'tests', `${id}.spec.ts`), 'test');
-    const listing = outcomes(artifacts, [{ node_id: 'qa__qa', state: 'completed', output: { results, summary: 's' } }]);
-    const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects }, { artifacts, env: { NODE_OUTCOMES_FILE: listing } }).output;
+    writeFileSync(join(artifacts, 'qa', 'lanes', '1', 'results.json'), JSON.stringify(kept));
+    writeFileSync(join(artifacts, 'qa', 'lanes', '1', 'summary.md'), 's\n');
+    const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects }, { artifacts }).output;
     const recorded = () => JSON.parse(readFileSync(join(artifacts, 'qa', 'results.json'), 'utf8'));
     return { output, recorded, report: () => readFileSync(String(output?.report), 'utf8') };
   }
 
-  test('passes when every scenario passed, and lists each check with the test the tester recorded', () => {
+  test('passes when every scenario passed, and lists each check with the test the tester recorded and its lane', () => {
     const { output, recorded } = finish([pass('AE1'), pass('AE2')]);
     expect(output).toMatchObject({ ran: true, passed: true, problem: '' });
     expect(recorded()).toEqual([pass('AE1'), pass('AE2')]);
   });
-  test('a missing or twice-reported scenario is a failure without a test', () => {
-    const { output, recorded } = finish([pass('AE1'), pass('AE1')]);
+  test('a check no lane kept a result for is a failure without a test', () => {
+    const { output, recorded } = finish([pass('AE1')]);
     expect(output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
-    expect(recorded()).toEqual([
-      { id: 'AE1', device: 'desktop', status: 'fail', observed: 'The tester reported this check more than once.', test: '' },
-      { id: 'AE2', device: 'desktop', status: 'fail', observed: 'The tester did not check it.', test: '' },
-    ]);
+    expect(recorded()[1]).toEqual({ id: 'AE2', device: 'desktop', status: 'fail', observed: 'QA stopped before it was checked.', test: '', lane: 1 });
   });
   test('a check whose own test file was not written keeps its status, with no test, and the report says so', () => {
     const { output, recorded, report } = finish([pass('AE1'), pass('AE2')], { tests: ['AE1'] });
@@ -578,7 +579,7 @@ describe('blind QA result', () => {
     expect(finish([pass('AE1'), pass('AE2', 'desktop', 'tests/AE1.spec.ts')]).recorded()[1]).toMatchObject({ id: 'AE2', test: '' });
   });
   test('the scenarios frozen when the plan was extracted are the ones expected; a result of another is left out', () => {
-    const { output, recorded } = finish([pass('AE1'), { id: 'X', device: 'desktop', status: 'fail', observed: '', test: '' }], { ids: ['AE1'] });
+    const { output, recorded } = finish([pass('AE1'), { id: 'X', device: 'desktop', status: 'fail', observed: '', test: '', lane: 1 }], { ids: ['AE1'] });
     expect(output).toMatchObject({ passed: true });
     expect(recorded().map((r: { id: string }) => r.id)).toEqual(['AE1']);
   });
@@ -589,27 +590,119 @@ describe('blind QA result', () => {
     expect(both.output).toMatchObject({ passed: true });
     expect(both.report()).toContain('2 of 2 checks (scenario × project) passed.');
   });
-  test('a round in which the tester carried out no scenario is no QA result: the environment failed', () => {
-    const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account', test: '' });
+  test('a round in which no scenario was carried out is no QA result: the environment failed', () => {
+    const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account', test: '', lane: 1 });
     const all = finish([blocked('AE1'), blocked('AE2')]);
-    // Why, in the tester's words, for the remark of the pull requests.
+    // Why, in the testers' words, for the remark of the pull requests.
     expect(all.output).toMatchObject({ ran: false, passed: false, problem: 'environment', reason: 's' });
     expect(all.report()).toContain('QA could not carry out any scenario in this environment');
     expect(finish([blocked('AE1'), pass('AE2')]).output).toMatchObject({ ran: true, passed: false, problem: 'failed', reason: '' });
-    // An answer that checked nothing, or only scenarios the plan does not have, carried out none either.
-    expect(finish([]).output).toMatchObject({ ran: false, problem: 'environment' });
     expect(finish([blocked('AE1')]).output).toMatchObject({ ran: false, problem: 'environment' });
-    expect(finish([{ id: 'X', device: 'desktop', status: 'fail', observed: '', test: '' }]).output).toMatchObject({ ran: false, problem: 'environment' });
+    expect(finish([{ id: 'X', device: 'desktop', status: 'fail', observed: '', test: '', lane: 1 }]).output).toMatchObject({ ran: false, problem: 'environment' });
   });
-  test('a start that failed, or no answer, is said in the report', () => {
+  test('a start that failed, or no result, is said in the report', () => {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    const env = { NODE_OUTCOMES_FILE: outcomes(artifacts, [{ node_id: 'qa__qa', state: 'failed' }]) };
-    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '' }, { artifacts, env }).output;
+    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '' }, { artifacts }).output;
     // The start's error, which may end with the app's or the seed's log, stays in the report, out of the remarks.
     expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing', reason: '' });
     expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: tool-missing. playwright-mcp is not installed');
-    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop' }, { artifacts, env }).output).toMatchObject({ ran: false, problem: 'incomplete' });
+    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop' }, { artifacts }).output).toMatchObject({ ran: false, problem: 'incomplete' });
+  });
+});
+
+describe('blind QA lanes', () => {
+  const qa = () => {
+    const dir = join(scratch(), 'qa');
+    mkdirSync(join(dir, 'tests'), { recursive: true });
+    return dir;
+  };
+  const answer = (id: string, status: string, extra: Partial<Answer> = {}): Answer => ({ id, device: 'desktop', status: status as Answer['status'], observed: 'seen', test: `tests/${id}.spec.ts`, blocked_by: '', evidence: '', ...extra });
+  const lane = (dir: string, n: number, file: string) => JSON.parse(readFileSync(join(dir, 'lanes', String(n), file), 'utf8'));
+
+  test('the checks are dealt out in groups of three on one project, in turn to each lane', () => {
+    const dir = qa();
+    planLanes(['AE1', 'AE2', 'AE3', 'AE4', 'AE5', 'AE6', 'AE7'], ['desktop', 'mobile'], 2, dir);
+    const ids = (n: number) => lane(dir, n, 'queue.json').map((c: Check) => `${c.id}/${c.device[0]}`);
+    expect(ids(1)).toEqual(['AE1/d', 'AE2/d', 'AE3/d', 'AE7/d', 'AE4/m', 'AE5/m', 'AE6/m']);
+    expect(ids(2)).toEqual(['AE4/d', 'AE5/d', 'AE6/d', 'AE1/m', 'AE2/m', 'AE3/m', 'AE7/m']);
+    // A group is at most three checks, all on one project.
+    expect(pickGroup(1, dir).map(c => c.id)).toEqual(['AE1', 'AE2', 'AE3']);
+    expect(pickGroup(1, dir).map(c => `${c.id}/${c.device}`)).toEqual(['AE7/desktop']);
+    expect(pickGroup(1, dir).map(c => `${c.id}/${c.device}`)).toEqual(['AE4/mobile', 'AE5/mobile', 'AE6/mobile']);
+    expect(pickGroup(1, dir)).toEqual([]);
+    expect(lanesFinished(2, dir)).toBe(false);
+  });
+
+  test("a result is taken only when it is one; blocked needs a cause the pack can confirm", () => {
+    const check: Check = { id: 'AE1', device: 'desktop', attempt: 1, note: '' };
+    const written = () => true;
+    const error = [{ at: 1, tool: 'generator_setup_page', text: 'Error: seed file failed:\n  page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/' }];
+    expect(judge(check, [answer('AE1', 'pass')], [], true, written)).toEqual({ result: { id: 'AE1', device: 'desktop', status: 'pass', observed: 'seen', test: 'tests/AE1.spec.ts' } });
+    expect(judge(check, [], [], true, written)).toEqual({ retry: 'The tester did not check it.' });
+    expect(judge(check, [answer('AE1', 'pass'), answer('AE1', 'fail')], [], true, written)).toEqual({ retry: 'The tester reported it more than once.' });
+    expect(judge(check, [answer('AE1', 'fail', { observed: ' ' })], [], true, written)).toMatchObject({ retry: expect.stringContaining('without what the tester saw') });
+    // Blocked for time, or for a second user the lane has, goes back.
+    const excuse = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Not enough time to set up shared data' });
+    expect(judge(check, [excuse], error, true, written)).toMatchObject({ retry: expect.stringContaining('no error answer of the browser tool') });
+    expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'no-second-user' })], [], true, written)).toMatchObject({ retry: expect.stringContaining('this lane has one') });
+    // What the tool answered, even reflowed, confirms it; so does a second user the lane lacks, or a kind of file.
+    const quoted = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'page.goto: net::ERR_CONNECTION_REFUSED   at http://localhost:3000/' });
+    expect(judge(check, [quoted], error, true, written)).toMatchObject({ result: { status: 'blocked', test: '' } });
+    expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'no-second-user' })], [], false, written)).toMatchObject({ result: { status: 'blocked' } });
+    expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'no-such-file', evidence: 'a scanned PDF' })], [], true, written)).toMatchObject({ result: { status: 'blocked' } });
+    // A pass or fail without its test is tried again; on the last attempt it is taken as it is.
+    expect(judge(check, [answer('AE1', 'pass')], [], true, () => false)).toMatchObject({ retry: expect.stringContaining('was not written') });
+    expect(judge({ ...check, attempt: MAX_ATTEMPTS }, [answer('AE1', 'pass')], [], true, () => false)).toEqual({ result: { id: 'AE1', device: 'desktop', status: 'pass', observed: 'seen', test: '' } });
+  });
+
+  test('a check without a result goes back to its lane with why, and after the last attempt stands as unchecked', () => {
+    const dir = qa();
+    planLanes(['AE1', 'AE2'], ['desktop'], 1, dir);
+    pickGroup(1, dir, 1000);
+    writeFileSync(join(dir, 'tests', 'AE1.spec.ts'), 'test');
+    // Errors of an earlier session do not count.
+    writeFileSync(join(dir, 'lanes', '1', 'tool-errors.jsonl'), `${JSON.stringify({ at: 500, tool: 'browser_navigate', text: 'Error: page crashed while loading' })}\n`);
+    recordLane(1, { results: [answer('AE1', 'pass'), answer('AE2', 'blocked', { blocked_by: 'tool', evidence: 'page crashed while loading' })], summary: 'one' }, false, dir);
+    expect(lane(dir, 1, 'results.json')).toEqual([{ id: 'AE1', device: 'desktop', status: 'pass', observed: 'seen', test: 'tests/AE1.spec.ts', lane: 1 }]);
+    expect(lane(dir, 1, 'queue.json')).toEqual([{ id: 'AE2', device: 'desktop', attempt: 2, note: expect.stringContaining('page crashed while loading') }]);
+    expect(lanesFinished(1, dir)).toBe(false);
+    for (const attempt of [2, 3]) {
+      expect(pickGroup(1, dir)).toEqual([expect.objectContaining({ id: 'AE2', attempt })]);
+      recordLane(1, null, false, dir);
+    }
+    expect(lanesFinished(1, dir)).toBe(true);
+    expect(lane(dir, 1, 'results.json')[1]).toEqual({ id: 'AE2', device: 'desktop', status: 'blocked', observed: `Not checked: after ${MAX_ATTEMPTS} sessions QA had no result it could take. The last: The tester stopped without an answer.`, test: '', lane: 1 });
+    expect(readFileSync(join(dir, 'lanes', '1', 'summary.md'), 'utf8')).toBe('one\n\n');
+  });
+
+  test("the steps give each lane's tester its group, and take what it answered from the run's record", () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const dir = join(artifacts, 'qa');
+    mkdirSync(join(dir, 'tests'), { recursive: true });
+    writeFileSync(join(dir, 'scenarios.md'), '## AE1: share a file\n\nShare it with the second user.\n\n## AE2: rename\n\nRename it.\n');
+    planLanes(['AE1', 'AE2'], ['desktop'], 2, dir);
+    writeFileSync(join(dir, 'lanes', '1', 'accounts.json'), JSON.stringify(['ann@example.com', 'bob@example.com']));
+    writeFileSync(join(dir, 'lanes', '2', 'accounts.json'), JSON.stringify(['cat@example.com', 'dan@example.com']));
+    const picked = runScript('engineer-qa/scripts/lane-pick.ts', { lanes: '2' }, { artifacts }).output;
+    expect(picked).toMatchObject({ finished: false, has1: true, has2: false, has3: false, work2: '', work3: '' });
+    expect(picked?.work1).toContain('Project: desktop');
+    expect(picked?.work1).toContain('second user: bob@example.com');
+    expect(picked?.work1).toContain('## AE1: share a file\n\nShare it with the second user.');
+    expect(picked?.work1).toContain('Its test: `tests/AE2.spec.ts`.');
+    expect(picked?.work1).not.toContain('cat@example.com');
+    writeFileSync(join(dir, 'tests', 'AE1.spec.ts'), 'test');
+    const tester = (iteration: number, output?: unknown) => ({ node_id: 'qa__testers.tester-1', state: output ? 'completed' : 'failed', output, loop_group_path: [{ groupId: 'qa__testers', iteration }] });
+    // An earlier round's answer is not this one's: the tester that failed now gave none.
+    const listing = outcomes(artifacts, [tester(1, { results: [answer('AE1', 'pass'), answer('AE2', 'pass')], summary: 'old' }), tester(2)]);
+    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2' }, { artifacts, env: { NODE_OUTCOMES_FILE: listing } }).output).toEqual({ finished: false });
+    expect(lane(dir, 1, 'queue.json').map((c: Check) => c.note)).toEqual(['The tester stopped without an answer.', 'The tester stopped without an answer.']);
+    // An earlier answer for a check put back is no answer to its next try.
+    expect(runScript('engineer-qa/scripts/lane-pick.ts', { lanes: '2' }, { artifacts }).output?.work1).toContain("An earlier tester's answer for it was not taken: The tester stopped without an answer.");
+    const now = outcomes(artifacts, [tester(3, { results: [answer('AE1', 'pass'), answer('AE2', 'fail')], summary: 'new' })]);
+    writeFileSync(join(dir, 'tests', 'AE2.spec.ts'), 'test');
+    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2' }, { artifacts, env: { NODE_OUTCOMES_FILE: now } }).output).toEqual({ finished: true });
+    expect(lane(dir, 1, 'results.json').map((r: { id: string; status: string; test: string }) => `${r.id} ${r.status} ${r.test}`)).toEqual(['AE1 pass tests/AE1.spec.ts', 'AE2 fail tests/AE2.spec.ts']);
   });
 });
 
@@ -658,7 +751,7 @@ console.log(server.port);
     process.env.ARTIFACTS_DIR = dir;
     try {
       writeTestProject([{ name: 'app', url: `http://localhost:${port}` }], false, login, String(real), true);
-      const { error, ...sessions } = signIn(login, 'ann, bob');
+      const { error, lanes: [sessions] } = signIn(login, 'ann, bob');
       expect(error).toBe('');
       const timed = (slow: boolean) => `import { test, expect } from 'ew-qa';
 ${slow ? 'test.use({ slowNetwork: true });' : ''}
@@ -738,7 +831,8 @@ describe("the tester's browser tool has a limit per call", () => {
     const bin = join(dir, 'bin');
     fakePlaywright(bin);
     // The client offers its own working folder; the guard gives the server the QA project instead.
-    const client = mcpClient([process.execPath, guard, '1000', dir, 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], scratch());
+    const log = join(dir, 'tool-errors.jsonl');
+    const client = mcpClient([process.execPath, guard, '1000', dir, log, 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], scratch());
     await client.open();
     const first = await client.call('browser_click', { target: 'button' });
     expect(first.error).toBe(false);
@@ -746,12 +840,19 @@ describe("the tester's browser tool has a limit per call", () => {
     const hung = await client.call('browser_click', { target: 'hang' });
     expect(Date.now() - started).toBeLessThan(5000);
     expect(hung).toMatchObject({ error: true, text: expect.stringContaining('did not answer within 1 s') });
+    // Every error answer the tester got is logged, with its tool; an answer that is no error is not.
+    const logged = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(logged()).toEqual([{ at: expect.any(Number), tool: 'browser_click', text: hung.text }]);
     // Another server, given the tester's handshake: it asks for the workspace and takes files from it.
     const again = await client.call('browser_click', { target: 'button' });
     expect(again.error).toBe(false);
     expect(again.text).not.toBe(first.text);
     writeFileSync(join(dir, 'in.pdf'), 'pdf');
     expect(await client.call('browser_file_upload', { paths: [join(dir, 'in.pdf')] })).toEqual({ error: false, text: 'uploaded' });
+    const missing = await client.call('generator_setup_page', { plan: 'p', seedFile: 'tests/none.spec.ts' });
+    expect(missing).toEqual({ error: true, text: 'Error: seed file not found: tests/none.spec.ts' });
+    expect(logged().at(-1)).toEqual({ at: expect.any(Number), tool: 'generator_setup_page', text: missing.text });
+    expect(logged()).toHaveLength(2);
     // A call the tester cancels holds no limit: the server it moved on with is not ended.
     const given = client.call('browser_click', { target: 'hang' });
     client.cancel();
@@ -772,13 +873,14 @@ describe("the tester's browser tool has a limit per call", () => {
     process.env.ARTIFACTS_DIR = dir;
     try {
       writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
-      const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
+      const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), join(dir, 'errors.jsonl'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
       await client.open();
       expect((await client.call('generator_setup_page', { plan: 'Save.' })).error).toBe(false);
       const started = Date.now();
       const click = await client.call('browser_click', { element: 'Save', target: '#under' });
       expect(Date.now() - started).toBeLessThan(30_000);
       expect(click).toMatchObject({ error: true, text: expect.stringContaining('intercepts pointer events') });
+      expect(readFileSync(join(dir, 'errors.jsonl'), 'utf8')).toContain('intercepts pointer events');
       await client.close();
     } finally {
       process.env.ARTIFACTS_DIR = artifacts;
@@ -789,7 +891,7 @@ describe("the tester's browser tool has a limit per call", () => {
 
 describe('blind QA start', () => {
   const login = "await page.goto('/login');\nawait page.fill('#email', process.env.QA_EMAIL);\nawait page.fill('#password', process.env.QA_PASSWORD);";
-  function start(inputs: Record<string, string>, { env = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles = [], mobile, playwright = true }: { env?: Record<string, string>; scenarios?: string; scenarioFiles?: unknown[]; mobile?: boolean; playwright?: boolean } = {}) {
+  function start(inputs: Record<string, string>, { env = {}, scenarios = '## AE1: a\n\nsteps\n', ids = ['AE1'], scenarioFiles = [], mobile, playwright = true }: { env?: Record<string, string>; scenarios?: string; ids?: string[]; scenarioFiles?: unknown[]; mobile?: boolean; playwright?: boolean } = {}) {
     const dir = scratch();
     execFileSync('git', ['init', '-q'], { cwd: dir });
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
@@ -797,6 +899,8 @@ describe('blind QA start', () => {
     const artifacts = join(dir, 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     if (scenarios) writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(ids));
     if (mobile !== undefined) writeFileSync(join(artifacts, 'qa', 'mobile'), String(mobile));
     if (scenarioFiles.length) writeFileSync(join(artifacts, 'qa', 'scenario-files.json'), JSON.stringify(scenarioFiles));
     mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
@@ -831,54 +935,73 @@ describe('blind QA start', () => {
     // An action or a page load that never completes fails the step instead of holding the tester.
     expect(config).toContain('actionTimeout: 10000,');
     expect(config).toContain('navigationTimeout: 30000,');
-    const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
+    // One tester: qa_login_test signs in one account, which lanes could not share.
+    expect(result.output?.lanes).toBe(1);
+    expect(existsSync(join(result.dir, '.ew-qa-mcp-2.json'))).toBe(false);
+    const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp-1.json'), 'utf8')).mcpServers.playwright;
     // Behind the guard that ends a call over its limit.
     expect(server.command).toBe(process.execPath);
-    // The guard gives the QA project as the workspace, where the tests and the tester's files are.
-    expect(server.args.slice(0, 5)).toEqual([join(PACK, '.shared', 'qa-tool-guard.ts'), '300000', qa, 'sh', '-c']);
-    const [cwd, env, ...rest] = server.args.slice(7);
+    // The guard gives the QA project as the workspace, where the tests and the tester's files are,
+    // and logs the lane's error answers.
+    expect(server.args.slice(0, 6)).toEqual([join(PACK, '.shared', 'qa-tool-guard.ts'), '300000', qa, join(qa, 'lanes', '1', 'tool-errors.jsonl'), 'sh', '-c']);
+    const [cwd, env, ...rest] = server.args.slice(8);
     const auth = rest[4].replace(/^EW_QA_AUTH=/, '');
-    expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'EW_QA_AUTH_SECOND=', 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
+    expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'EW_QA_AUTH_SECOND=', 'EW_QA_OUT=./tester-results/lane-1', 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
     // The session is outside the artifacts, where neither an upload nor a copy of the run reaches it.
     expect(auth.startsWith(result.artifacts)).toBe(false);
     expect(statSync(join(auth, '..')).mode & 0o777).toBe(0o700);
     expect(JSON.parse(readFileSync(auth, 'utf8')).cookies[0].value).toBe('qa@example.com');
     // What the server runs gets the session and not the secrets it inherits.
-    const seen = execFileSync('sh', [...server.args.slice(4, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
+    const seen = execFileSync('sh', [...server.args.slice(5, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
     expect(seen).toBe(`${auth}|unset`);
     expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
     result.stop();
     expect(existsSync(auth)).toBe(false);
-    expect(existsSync(join(result.dir, '.ew-qa-mcp.json'))).toBe(false);
+    expect(existsSync(join(result.dir, '.ew-qa-mcp-1.json'))).toBe(false);
   });
   test('a sign-in that fails is the environment, said without its secrets', () => {
     const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'hunter22', QA_FAIL_SIGN_IN: '1' } });
     expect(result.output).toMatchObject({ problem: 'environment' });
     expect(String(result.output?.error)).toStartWith('qa_login_test did not sign in (exit 1): the sign-in page rejected [secret] with [secret]');
-    expect(existsSync(join(result.dir, '.ew-qa-mcp.json'))).toBe(false);
+    expect(existsSync(join(result.dir, '.ew-qa-mcp-1.json'))).toBe(false);
   });
-  test('the accounts of qa_users each sign in, through EW_QA_USER, which is no secret; the tester knows them', () => {
+  test('the accounts of qa_users each sign in, through EW_QA_USER, which is no secret; a line of them is a lane of its own', () => {
     const users = "await page.goto('/sign-in?user=' + process.env.EW_QA_USER);";
-    const result = start({ login_test: users, users: 'qa-owner@example.com, qa-second@example.com' });
-    expect(result.output).toMatchObject({ problem: '', users: 'first user: qa-owner@example.com\nsecond user: qa-second@example.com' });
+    const result = start({ login_test: users, users: 'ann@example.com, bob@example.com\ncat@example.com, dan@example.com' }, { scenarios: '## AE1: a\n\ns\n\n## AE2: b\n\ns\n\n## AE3: c\n\ns\n\n## AE4: d\n\ns\n', ids: ['AE1', 'AE2', 'AE3', 'AE4'] });
+    expect(result.output).toMatchObject({ problem: '', users: 'a first and a second user', lanes: 2 });
     const qa = join(result.artifacts, 'qa');
-    expect(readFileSync(join(qa, 'runs.log'), 'utf8')).toBe('sign-in qa-owner@example.com\nsign-in qa-second@example.com\n');
+    expect(readFileSync(join(qa, 'runs.log'), 'utf8')).toBe('sign-in ann@example.com\nsign-in bob@example.com\nsign-in cat@example.com\nsign-in dan@example.com\n');
     expect(readFileSync(join(qa, 'tests', 'seed-second-user.spec.ts'), 'utf8')).toContain('EW_QA_AUTH_SECOND');
     expect(readFileSync(join(qa, 'tests', 'seed-slow-network.spec.ts'), 'utf8')).toContain('slowNetwork: true');
-    const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
-    expect(server.args.find((arg: string) => arg.startsWith('EW_QA_AUTH_SECOND='))).toEndWith('auth-second.json');
+    // Each lane's tester works with its own accounts, on the checks dealt to it.
+    for (const [lane, first, second] of [[1, 'ann', 'bob'], [2, 'cat', 'dan']] as const) {
+      const server = JSON.parse(readFileSync(join(result.dir, `.ew-qa-mcp-${lane}.json`), 'utf8')).mcpServers.playwright;
+      const env = (name: string) => server.args.find((arg: string) => arg.startsWith(`${name}=`)).slice(name.length + 1);
+      expect(JSON.parse(readFileSync(env('EW_QA_AUTH'), 'utf8')).cookies[0].value).toBe(`${first}@example.com`);
+      expect(JSON.parse(readFileSync(env('EW_QA_AUTH_SECOND'), 'utf8')).cookies[0].value).toBe(`${second}@example.com`);
+      expect(env('EW_QA_OUT')).toBe(`./tester-results/lane-${lane}`);
+      expect(JSON.parse(readFileSync(join(qa, 'lanes', String(lane), 'accounts.json'), 'utf8'))).toEqual([`${first}@example.com`, `${second}@example.com`]);
+    }
+    expect(JSON.parse(readFileSync(join(qa, 'lanes', '2', 'queue.json'), 'utf8')).map((c: { id: string }) => c.id)).toEqual(['AE4']);
+    expect(existsSync(join(result.dir, '.ew-qa-mcp-3.json'))).toBe(false);
     result.stop();
     // One account, or none: no second user, and no page of one.
     const one = start({ login_test: users, users: 'qa-owner@example.com' });
-    expect(one.output).toMatchObject({ problem: '', users: 'first user: qa-owner@example.com' });
+    expect(one.output).toMatchObject({ problem: '', users: 'a first user only', lanes: 1 });
     expect(existsSync(join(one.artifacts, 'qa', 'tests', 'seed-second-user.spec.ts'))).toBe(false);
     one.stop();
-    expect(start({ login_test: users, users: 'a, b, c' }).output).toMatchObject({ problem: 'not-configured', error: expect.stringContaining('two at most') });
+    for (const [listed, error] of [
+      ['a, b, c', 'names 3 accounts on a line'],
+      ['a\nb\nc\nd', 'QA runs 3 testers at most'],
+      ['a, b\nc', 'the same number of accounts'],
+      ['a, b\nb, c', 'names an account twice'],
+    ]) expect(start({ login_test: users, users: listed }).output).toMatchObject({ problem: 'not-configured', error: expect.stringContaining(error) });
   });
-  test('with no sign-in the tester is a guest', () => {
+  test('with no sign-in the testers are guests, three at once, as they share no account', () => {
     const result = start({});
-    expect(result.output).toMatchObject({ problem: '', login: 'no' });
+    expect(result.output).toMatchObject({ problem: '', login: 'no', lanes: 3 });
     expect(existsSync(join(result.artifacts, 'qa', 'runs.log'))).toBe(false);
+    for (const lane of [1, 2, 3]) expect(JSON.parse(readFileSync(join(result.dir, `.ew-qa-mcp-${lane}.json`), 'utf8')).mcpServers.playwright.args).toContain('EW_QA_AUTH=');
     result.stop();
   });
   test('the tester has copies of the fixture files, made before the seed runs', () => {
@@ -888,7 +1011,7 @@ describe('blind QA start', () => {
     const files = join(result.artifacts, 'qa', 'files');
     expect(result.output).toMatchObject({ problem: '', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
     expect(readFileSync(join(files, 'repo', 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
-    expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: result.dir, encoding: 'utf8' }).split('\n').filter(line => line && !line.includes('fixtures/') && !line.includes('bin/') && !line.includes('artifacts/') && !line.includes('.ew-qa-mcp.json'))).toEqual([]);
+    expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: result.dir, encoding: 'utf8' }).split('\n').filter(line => line && !line.includes('fixtures/') && !line.includes('bin/') && !line.includes('artifacts/') && !line.includes('.ew-qa-mcp-'))).toEqual([]);
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
     expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('done\n');
     result.stop();

@@ -1,17 +1,26 @@
 // Stands between the QA tester and its browser server (Playwright's test MCP server) and gives
-// every tool call a limit: `bun qa-tool-guard.ts <limit-ms> <root> <server command...>`. A call over it
+// every tool call a limit: `bun qa-tool-guard.ts <limit-ms> <root> <log> <server command...>`. A call over it
 // is answered with an error the tester reads, and the server, which may be stuck in it, is ended
 // and started again on the next call, with the tester's own handshake. Archon holds a step's idle
 // limit while a tool call is open, so without this one hung call holds the whole run. The guard
 // also answers the server's question for the workspace itself, with `root`, the QA project: the
 // server writes tests and reads the files the tester adds only inside it, and the tester's client
-// would give its own working folder, the checkout, where neither is.
+// would give its own working folder, the checkout, where neither is. Every error answer the tester
+// gets is appended to `log`, a JSON line each, so the pack can tell a scenario blocked by its tool
+// from one the tester left.
 import { type ChildProcess, spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-type Message = { id?: string | number; method?: string; params?: { requestId?: string | number }; result?: unknown; error?: unknown };
+type Message = {
+  id?: string | number;
+  method?: string;
+  params?: { requestId?: string | number; name?: string };
+  result?: { isError?: boolean; content?: { text?: string }[] };
+  error?: { message?: string };
+};
 
-const [limit, root, ...command] = process.argv.slice(2);
+const [limit, root, log, ...command] = process.argv.slice(2);
 const LIMIT_MS = Number(limit);
 const INIT_ID = 'ew-qa-guard-init';
 
@@ -21,6 +30,8 @@ let initialize: Message | undefined;
 let initialized: Message | undefined;
 /** Calls waiting for the server, by their id. */
 const open = new Map<string | number, ReturnType<typeof setTimeout>>();
+/** The tool of each call the tester made, by its id, for the log of error answers. */
+const tools = new Map<string | number, string>();
 /** Calls already answered by the guard, whose late answer from the server is dropped. */
 const answered = new Set<string | number>();
 /** What the tester sent while a restarted server was not ready yet. */
@@ -34,11 +45,26 @@ const parse = (line: string): Message => {
   }
 };
 const toTester = (message: Message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+/** Notes an answer to a tool call: an error one goes to the log. */
+const noteAnswer = (id: string | number, message: Message) => {
+  const tool = tools.get(id);
+  tools.delete(id);
+  if (!tool || !log || !(message.error || message.result?.isError)) return;
+  const text = message.error?.message ?? (message.result?.content ?? []).map(part => part.text ?? '').join('\n');
+  try {
+    appendFileSync(log, `${JSON.stringify({ at: Date.now(), tool, text })}\n`);
+  } catch (error) {
+    // The tester still gets its answer; only the pack's check of a blocked scenario loses it.
+    process.stderr.write(`qa-tool-guard: could not log an error answer: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+};
 const failCall = (id: string | number, text: string) => {
   clearTimeout(open.get(id));
   open.delete(id);
   answered.add(id);
-  toTester({ id, result: { content: [{ type: 'text', text }], isError: true } });
+  const message = { id, result: { content: [{ type: 'text', text }], isError: true } };
+  noteAnswer(id, message);
+  toTester(message);
 };
 
 function lines(stream: NodeJS.ReadableStream, each: (line: string) => void) {
@@ -101,6 +127,7 @@ function startServer(restart: boolean) {
       if (answered.delete(message.id)) return;
       clearTimeout(open.get(message.id));
       open.delete(message.id);
+      noteAnswer(message.id, message);
     }
     process.stdout.write(`${line}\n`);
   });
@@ -129,10 +156,12 @@ lines(process.stdin, line => {
   if (cancelled !== undefined && open.has(cancelled)) {
     clearTimeout(open.get(cancelled));
     open.delete(cancelled);
+    tools.delete(cancelled);
     answered.add(cancelled);
   }
   if (message.method === 'tools/call' && message.id !== undefined) {
     const id = message.id;
+    tools.set(id, message.params?.name ?? '');
     open.set(
       id,
       setTimeout(() => {
