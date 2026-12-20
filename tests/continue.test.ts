@@ -110,10 +110,10 @@ describe('a run that goes on from an earlier one', () => {
     expect(readFileSync(join(run.artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# Plan\n');
     const state = run.state();
     expect(Object.keys(state)).not.toContain('blocked');
-    expect(state.units[0]).toMatchObject({ status: 'pending', mode: 'retry', attempts: 0, consults: 0, start_sha: run.base });
+    expect(state.units[0]).toMatchObject({ status: 'pending', start_sha: run.base });
     expect(state.units[0].guidance).toContain('The earlier run stopped here: U1: still failing project checks');
     expect(state.units[0].guidance).toContain('A person continued the run with this note: The failing test is not ours');
-    expect(state.units[1]).toMatchObject({ status: 'pending', mode: 'implement', guidance: '' });
+    expect(state.units[1]).toMatchObject({ status: 'pending', start_sha: null, guidance: '' });
   });
 
   test('finished units are never reopened: a done build goes on to validation, which reads the note', () => {
@@ -320,7 +320,7 @@ describe('the preflight of a run', () => {
     mkdirSync(join(dir, 'claude'));
     const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
     fakePlaywright(bin);
-    const settings = { commit_checks: '', final_checks: '', publish_gates: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_fixtures: '' };
+    const settings = { commit_checks: '', final_checks: '', publish_gates: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_fixtures: '', verify_command: '', integration_command: '', qa_login: '' };
     const run = (commitChecks: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
       runScript('engineer/scripts/preflight.ts', { ...settings, commit_checks: commitChecks, ...inputs }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
     return Object.assign(run, { dir });
@@ -350,6 +350,16 @@ describe('the preflight of a run', () => {
     expect(broken.output).toBeNull();
     expect(broken.stderr).toContain('The check command fails on the commit the run starts from: `pnpm-that-does-not-exist lint`');
     expect(preflight('true', {}, { final_checks: 'final-that-does-not-exist' }).stderr).toContain('`final-that-does-not-exist`');
+  });
+
+  test('a key 0.12.0 retired refuses the run while its replacement is empty', () => {
+    const preflight = machine();
+    const refused = preflight('', {}, { verify_command: 'pnpm lint', qa_login: 'QA_EMAIL' });
+    expect(refused.output).toBeNull();
+    expect(refused.stderr).toContain('verify_command is set but does nothing since 0.12.0, and commit_checks, which replaced it, is empty: run /setup-repo, which moves it.');
+    expect(refused.stderr).toContain('qa_login is set but does nothing since 0.12.0, and qa_login_test');
+    expect(refused.stderr).not.toContain('integration_command');
+    expect(preflight('true', {}, { verify_command: 'pnpm lint', integration_command: 'pnpm test', final_checks: 'true' }).output).toEqual({ ready: true });
   });
 
   test('a gate on the push the settings do not name refuses a new run; a continued run is warned', () => {

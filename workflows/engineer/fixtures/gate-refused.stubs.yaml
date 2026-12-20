@@ -4,7 +4,8 @@ preflight: { ready: true }
 start: { base: abc123, task: "Fix the rounding", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: false }
 plan__plan: { status: planned, reason: "" }
 round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: "[]", round: 1, last: false }
-decide: { fix: false, done: true, blocking: 0 }
+decide: { fix: false, done: true }
+revised: { done: true }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], mobile: false, slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, ui: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
@@ -16,9 +17,9 @@ build__result: { status: done, summary: "1 units built. Review loops: whole chan
 check__context: { ui: false }
 check__requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
 check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
-check__place: { moved: false, status: nothing, findings: "" }
+place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999 }
+head: { sha: abc999, refused: false }
 ship__publish: { status: refused, pr_urls: [], single_fallback: false, note: "The pre-push hook refused the push." }
 ship__result: { status: refused, pr_urls: [], moved: false, problem: "/a/ship/refusal-1.md", note: "The pre-push hook refused the push.", residuals: "" }
 delivered: { done: true, fix: "", outcome: not-published }

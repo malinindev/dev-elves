@@ -3,8 +3,8 @@
 // exactly what to fix. Every tool is called the way the run calls it: the check commands and
 // `claude` through `bash -c`, not a login shell, which could put another `claude` first on PATH.
 // It also finds the gates a push passes (git hooks, Claude Code and Codex hooks), which the
-// settings must name once /setup-repo folded their checks into integration_command, and checks
-// that blind QA can sign in and has its files.
+// settings must name once /setup-repo folded their checks into final_checks, checks that blind QA
+// can sign in and has its files, and refuses settings that still lean on a key 0.12.0 retired.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -154,6 +154,20 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   return problems;
 }
 
+// Keys 0.12.0 retired, each with the one that replaced it.
+const RETIRED = [
+  ['verify_command', 'commit_checks'],
+  ['integration_command', 'final_checks'],
+  ['qa_login', 'qa_login_test'],
+] as const;
+
+/** A retired key that is set while its replacement is empty: the run would silently skip what it did. */
+export function retiredKeyProblems(): string[] {
+  return RETIRED.filter(([old, replacement]) => input(old).trim() && !input(replacement).trim()).map(
+    ([old, replacement]) => `${old} is set but does nothing since 0.12.0, and ${replacement}, which replaced it, is empty: run /setup-repo, which moves it.`,
+  );
+}
+
 /** The check commands that fail, each with its output. */
 export async function failingChecks(commands: string[]): Promise<string[]> {
   const results = await Promise.all(commands.map(trial));
@@ -162,7 +176,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 
 if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
-  const problems = [...(await machineProblems()), ...qaProblems()];
+  const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems()];
   const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {

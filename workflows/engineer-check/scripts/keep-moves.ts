@@ -1,9 +1,12 @@
-// Keeps the moves a fix of the review findings listed, for the placement after the loop.
+// Keeps the moves a fixer listed (a fix of an earlier commit, for that commit's pull request), for
+// the placement that runs before each publish. The fixer's answer is read from the node-outcome
+// listing by its step path (`fixer`), so a fixer that failed outright keeps nothing.
 import { emit, input } from 'archon:script';
-import { addMoves, read, write } from '../../.shared/build-state.ts';
+import { addMoves, type Move, read, write } from '../../.shared/build-state.ts';
+import { latestOutput } from '../../.shared/outcomes.ts';
 
-const fixed = JSON.parse(input('fixed') || 'null') as { moves?: { commit: string; into: string }[] } | null;
+const moves = (latestOutput(input('fixer'))?.moves ?? []) as Move[];
 const state = read();
-addMoves(state, fixed?.moves ?? []);
+addMoves(state, moves);
 write(state);
-emit({ kept: fixed?.moves?.length ?? 0 });
+emit({ kept: moves.length });

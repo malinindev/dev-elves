@@ -58,13 +58,13 @@ inputs:
     section: Checks
     description: >-
       Not used since 0.12.0: replaced by commit_checks. Kept so settings files of earlier
-      versions still load; /setup-repo moves it.
+      versions still load; a run refuses while its replacement is empty, and /setup-repo moves it.
   integration_command:
     default: ""
     section: Checks
     description: >-
       Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions
-      still load; /setup-repo moves it.
+      still load; a run refuses while its replacement is empty, and /setup-repo moves it.
   publish_gates:
     type: list
     default: ""
@@ -111,17 +111,18 @@ inputs:
     description: >-
       How QA signs in, as the body of a Playwright test that ends signed in, such as
       `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL);`.
-      It starts every scenario, the tester's and every replay of it, inline before the recorded
-      steps, so it never returns early; a sign-in link that
-      changes each time (an emulator's email link) belongs here, fetched by the code. Secrets are
-      variables of the run's environment (the repository's or ~/.archon/.env), read as
-      process.env.NAME; the tester never sees them. Empty: QA tests as a guest.
+      It runs once, without a model, before QA and before each replay; the browser session it
+      ends in is saved, and every page the tester opens and every recorded test starts from it.
+      A sign-in link that changes each time (an emulator's email link) belongs here, fetched by
+      the code. Secrets are variables of the run's environment (the repository's or
+      ~/.archon/.env), read as process.env.NAME; they never reach the tester. Empty: QA tests as
+      a guest.
   qa_login:
     default: ""
     section: QA
     description: >-
       Not used since 0.12.0: replaced by qa_login_test. Kept so settings files of earlier
-      versions still load; /setup-repo moves it.
+      versions still load; a run refuses while its replacement is empty, and /setup-repo moves it.
   qa_fixtures:
     default: ""
     section: QA
@@ -217,11 +218,14 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
@@ -246,11 +250,14 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
@@ -277,11 +284,14 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
@@ -308,11 +318,14 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      verify_command: { input: verify_command }
+      integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }

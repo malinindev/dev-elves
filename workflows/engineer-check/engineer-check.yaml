@@ -76,8 +76,6 @@ nodes:
     runtime: bun
     with:
       ui: $context.output.ui
-      requirements: { from: $requirements.output, if_skipped: null }
-      qa: { from: $qa.output, if_skipped: null }
     output_format:
       type: object
       additionalProperties: false
@@ -128,7 +126,7 @@ nodes:
     runtime: bun
     timeout: 3600000
     with:
-      fixed: { from: $fix.output, if_skipped: null }
+      fixer: fix
       base: $INPUTS.base
     output_format: &attempted
       type: object
@@ -169,7 +167,7 @@ nodes:
           runtime: bun
           timeout: 3600000
           with:
-            fixed: { from: $refix.output, if_skipped: null }
+            fixer: retries.refix
             base: $INPUTS.base
           output_format: *attempted
 
@@ -196,7 +194,7 @@ nodes:
     when: "$settle.output.changed == 'true'"
     loop_group:
       max_iterations: 5
-      until_bash: 'd=$decide.output.done; [ "$d" = true ]'
+      until_bash: 'd=$fixed.output.done; [ "$d" = true ]'
       nodes:
         - id: round
           display: { label: "Review round (revmux)" }
@@ -232,17 +230,17 @@ nodes:
           script: review-decide
           runtime: bun
           with:
+            key: check-fixes
             label: Review of the validation fixes
             reviewed: $round.output
-            previous: $LOOP_PREV.decide.output.blocking
+            review_rounds: "5"
           output_format:
             type: object
             additionalProperties: false
             properties:
               fix: { type: boolean }
               done: { type: boolean }
-              blocking: { type: number }
-            required: [fix, done, blocking]
+            required: [fix, done]
 
         # The fixer that made the commits fixes the review's findings: a fork of its session.
         - id: review-fix
@@ -259,8 +257,8 @@ nodes:
             subject: "The fixes of what validation found"
             start: $settle.output.start
             report: $round.output.report
-            previous: ""
-            code: ""
+            previous: $LOOP_PREV.round.output.list
+            code: $LOOP_PREV.review-fix.output.code
             checks: ""
             note: ""
           output_format:
@@ -285,57 +283,30 @@ nodes:
                   required: [commit, into]
             required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
 
-        - id: moves
-          display: { label: "Keep the moves" }
-          depends_on: [review-fix]
-          script: keep-moves
+        - id: fixed
+          display: { label: "Did the fix hold?" }
+          depends_on: [decide, review-fix]
+          # Runs every round, so the loop's end condition always has its answer: when the round
+          # ended the loop there was no fix, and it only says so.
+          trigger_rule: all_done
+          script: review-fixed
           runtime: bun
           with:
-            fixed: $review-fix.output
-
-  - id: replay
-    display: { label: "Replay every recorded scenario" }
-    depends_on: [context, qa, settle, review]
-    when: "$context.output.ui == 'true'"
-    trigger_rule: all_done
-    script: replay
-    runtime: bun
-    timeout: 3600000
-    with:
-      base: $INPUTS.base
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        ran: { type: boolean }
-        passed: { type: boolean }
-        failed: { type: number }
-      required: [ran, passed, failed]
-
-  # A fix of what an earlier commit broke moves to that commit's pull request; each pull request
-  # whose code changes passes the commit checks first.
-  - id: place
-    display: { label: "Fixes to their pull requests" }
-    depends_on: [findings, settle, review, replay]
-    trigger_rule: all_done
-    script: place
-    runtime: bun
-    timeout: 14400000
-    with:
-      base: $INPUTS.base
-      commit_checks: $INPUTS.commit_checks
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        moved: { type: boolean }
-        status: { type: string, enum: [nothing, placed, failed, blocked] }
-        findings: { type: string }
-      required: [moved, status, findings]
+            ended: $decide.output.done
+            key: check-fixes
+            label: Review of the validation fixes
+            fixer: review.review-fix
+            revert: "true"
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              done: { type: boolean }
+            required: [done]
 
   - id: final
     display: { label: "Final checks" }
-    depends_on: [place]
+    depends_on: [findings, settle, review]
     trigger_rule: all_done
     loop_group:
       # The limit is check_rounds, in `checks`; this is a guard.
@@ -373,31 +344,82 @@ nodes:
             replay: ""
           output_format: *fixed
 
+        - id: check-moves
+          display: { label: "Keep the moves" }
+          depends_on: [checks, fix-checks]
+          when: "$checks.output.done == 'false'"
+          trigger_rule: all_done
+          script: keep-moves
+          runtime: bun
+          with:
+            fixer: final.fix-checks
+
+  # After the final checks, so the videos are of the code they leave.
+  - id: replay
+    display: { label: "Replay every recorded scenario" }
+    depends_on: [context, qa, final]
+    when: "$context.output.ui == 'true'"
+    trigger_rule: all_done
+    script: replay
+    runtime: bun
+    timeout: 3600000
+    with:
+      base: $INPUTS.base
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ran: { type: boolean }
+        passed: { type: boolean }
+        failed: { type: number }
+      required: [ran, passed, failed]
+
   # Published in any case. A push a gate refuses is fixed and published again.
   - id: deliver
     display: { label: "Delivery" }
-    depends_on: [final]
+    depends_on: [final, replay]
     trigger_rule: all_done
     loop_group:
       # The limit is in `delivered`; this is a guard.
       max_iterations: 4
       until_bash: 'd=$delivered.output.done; [ "$d" = true ]'
       nodes:
+        # A fix of what an earlier commit broke moves to that commit's pull request before each
+        # publish; each pull request whose code changes passes the commit checks first.
+        - id: place
+          display: { label: "Fixes to their pull requests" }
+          script: place
+          runtime: bun
+          timeout: 14400000
+          with:
+            base: $INPUTS.base
+            commit_checks: $INPUTS.commit_checks
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              moved: { type: boolean }
+              status: { type: string, enum: [nothing, placed, failed, blocked] }
+              findings: { type: string }
+            required: [moved, status, findings]
+
         - id: head
           display: { label: "Code to deliver" }
+          depends_on: [place]
+          trigger_rule: all_done
+          script: head
           runtime: bun
-          script: |
-            import { execFileSync } from 'node:child_process';
-            console.log(JSON.stringify({ sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }));
           output_format:
             type: object
             additionalProperties: false
             properties:
               sha: { type: string }
-            required: [sha]
+              refused: { type: boolean }
+            required: [sha, refused]
 
         - id: ship
           depends_on: [head]
+          when: "$head.output.refused == 'false'"
           include: engineer-ship
           with:
             checked: $head.output.sha
@@ -406,12 +428,12 @@ nodes:
 
         - id: delivered
           display: { label: "Delivered?" }
-          depends_on: [ship]
+          depends_on: [head, ship]
           trigger_rule: all_done
           script: delivered
           runtime: bun
           with:
-            shipped: { from: $ship.output, if_skipped: null }
+            refused: $head.output.refused
           output_format:
             type: object
             additionalProperties: false
@@ -434,6 +456,16 @@ nodes:
             findings: $delivered.output.fix
             replay: ""
           output_format: *fixed
+
+        - id: gate-moves
+          display: { label: "Keep the moves" }
+          depends_on: [delivered, gate-fix]
+          when: "$delivered.output.done == 'false'"
+          trigger_rule: all_done
+          script: keep-moves
+          runtime: bun
+          with:
+            fixer: deliver.gate-fix
 
   # Remarks keep coming after publishing (bots, CI): the descriptions get them all.
   - id: open-remarks
@@ -484,9 +516,6 @@ nodes:
     trigger_rule: all_done
     runtime: bun
     script: result
-    with:
-      summary: { from: $report.output.summary, if_skipped: "" }
-      unsynced: { from: $open-remarks.output.failed, if_skipped: [] }
     output_format:
       type: object
       additionalProperties: false

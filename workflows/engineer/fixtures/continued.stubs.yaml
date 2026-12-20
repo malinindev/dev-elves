@@ -12,9 +12,9 @@ build__result: { status: done, summary: "2 units built. Review loops: whole chan
 check__context: { ui: false }
 check__requirements: { items: [{ id: R1, status: met, evidence: "x" }], unrequested: [], deviations: [] }
 check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
-check__place: { moved: false, status: nothing, findings: "" }
+place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999 }
+head: { sha: abc999, refused: false }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 0, error: "" }
 ship__once: { first: false }

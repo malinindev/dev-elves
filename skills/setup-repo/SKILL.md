@@ -32,7 +32,8 @@ Two files hold the setup:
 
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`, then check it against step 3 and offer what is missing or out of date, one
-line each; an existing setting keeps working as it is until the user takes the offer:
+line each; an existing setting keeps working as it is until the user takes the offer, except a
+key 0.12.0 retired, which a run refuses while its replacement is empty:
 
 - `doc_language` or `title_language` missing: ask for them as in step 4.
 - `verify_command` or `integration_command`: since 0.12.0 they do nothing. Offer `commit_checks`
@@ -135,12 +136,13 @@ is caught by CI: delivery waits for CI on every pull request and fixes a red one
 - **What blind QA needs**, from the project's e2e suite (its config, fixtures, global setup and
   docs) and its docs for testers:
   - `qa_login_test`: how a tester signs in, as the body of a Playwright test (`page` is in scope,
-    `expect` imported) that ends signed in, written the way the e2e suite signs in: every scenario
-    the tester records starts with it, and so does every replay. Each secret is
-    `process.env.NAME` of an environment variable, never its value:
+    `expect` imported) that ends signed in, written the way the e2e suite signs in. It runs once,
+    without a model, before QA and before each replay, and the browser session it ends in
+    (cookies, local storage, IndexedDB) is saved: every page the tester opens and every recorded
+    test starts from it. Each secret is `process.env.NAME` of an environment variable, never its
+    value:
     `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL ?? ''); …`.
-    The recorded steps follow it in the same test, so it never `return`s early: an app with no
-    sign-in among several goes in an `if`/`else`. A sign-in link that changes each time (an emulator's email link) is fetched by the code, as
+    An app with no sign-in among several is skipped with an `if`. A sign-in link that changes each time (an emulator's email link) is fetched by the code, as
     the e2e suite fetches it. Tell the user to put the values in `<repo>/.archon/.env` (kept out
     of git: add it to `.git/info/exclude` unless ignored) or `~/.archon/.env`; a run refuses to
     start while one is unset. When the project shows no way to sign in but the app has one, ask

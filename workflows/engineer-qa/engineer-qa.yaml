@@ -5,8 +5,9 @@ description: |
   tools only (Playwright's test MCP server, no file, shell or code access) check the acceptance
   scenarios frozen when the plan was extracted. What the tester does is recorded as Playwright
   code: each scenario becomes a test in the run's artifacts, which the check replays without a
-  model, to prove fixes and to record the videos. Every test starts signed in by qa_login_test;
-  the tester adds only the files of qa_fixtures and those the scenarios name. When it could carry
+  model, to prove fixes and to record the videos. qa_login_test signs in once, without a model,
+  and every page and test starts from that saved session, so no secret reaches the tester; it
+  adds only the files of qa_fixtures and those the scenarios name. When it could carry
   out no scenario, the environment failed, not the change.
 
 provider: claude
@@ -110,14 +111,14 @@ nodes:
 
   - id: finish
     display: { label: "QA report" }
-    depends_on: [stop]
+    depends_on: [qa, stop]
+    trigger_rule: all_done
     script: finish
     runtime: bun
     with:
       problem: { from: $start.output.problem, if_skipped: "" }
       projects: { from: $start.output.projects, if_skipped: "" }
       error: { from: $start.output.error, if_skipped: "" }
-      answer: { from: $qa.output, if_skipped: null }
     output_format:
       type: object
       additionalProperties: false

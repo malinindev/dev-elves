@@ -99,7 +99,7 @@ function place(): { status: Status; findings: string } {
       write(state);
     }
   }
-  const pending = state.moves ?? [];
+  let pending = state.moves ?? [];
   const finish = (status: Status, findings: string, clear: boolean) => {
     if (clear && pending.length) write({ ...read(), moves: [] });
     return { status, findings };
@@ -125,9 +125,13 @@ function place(): { status: Status; findings: string } {
     writeFileSync(file, JSON.stringify(layerTipsNow.map((tip, k) => ({ name: all[k].name, tip })), null, 2));
   };
 
-  const wrong = pending.filter(m => !placeable(m)).map(m => `${m.commit} (fixes ${m.into})`);
+  // A move that names no commit it can act on stays where it is, an open remark; the others move.
+  const wrong = pending.filter(m => !placeable(m));
   if (wrong.length) {
-    return finish('failed', `These moves name no commit of this branch, or no earlier commit than the fix: ${wrong.join(', ')}.`, true);
+    addRemarks(WHOLE, [`These fixes stay where they are, not moved to the pull requests of the commits they fix, since the moves name no commit of this branch or no earlier commit than the fix: ${wrong.map(m => `${m.commit} (fixes ${m.into})`).join(', ')}.`]);
+    pending = pending.filter(placeable);
+    write({ ...read(), moves: pending });
+    if (!pending.length) return finish('nothing', '', false);
   }
 
   // Each move, oldest fix first: its commit goes to the end of the pull request where the commit it

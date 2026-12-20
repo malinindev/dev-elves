@@ -15,12 +15,7 @@ export type Unit = {
   depends_on: string[];
   status: 'pending' | 'done';
   start_sha: string | null;
-  // Attempts whose project checks failed, and independent decisions taken for a stuck implementer.
-  attempts: number;
-  consults: number;
-  mode: 'implement' | 'retry';
-  // What the next attempt works from: the failed checks' log, and a decision or a person's note.
-  findings: string;
+  // What the next attempt works from: why an earlier run stopped here, or a person's note.
   guidance: string;
 };
 // A commit of this run that fixes what an earlier commit (`into`) broke: the final check moves it
@@ -40,7 +35,7 @@ const file = () => join(artifacts(), 'build', 'state.json');
 
 /** A unit's fields before its first attempt. */
 export const unitStart = (): Omit<Unit, 'id' | 'title' | 'depends_on' | 'status'> => ({
-  start_sha: null, attempts: 0, consults: 0, mode: 'implement', findings: '', guidance: '',
+  start_sha: null, guidance: '',
 });
 
 export const exists = () => existsSync(file());
@@ -55,9 +50,7 @@ type Stored = Omit<State, 'loops' | 'units'> & { loops?: (Loop | null)[]; units:
 export function read(): State {
   const stored = JSON.parse(readFileSync(file(), 'utf8')) as Stored;
   const units = stored.units.map(u => ({ ...unitStart(), ...u, status: u.status === 'done' ? 'done' : 'pending' }) as Unit);
-  const keep = ({ id, title, depends_on, status, start_sha, attempts, consults, mode, findings, guidance }: Unit): Unit => ({
-    id, title, depends_on, status, start_sha, attempts, consults, mode: mode === 'retry' ? 'retry' : 'implement', findings, guidance,
-  });
+  const keep = ({ id, title, depends_on, status, start_sha, guidance }: Unit): Unit => ({ id, title, depends_on, status, start_sha, guidance });
   const state: State = { units: units.map(keep), loops: stored.loops ?? [], token: stored.token, applied: stored.applied, last_done: stored.last_done, moves: stored.moves };
   if (!stored.loops) {
     pullRequests(state).forEach((pr, index) => {

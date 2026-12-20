@@ -19,12 +19,9 @@ Projects to check every scenario on: $start.output.projects. `desktop` is a desk
 `mobile` an emulated phone with touch: there, use the app as a phone user would (tap, scroll, open
 menus that collapse on small screens).
 
-Every scenario starts signed in by this code, the sign-in test (it is also `tests/seed.spec.ts`).
-A `process.env.NAME` in it is a secret: you never see its value, and you never type it yourself.
-
-```ts
-$start.output.login
-```
+Signed in (`yes`) or a guest (`no`): $start.output.login. The pipeline signed in before you
+started, without you: every page you get and every test you write starts from that session, so
+neither ever signs in itself and you never see or type a password.
 
 Files you may add, one path per line (empty: none). A file under `scenarios/<ID>/` is one that
 scenario names:
@@ -38,7 +35,7 @@ never use any other file. A scenario that needs a kind of file none of these is:
 ## For each scenario, on each project
 
 1. `generator_setup_page` with `plan` set to the scenario's ID, title and steps, `project` set to
-   the project and `seedFile` set to `tests/seed.spec.ts`. It signs in and gives you the page. When
+   the project and `seedFile` set to `tests/seed.spec.ts`. It gives you the app's page, signed in. When
    that fails on the first scenario, the environment is broken, not the app under test: do not try
    the scenarios, mark every one `blocked`, and say in `summary` exactly what failed.
 2. Follow the steps as a user would, with the browser tools. Check every result the scenario
@@ -47,7 +44,7 @@ never use any other file. A scenario that needs a kind of file none of these is:
 3. `generator_read_log` for the code it recorded, then `generator_write_test` with `fileName`
    `tests/<ID>.spec.ts` on the desktop or `tests/mobile/<ID>.spec.ts` on the phone, and `code`:
    `import { test, expect } from 'playwright/test';`, one test titled `<ID>: <title>`, whose body
-   is the sign-in code above followed by the recorded steps and assertions. Write nothing the
+   is the recorded steps and assertions, starting from the app's start page. Write nothing the
    recording does not hold, but this: when the app did not do what the scenario expects, the test
    still asserts what the scenario expects (the text, element or value it names), so it fails now
    and passes once the app is fixed.

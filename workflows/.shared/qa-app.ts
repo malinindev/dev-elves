@@ -10,7 +10,8 @@ import { basename, dirname, join } from 'node:path';
 
 export type App = { name: string; paths: string[]; start: string; ready: string };
 export type Running = { name: string; url: string };
-export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string };
+/** The QA settings a start needs; `login` is qa_login_test, whose secrets never reach a log or a test. */
+export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string; login: string };
 
 /** The QA node's MCP config, written into the checkout because Archon reads `mcp:` from there. */
 export const MCP_FILE = '.ew-qa-mcp.json';
@@ -21,8 +22,8 @@ export const SCENARIO_FILES = 'qa/scenario-files.json';
 /** What QA runs on rather than reports: the apps' logs and process groups, the seed's log. */
 export const RUNTIME_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime');
 const PIDS_FILE = () => join(RUNTIME_DIR(), 'app.pids');
-/** The URL of each app, kept from the first start: `[{ name, url }]`. */
-const APPS_FILE = () => join(QA_DIR(), 'apps.json');
+/** The URL of each app, kept from the first start: `[{ name, url }]`. Not in qa/, which a continued run takes over. */
+const APPS_FILE = () => join(RUNTIME_DIR(), 'apps.json');
 const READY_TIMEOUT_MS = 5 * 60_000;
 
 /** The Playwright package `@playwright/mcp` brings, whose test runner and test MCP server QA uses; '' when absent. */
@@ -78,7 +79,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function startApp(app: App, port: number, guard: string, deadline: number): Promise<{ url: string } | { error: string }> {
+async function startApp(app: App, port: number, guard: string, deadline: number, redact: (text: string) => string): Promise<{ url: string } | { error: string }> {
   const url = `http://localhost:${port}`;
   const logFile = join(RUNTIME_DIR(), `app-${app.name}.log`);
   const log = openSync(logFile, 'a');
@@ -100,7 +101,7 @@ async function startApp(app: App, port: number, guard: string, deadline: number)
       await Bun.sleep(1000);
     }
   }
-  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${readFileSync(logFile, 'utf8').slice(-3000)}` };
+  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${redact(readFileSync(logFile, 'utf8')).slice(-3000)}` };
 }
 
 export type Started = { apps: Running[] } | { problem: 'not-configured' | 'tool-missing' | 'app-failed' | 'environment'; error: string };
@@ -118,10 +119,11 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
   stopApp();
   mkdirSync(RUNTIME_DIR(), { recursive: true });
   mkdirSync(QA_DIR(), { recursive: true });
+  const redact = redactor(settings.login);
   const seed = settings.seed.trim();
   if (seed) {
     const seeded = spawnSync(guard, ['--kill-after=30s', '5m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    const log = `${seeded.stdout ?? ''}${seeded.stderr ?? ''}`;
+    const log = redact(`${seeded.stdout ?? ''}${seeded.stderr ?? ''}`);
     writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
     if (seeded.status !== 0) return { problem: 'environment', error: `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}` };
   }
@@ -131,7 +133,7 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
   for (const app of chosen) {
     const kept = saved.find(s => s.name === app.name);
     const port = kept ? Number(new URL(kept.url).port) : await freePort();
-    const started = await startApp(app, port, guard, deadline);
+    const started = await startApp(app, port, guard, deadline, redact);
     if ('error' in started) {
       stopApp();
       return { problem: 'app-failed', error: started.error };
@@ -142,44 +144,72 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
   return { apps: running };
 }
 
-/** Where the sign-in variables for the tester's browser server are: a private folder outside the artifacts. */
-const SECRETS_DIR_FILE = () => join(RUNTIME_DIR(), 'secrets-dir');
-const SECRETS_PREFIX = 'ew-qa-';
-
-/**
- * Writes the sign-in variables to a shell file the tester's browser server reads at its start, in
- * a folder of the system's temporary folder only this user can read, and returns its path. The
- * tester never sees the values: its sign-in test reads them as `process.env.NAME`.
- */
-export function writeSecrets(names: string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), SECRETS_PREFIX));
-  writeFileSync(SECRETS_DIR_FILE(), dir);
-  const file = join(dir, 'env');
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  writeFileSync(file, names.map(name => `export ${name}=${quote(process.env[name] ?? '')}\n`).join(''), { mode: 0o600 });
-  // Gone after two hours, as the apps are, even when the run is cancelled before the stop.
-  const timer = spawn('sh', ['-c', 'sleep 7200; rm -f "$1/env"; rmdir "$1"', 'sh', dir], { detached: true, stdio: 'ignore' });
-  timer.unref();
-  appendFileSync(PIDS_FILE(), `${timer.pid}\n`);
-  return file;
+/** The secrets qa_login_test reads, by name: they reach no log, no report and no test but the sign-in. */
+export const secretNames = (login: string) => loginVariables(login).names;
+/** Replaces the values of the sign-in secrets in a text that may reach a log or a report. */
+export function redactor(login: string): (text: string) => string {
+  const values = secretNames(login).map(name => process.env[name] ?? '').filter(value => value.length >= 4);
+  return text => values.reduce((out, value) => out.replaceAll(value, '[secret]'), text);
 }
 
-function removeSecrets() {
-  if (!existsSync(SECRETS_DIR_FILE())) return;
-  const dir = readFileSync(SECRETS_DIR_FILE(), 'utf8').trim();
-  rmSync(SECRETS_DIR_FILE(), { force: true });
+/** The private folder of the saved sign-in: in the system's temporary folder, only this user can read it. */
+const PRIVATE_DIR_FILE = () => join(RUNTIME_DIR(), 'private-dir');
+const PRIVATE_PREFIX = 'ew-qa-';
+
+/**
+ * Signs in once with qa_login_test, without a model and with its secrets, and saves the browser's
+ * session (cookies, local storage, IndexedDB) to a private file every test then starts from. The
+ * tester's server and every replay of a recorded test get that file, never the secrets. Returns
+ * the file ('' with no qa_login_test), or why the sign-in failed. Run after each start of the
+ * apps: a restarted app (an emulator) may not know the earlier session.
+ */
+export function signIn(login: string): { auth: string; error: string } {
+  if (!login.trim()) return { auth: '', error: '' };
+  removePrivate();
+  const dir = mkdtempSync(join(tmpdir(), PRIVATE_PREFIX));
+  writeFileSync(PRIVATE_DIR_FILE(), dir);
+  // Gone after two hours, as the apps are, even when the run is cancelled before the stop.
+  const timer = spawn('sh', ['-c', 'sleep 7200; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' });
+  timer.unref();
+  appendFileSync(PIDS_FILE(), `${timer.pid}\n`);
+  const auth = join(dir, 'auth.json');
+  const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
+    cwd: QA_DIR(),
+    encoding: 'utf8',
+    timeout: 10 * 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, EW_QA_AUTH: auth, EW_QA_OUT: './sign-in-results' },
+  });
+  if (run.status === 0 && existsSync(auth)) return { auth, error: '' };
+  const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
+  return { auth: '', error: `qa_login_test did not sign in (exit ${run.status ?? run.signal}): ${output.slice(-3000)}` };
+}
+
+/**
+ * The environment of a test the tester wrote: no sign-in secret (the test is the tester's code),
+ * the saved session, and where its results go.
+ */
+export function testEnv(login: string, auth: string, extra: Record<string, string> = {}): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env, ...extra, EW_QA_AUTH: auth };
+  for (const name of secretNames(login)) delete env[name];
+  return env;
+}
+
+function removePrivate() {
+  if (!existsSync(PRIVATE_DIR_FILE())) return;
+  const dir = readFileSync(PRIVATE_DIR_FILE(), 'utf8').trim();
+  rmSync(PRIVATE_DIR_FILE(), { force: true });
   // Only a folder this step made: in the temporary folder, with its prefix, owned by this user, not a link.
-  if (dirname(dir) !== tmpdir() || !basename(dir).startsWith(SECRETS_PREFIX)) return;
+  if (dirname(dir) !== tmpdir() || !basename(dir).startsWith(PRIVATE_PREFIX)) return;
   const folder = (() => { try { return lstatSync(dir); } catch { return undefined; } })();
   if (!folder?.isDirectory() || folder.uid !== process.getuid?.()) return;
-  rmSync(join(dir, 'env'), { force: true });
   rmSync(dir, { recursive: true, force: true });
 }
 
-/** Stops the apps and removes the QA node's MCP config and secrets, whatever happened. */
+/** Stops the apps and removes the QA node's MCP config and the saved sign-in, whatever happened. */
 export function stopApp() {
   rmSync(MCP_FILE, { force: true });
-  removeSecrets();
+  removePrivate();
   if (!existsSync(PIDS_FILE())) return;
   for (const pid of readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean)) {
     try {
@@ -193,9 +223,10 @@ export function stopApp() {
 
 /**
  * Writes the Playwright project of the recorded tests into `qa/`: the config (a `desktop`
- * project, and a `mobile` one for tests under `tests/mobile/`), the sign-in test every scenario
- * starts with, and links to the Playwright package the tests import. Video and the output folder
- * come from the environment of each replay.
+ * project, and a `mobile` one for tests under `tests/mobile/`), the seed test the tester's pages
+ * start from, the sign-in test with its own config (run by `signIn` alone), and links to the
+ * Playwright package the tests import. Every test starts from the session `signIn` saved
+ * (EW_QA_AUTH); video and the output folder come from the environment of each run.
  */
 export function writeTestProject(apps: Running[], mobile: boolean, loginTest: string, playwright: string) {
   const dir = QA_DIR();
@@ -220,6 +251,7 @@ export default {
     baseURL: ${JSON.stringify(apps[0]?.url ?? '')},
     headless: true,
     permissions: ['clipboard-read', 'clipboard-write'],
+    storageState: process.env.EW_QA_AUTH || undefined,
     video: process.env.EW_QA_VIDEO === 'on' ? 'on' : 'off',
     screenshot: 'only-on-failure',
   },
@@ -229,10 +261,30 @@ export default {
   ],
 };
 `);
-  writeFileSync(join(dir, 'tests', 'seed.spec.ts'), `import { test, expect } from 'playwright/test';
+  writeFileSync(join(dir, 'tests', 'seed.spec.ts'), `import { test } from 'playwright/test';
 
 test('seed', async ({ page }) => {
-${(loginTest.trim() || "await page.goto('/');").split('\n').map(line => `  ${line}`).join('\n')}
+  await page.goto('/');
+});
+`);
+  if (!loginTest.trim()) return;
+  writeFileSync(join(dir, 'sign-in.config.mjs'), `import config from './playwright.config.mjs';
+export default {
+  ...config,
+  testDir: '.',
+  testMatch: /sign-in\\.spec\\.ts$/,
+  reporter: 'line',
+  use: { ...config.use, storageState: undefined, video: 'off' },
+  projects: [config.projects[0]],
+};
+`);
+  writeFileSync(join(dir, 'sign-in.spec.ts'), `import { test, expect } from 'playwright/test';
+
+test('sign in', async ({ page }) => {
+  await (async () => {
+${loginTest.trim().split('\n').map(line => `    ${line}`).join('\n')}
+  })();
+  await page.context().storageState({ path: process.env.EW_QA_AUTH, indexedDB: true });
 });
 `);
 }
@@ -247,10 +299,10 @@ export type TestResult = { file: string; project: string; status: 'passed' | 'fa
 
 /**
  * Runs recorded tests with Playwright's runner, no model: the files given, video on or off, into
- * an output folder of their own. Returns each test's result, or the runner's error when it
- * reported none.
+ * an output folder of their own, signed in by the saved session `auth` and without the sign-in
+ * secrets. Returns each test's result, or the runner's error when it reported none.
  */
-export function runTests(files: string[], video: boolean, out: string): { results: TestResult[]; error: string } {
+export function runTests(files: string[], video: boolean, out: string, login: string, auth: string): { results: TestResult[]; error: string } {
   if (!files.length) return { results: [], error: '' };
   const dir = QA_DIR();
   rmSync(join(dir, out), { recursive: true, force: true });
@@ -259,7 +311,7 @@ export function runTests(files: string[], video: boolean, out: string): { result
     encoding: 'utf8',
     timeout: 60 * 60_000,
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' },
+    env: testEnv(login, auth, { EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' }),
   });
   const report = join(dir, out, 'report.json');
   if (!existsSync(report)) return { results: [], error: `The Playwright runner wrote no report (exit ${run.status ?? run.signal}): ${`${run.stdout ?? ''}${run.stderr ?? ''}`.slice(-3000)}` };

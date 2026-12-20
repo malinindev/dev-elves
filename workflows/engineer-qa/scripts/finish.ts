@@ -7,14 +7,16 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { lastOutput } from '../../.shared/outcomes.ts';
 import { QA_DIR } from '../../.shared/qa-app.ts';
 
 type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string };
 type Answer = { results: Result[]; summary: string } | null;
 
 const dir = QA_DIR();
-const text = input('answer');
-const answer: Answer = text && text !== 'null' ? (JSON.parse(text) as Answer) : null;
+// Read from the node-outcome listing: a tester that failed outright gave no answer, which counts
+// as such, rather than failing this report.
+const answer = lastOutput('qa') as Answer;
 const problem = input('problem');
 const projects = input('projects').split(',').map(d => d.trim()).filter(Boolean);
 const report = join(dir, 'report.md');
@@ -30,7 +32,9 @@ if (problem) {
   const ids = existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : [];
   const expected = ids.flatMap(id => (projects.length ? projects : ['desktop']).map(device => ({ id, device })));
   const answers = (c: { id: string; device: string }) => answer.results.filter(r => r.id === c.id && r.device === c.device);
-  const written = (r: Result) => Boolean(r.test) && existsSync(join(dir, r.test));
+  // A check's test is its own file, by its ID and project, so no test stands for two scenarios.
+  const ownFile = (r: Result) => (r.device === 'desktop' ? `tests/${r.id}.spec.ts` : `tests/${r.device}/${r.id}.spec.ts`);
+  const written = (r: Result) => r.test === ownFile(r) && existsSync(join(dir, r.test));
   // One result per expected check: a missing or duplicated one is a failure without a test.
   const results: Result[] = expected.map(c => {
     const found = answers(c);

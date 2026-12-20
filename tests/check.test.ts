@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakePlaywright, runScript, scratch, writeJson } from './helpers.ts';
+import { fakePlaywright, outcomes, runScript, scratch, writeJson } from './helpers.ts';
 
 type Recorded = { id: string; device: string; status: string; observed: string; test: string };
 
@@ -29,13 +29,16 @@ function checkout() {
   const recordTest = (file: string, failing = false) => writeFileSync(join(qa, file), failing ? 'FAIL' : 'pass');
   const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
   const qaSettings = { qa_apps: '', qa_start_command: server, qa_ready_path: '/', qa_seed_command: '', base };
-  const run = (script: string, inputs: Record<string, string> = {}) =>
-    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}` } });
+  /** Runs a script of the check; `nodes` is what the run's node-outcome listing holds. */
+  const run = (script: string, inputs: Record<string, string> = {}, nodes: unknown[] = []) =>
+    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes) } });
   const read = (path: string) => readFileSync(join(artifacts, path), 'utf8');
   const remarks = () => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(read('remarks.json')) as { scope: string; text: string }[]).map(r => r.text) : []);
   return { dir, artifacts, qa, git, base, commit, recordTest, qaSettings, run, read, remarks };
 }
 type Checkout = ReturnType<typeof checkout>;
+/** A node of the listing: completed with `output`, or failed when there is none. */
+const node = (node_id: string, output: unknown) => (output ? { node_id, state: 'completed', output } : { node_id, state: 'failed' });
 const result = (id: string, status: string, test = `tests/${id}.spec.ts`, device = 'desktop', observed = ''): Recorded => ({ id, device, status, observed, test });
 /** The build state the fix steps keep moves in, and the check's folder, which validation's findings made. */
 function buildState(c: Checkout, moves: unknown[] = []) {
@@ -46,7 +49,7 @@ function buildState(c: Checkout, moves: unknown[] = []) {
 describe('what validation found', () => {
   const met = (id: string) => ({ id, status: 'met', evidence: 'src/a.ts:1' });
   function findings(c: Checkout, { ui = true, qa = null as unknown, requirements = { items: [met('R1')], unrequested: [], deviations: [] } as unknown } = {}) {
-    const output = c.run('findings', { ui: String(ui), qa: JSON.stringify(qa), requirements: JSON.stringify(requirements) }).output;
+    const output = c.run('findings', { ui: String(ui) }, [node('check__qa__finish', qa), node('check__requirements', requirements)]).output;
     return { output, findings: readFileSync(String(output?.findings), 'utf8'), failing: JSON.parse(c.read('qa/failing.json')) as Recorded[] };
   }
 
@@ -103,17 +106,26 @@ describe('what validation found', () => {
   });
 });
 
+test('a requirement or example of the plan the check did not judge is a remark', () => {
+  const c = checkout();
+  writeFileSync(join(c.artifacts, 'doc.md'), '# Plan\n\n## Requirements\n\n- R1. Totals round.\n- R2. Totals show.\n\n### AE1: totals\n');
+  const items = [{ id: 'R1', status: 'met', evidence: 'src/a.ts:1' }];
+  expect(c.run('findings', { ui: 'false' }, [node('requirements', { items })]).output).toMatchObject({ any: false });
+  expect(c.remarks()).toEqual(['The requirements check (Codex) did not judge R2, AE1, so they were not checked against the code.']);
+});
+
 describe('the fixes of what validation found', () => {
   const fixed = (status: string, fields: Record<string, unknown> = {}) => ({ status, summary: 's', unfixed: [], moves: [], ...fields });
   function attempt(c: Checkout, fix: unknown) {
-    return c.run('attempt', { fixed: JSON.stringify(fix), ...c.qaSettings }).output;
+    // The build's loop has a fixer of the same id, which is not this one.
+    return c.run('attempt', { fixer: 'fix', ...c.qaSettings }, [node('check__fix', fix), node('build__units.fix', fixed('blocked'))]).output;
   }
 
   test("each attempt replays the failed scenarios' recorded tests, with no model; the loop ends when they pass after a complete fix", () => {
     const c = checkout();
     buildState(c);
     c.recordTest('tests/AE2.spec.ts', true);
-    writeJson(join(c.qa, 'failing.json'), [result('AE2', 'fail')]);
+    writeJson(join(c.qa, 'repair.json'), [result('AE2', 'fail')]);
     expect(attempt(c, fixed('complete'))).toEqual({ done: false, failing: 1, attempt: 1 });
     expect(c.read('qa/replay.md')).toContain('- AE2 (desktop), `tests/AE2.spec.ts`: fails: Expected "36.67"');
     c.recordTest('tests/AE2.spec.ts');
@@ -128,12 +140,23 @@ describe('the fixes of what validation found', () => {
     expect(c.read('qa/replay.md')).toContain('No recorded test to replay.');
     expect(attempt(c, fixed('blocked'))).toMatchObject({ done: true, attempt: 2 });
   });
+  test('every attempt replays all the tests that failed at first, since a fix of one may break another', () => {
+    const c = checkout();
+    buildState(c);
+    c.recordTest('tests/AE2.spec.ts');
+    c.recordTest('tests/AE3.spec.ts', true);
+    writeJson(join(c.qa, 'repair.json'), [result('AE2', 'fail'), result('AE3', 'fail')]);
+    writeJson(join(c.qa, 'failing.json'), [result('AE2', 'fail')]);
+    expect(attempt(c, fixed('complete'))).toEqual({ done: false, failing: 1, attempt: 1 });
+    expect(c.read('qa/runs.log')).toBe('tests/AE2.spec.ts tests/AE3.spec.ts\n');
+    expect((JSON.parse(c.read('qa/failing.json')) as Recorded[]).map(r => r.id)).toEqual(['AE3']);
+  });
   test('the loop ends after five attempts, with what still fails', () => {
     const c = checkout();
     buildState(c);
     writeFileSync(join(c.artifacts, 'check', 'fix-attempts'), '4');
     c.recordTest('tests/AE2.spec.ts', true);
-    writeJson(join(c.qa, 'failing.json'), [result('AE2', 'fail')]);
+    writeJson(join(c.qa, 'repair.json'), [result('AE2', 'fail')]);
     expect(attempt(c, fixed('complete'))).toEqual({ done: true, failing: 1, attempt: 5 });
   });
   test('its moves are kept for placing, by full commit; its commits stay and what it left uncommitted goes', () => {
@@ -151,8 +174,8 @@ describe('the fixes of what validation found', () => {
     const c = checkout();
     buildState(c);
     c.recordTest('tests/AE2.spec.ts');
-    writeJson(join(c.qa, 'failing.json'), [result('AE2', 'fail')]);
-    expect(c.run('attempt', { fixed: JSON.stringify(fixed('complete')), ...c.qaSettings, qa_start_command: '' }).output).toMatchObject({ done: false, failing: 1 });
+    writeJson(join(c.qa, 'repair.json'), [result('AE2', 'fail')]);
+    expect(c.run('attempt', { fixer: 'fix', ...c.qaSettings, qa_start_command: '' }, [node('check__fix', fixed('complete'))]).output).toMatchObject({ done: false, failing: 1 });
     expect(c.read('qa/replay.md')).toContain('The apps did not start for the replay (not-configured)');
   });
   test('what the fixes left unsettled becomes remarks, and their review starts where they started', () => {
@@ -174,8 +197,8 @@ describe('the fixes of what validation found', () => {
     const c = checkout();
     buildState(c, [{ commit: 'a', into: 'b' }]);
     const fix = c.commit('fix');
-    expect(c.run('keep-moves', { fixed: JSON.stringify({ moves: [{ commit: fix, into: c.base }] }) }).output).toEqual({ kept: 1 });
-    expect(c.run('keep-moves', { fixed: 'null' }).output).toEqual({ kept: 0 });
+    expect(c.run('keep-moves', { fixer: 'review.review-fix' }, [node('check__review.review-fix', { moves: [{ commit: fix, into: c.base }] })]).output).toEqual({ kept: 1 });
+    expect(c.run('keep-moves', { fixer: 'review.review-fix' }, [node('check__review.review-fix', null)]).output).toEqual({ kept: 0 });
     expect(JSON.parse(c.read('build/state.json')).moves).toEqual([{ commit: 'a', into: 'b' }, { commit: fix, into: c.base }]);
   });
 });
@@ -187,7 +210,7 @@ describe('the replay of every recorded scenario on the final code', () => {
     c.recordTest('tests/AE1.spec.ts');
     c.recordTest('tests/mobile/AE1.spec.ts');
     c.recordTest('tests/AE2.spec.ts', true);
-    writeJson(join(c.qa, 'results.json'), [result('AE1', 'pass'), result('AE1', 'pass', 'tests/mobile/AE1.spec.ts', 'mobile'), result('AE2', 'pass'), result('AE3', 'pass', ''), result('AE3', 'blocked', '', 'mobile')]);
+    writeJson(join(c.qa, 'results.json'), [result('AE1', 'pass'), result('AE1', 'pass', 'tests/mobile/AE1.spec.ts', 'mobile'), result('AE2', 'pass'), result('AE3', 'pass', ''), result('AE3', 'blocked', '', 'mobile', 'the menu did not open')]);
     writeFileSync(join(c.qa, 'AE9.png'), 'from an earlier replay');
     expect(c.run('replay', c.qaSettings).output).toEqual({ ran: true, passed: false, failed: 1 });
     expect(c.read('qa/runs.log')).toBe('video: tests/AE1.spec.ts tests/mobile/AE1.spec.ts\ntests/AE2.spec.ts\n');
@@ -199,6 +222,7 @@ describe('the replay of every recorded scenario on the final code', () => {
     expect(c.remarks()).toEqual([
       'Blind QA: the recorded test of scenario AE2 (desktop) fails on the final code: Expected "36.67" (screenshot qa/AE2.png)',
       'Blind QA: scenario AE3 (desktop) has no recorded test, so the final code was not checked against it.',
+      'Blind QA: scenario AE3 (mobile) has no recorded test (the tester could not carry it out: the menu did not open), so the final code was not checked against it.',
     ]);
     expect(c.read('qa/replay.md')).toContain('- AE1 (mobile): passes (video qa/AE1-mobile.webm)');
   });
@@ -257,8 +281,8 @@ describe('the final checks', () => {
 
 describe('what a delivery ended with', () => {
   const shipped = (status: string, fields: Record<string, unknown> = {}) => ({ status, pr_urls: ['https://github.com/o/r/pull/1'], moved: false, problem: '', note: '', residuals: '', ...fields });
-  function delivered(c: Checkout, ship: unknown) {
-    const output = c.run('delivered', { shipped: JSON.stringify(ship) }).output;
+  function delivered(c: Checkout, ship: unknown, refused = 'false') {
+    const output = c.run('delivered', { refused }, [node('check__deliver.ship__result', ship)]).output;
     return { output, state: JSON.parse(c.read('check/state.json')) };
   }
   /** The refusals a delivery recorded, each of a code tree. */
@@ -276,40 +300,37 @@ describe('what a delivery ended with', () => {
       "Delivery changed the code after validation (fixes for CI or the bots' comments): moved to 1234",
     ]);
   });
-  test('a delivery that could not publish, or did not report, fails', () => {
+  test('a delivery that could not publish, or that failed outright, fails', () => {
     expect(delivered(checkout(), shipped('failed', { problem: 'push failed' }))).toMatchObject({ output: { done: true, outcome: 'failed' }, state: { reason: 'Delivery failed. push failed' } });
     expect(delivered(checkout(), null)).toMatchObject({ output: { done: true, outcome: 'failed' }, state: { reason: 'Delivery did not report.', pr_urls: [] } });
   });
-  test('a push a gate refused goes to a fix with the gate\'s output; past two fixes the change is not published', () => {
+  test("a push a gate refused goes to a fix with the gate's output; past two fixes in this run the change is not published", () => {
     const c = checkout();
-    const tree = (name: string) => {
-      c.commit(name);
-      return c.git('rev-parse', 'HEAD^{tree}');
-    };
-    refused(c, [tree('first')]);
+    // An adopted run's refusals are on record too; they spent that run's fixes, not this one's.
+    refused(c, ['t0', 't1', 't2']);
     const first = delivered(c, shipped('refused', { problem: 'CHANGELOG.md is not updated' }));
     expect(first.output).toMatchObject({ done: false, outcome: 'failed' });
     expect(readFileSync(String(first.output?.fix), 'utf8')).toContain('It said:\n\nCHANGELOG.md is not updated');
-    refused(c, ['t1', tree('second')]);
     expect(delivered(c, shipped('refused')).output).toMatchObject({ done: false });
-    refused(c, ['t1', 't2', tree('third')]);
     expect(delivered(c, shipped('refused', { problem: 'still no changelog' }))).toMatchObject({
       output: { done: true, fix: '', outcome: 'not-published' },
       state: { reason: expect.stringContaining('refused the push again after 2 fixes of what it found') },
     });
   });
-  test('a fix that left the code as a gate refused it is never pushed again', () => {
+  test('code a gate already refused is found before the push and never pushed again', () => {
     const c = checkout();
     const tree = c.git('rev-parse', 'HEAD^{tree}');
-    refused(c, [tree, tree]);
-    expect(delivered(c, shipped('refused'))).toMatchObject({ output: { done: true, outcome: 'not-published' }, state: { reason: expect.stringContaining('What the gate found: gate output 2') } });
+    expect(c.run('head').output).toMatchObject({ refused: false });
+    refused(c, ['t1', tree]);
+    expect(c.run('head').output).toEqual({ sha: c.git('rev-parse', 'HEAD'), refused: true });
+    expect(delivered(c, null, 'true')).toMatchObject({ output: { done: true, outcome: 'not-published' }, state: { reason: expect.stringContaining('What the gate found: gate output 2') } });
   });
 });
 
 describe('the result of the final check', () => {
   function checkResult(c: Checkout, state: unknown, unsynced: string[] = []) {
     if (state) writeJson(join(c.artifacts, 'check', 'state.json'), state);
-    return c.run('result', { unsynced: JSON.stringify(unsynced), summary: 'Built and validated.' }).output;
+    return c.run('result', {}, [node('check__report', { summary: 'Built and validated.' }), node('check__open-remarks', { failed: unsynced })]).output;
   }
   const published = { outcome: 'published', reason: '', pr_urls: ['https://github.com/o/r/pull/1'] };
   test('published with no open remark is pr-ready, with them pr-with-remarks', () => {

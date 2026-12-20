@@ -37,3 +37,16 @@ export function lastOutput(suffix: string, exact = false): Record<string, unknow
 export function ran(suffix: string): boolean {
   return nodes().some(n => n.state === 'completed' && (n.node_id === suffix || n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`)));
 }
+
+/**
+ * The latest run of the node at this step path within its workflow (`fix`, or `retries.refix`
+ * for a loop body node), also where an including workflow prefixed it (`check__fix`,
+ * `check__retries.refix`): its output when it completed, null when it failed, was skipped or
+ * never ran. A body node of the same id in another loop (`build__units.fix`) is not it. A binding
+ * to a failed producer fails the reading node, so a node that must go on past a failed producer
+ * reads it here instead.
+ */
+export function latestOutput(path: string): Record<string, unknown> | null {
+  const run = nodes().filter(n => n.node_id === path || n.node_id.endsWith(`__${path}`)).sort((a, b) => iteration(a) - iteration(b)).at(-1);
+  return run?.state === 'completed' && run.output ? run.output : null;
+}

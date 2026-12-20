@@ -13,6 +13,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync 
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
+import { recordRefusal } from '../../.shared/refusals.ts';
 import { recordRunBranch } from '../../.shared/run-branch.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 
@@ -114,11 +115,15 @@ function unrecordedMoves(group: string, steps: string[], recorder: string): Move
  * changed since.
  */
 function adopt(note: string) {
-  // Not the earlier run's app processes: their IDs may belong to others by now.
-  const own = (path: string) => basename(path) !== 'app.pids';
+  // Not the earlier run's app processes and ports: those may belong to others by now, or to its
+  // apps still running on its code.
+  const own = (path: string) => !['app.pids', 'apps.json'].includes(basename(path));
   for (const name of ['doc.md', 'deviations.md', 'remarks.json', 'remarks.md', 'plan', 'qa', 'build', 'ship', 'revmux']) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true, filter: own });
   }
+  // A refusal the earlier run saved but did not record (it stopped in between) is recorded now:
+  // left as it is, it would stop this run's first delivery as a refusal of its own.
+  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate refused a push of the earlier run.');
   // The state names files by path: they point at the copies, which stay when the earlier run's files go.
   for (const name of ['build/state.json']) {
     const file = join(artifacts, name);
@@ -156,7 +161,6 @@ function adopt(note: string) {
   addMoves(state, unrecordedMoves('build__units', ['implement', 'work', 'fix'], 'record'));
   // A unit an earlier pack stopped at goes on from its work, with why it stopped.
   for (const unit of state.units.filter(u => u.status === 'pending' && u.start_sha)) {
-    unit.mode = 'retry';
     unit.guidance = [stored.blocked ? `The earlier run stopped here: ${stored.blocked}` : '', unit.guidance].filter(Boolean).join(' ');
   }
   const prs = pullRequests(state);

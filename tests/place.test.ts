@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runScript, scratch, writeJson } from './helpers.ts';
+import { outcomes, runScript, scratch, writeJson } from './helpers.ts';
 
 /**
  * A stack of three pull requests, one unit each: `one` changes a.txt, `two` b.txt, `three` c.txt
@@ -44,7 +44,10 @@ function stack(options: { twoTouchesA?: boolean; outOfOrder?: boolean } = {}) {
   const log = join(dir, 'checked.log');
   /** The placement, after a fixer's moves (`fixed`) were kept as the step after a fix keeps them. */
   const place = (inputs: { verify?: string; fixed?: unknown } = {}) => {
-    if (inputs.fixed !== undefined) runScript('engineer-check/scripts/keep-moves.ts', { fixed: JSON.stringify(inputs.fixed) }, { artifacts, cwd: repo });
+    if (inputs.fixed !== undefined) {
+      const listing = outcomes(dir, [{ node_id: 'fix', state: 'completed', output: inputs.fixed }]);
+      runScript('engineer-check/scripts/keep-moves.ts', { fixer: 'fix' }, { artifacts, cwd: repo, env: { NODE_OUTCOMES_FILE: listing } });
+    }
     return runScript('engineer-check/scripts/place.ts', { base, commit_checks: inputs.verify ?? `cat a.txt b.txt >> ${log}` }, { artifacts, cwd: repo });
   };
   const remarks = () => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8')) as { text: string }[]).map(r => r.text) : []);
@@ -227,15 +230,23 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(layers.map(l => s.git('show', '-s', '--format=%s', l.tip))).toEqual(['two: change b', 'three: change c']);
   });
 
-  test('moves of which one names no earlier commit of this run fail the placement, and are all dropped', () => {
+  test('a move that names no earlier commit of this run stays where it is, a remark; the others move', () => {
     const s = stack();
-    const head = s.git('rev-parse', 'HEAD');
     const result = s.place({ fixed: { status: 'complete', moves: [{ commit: 'deadbeef', into: s.broke }, { commit: s.two, into: s.three }] } });
-    expect(result.output).toMatchObject({ moved: false, status: 'failed' });
-    expect(String(result.output?.findings)).toContain('deadbeef');
+    expect(result.output).toMatchObject({ moved: true, status: 'placed' });
+    expect(s.subjects()).toEqual(['one: change a', 'three: fix what one broke in a', 'two: change b', 'three: change c']);
+    expect(s.remarks()).toEqual([expect.stringContaining(`deadbeef (fixes ${s.broke})`)]);
+    expect(s.remarks()[0]).toContain(`${s.two} (fixes ${s.three})`);
+    expect(s.state().moves).toEqual([]);
+  });
+
+  test('when no move can be placed, nothing moves', () => {
+    const s = stack();
+    writeJson(join(s.artifacts, 'build', 'state.json'), { ...JSON.parse(readFileSync(join(s.artifacts, 'build', 'state.json'), 'utf8')), moves: [{ commit: 'deadbeef', into: s.broke }] });
+    const head = s.git('rev-parse', 'HEAD');
+    expect(s.place().output).toMatchObject({ moved: false, status: 'nothing' });
     expect(s.git('rev-parse', 'HEAD')).toBe(head);
     expect(s.state().moves).toEqual([]);
-    expect(s.place().output).toMatchObject({ moved: false, status: 'nothing' });
   });
 
   test('a fix of a fix follows it to its pull request', () => {

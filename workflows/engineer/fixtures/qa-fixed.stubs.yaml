@@ -7,7 +7,7 @@
 preflight: { ready: true }
 start: { base: abc123, task: "Add a usage report", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 plan__plan: { status: planned, reason: "" }
-revise: "stub: grounding-1 fixed"
+revise: { status: fixed, summary: "grounding-1 fixed", code: 1, repeated: [], excluded: [] }
 plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", steps: "Open the report.", files: [] }], mobile: false, slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, ui: true, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
@@ -27,11 +27,11 @@ check__fix: { status: complete, summary: "AE1: the report reads the table", unfi
 check__replay-failed: { done: true, failing: 0, attempt: 1 }
 check__settle: { changed: true, start: abc555 }
 review-fix: { status: fixed, summary: "stub", code: 0, repeated: [], excluded: [], prose_only: false, widened: false, moves: [] }
-moves: { kept: 0 }
+fixed: { done: true }
 check__replay: { ran: true, passed: true, failed: 0 }
-check__place: { moved: false, status: nothing, findings: "" }
+place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999 }
+head: { sha: abc999, refused: false }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 1, error: "" }
 ship__once: { first: true }
@@ -55,8 +55,11 @@ fixture:
       - { complete: true, clean: false, blocking: 1, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]', round: 1, last: false }
       - { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/02/findings.md", list: "/r/02/findings.json", serious: "[]", round: 2, last: false }
     decide:
-      - { fix: true, done: false, blocking: 1 }
-      - { fix: false, done: true, blocking: 0 }
+      - { fix: true, done: false }
+      - { fix: false, done: true }
+    revised:
+      - { done: false }
+      - { done: true }
     pick:
       - { finished: false, phase: work, units: "U1 table", mode: implement, attempt: 1, start: abc123, guidance: "", can_consult: true, task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
       - { finished: false, phase: simplify, units: "", mode: implement, attempt: 0, start: abc123, guidance: "", can_consult: false, task: pr-1, profile: comprehensive, scope: "Review the changes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
@@ -64,6 +67,6 @@ fixture:
       - { finished: false, done: 0, total: 1 }
       - { finished: true, done: 1, total: 1 }
   authored: pr-with-remarks
-  reached: [round, decide, revise, plan__extract, work, simplify, verify, review-fix, check__qa__qa, check__fix, check__replay-failed, check__settle, check__replay, checks, ship__publish, delivered, check__on-qa-completed, finish]
+  reached: [round, decide, revise, revised, plan__extract, work, simplify, verify, review-fix, fixed, check__qa__qa, check__fix, check__replay-failed, check__settle, check__replay, checks, ship__publish, delivered, check__on-qa-completed, finish]
   inputs:
     task: Add a usage report for admins

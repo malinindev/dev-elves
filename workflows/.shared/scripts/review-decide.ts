@@ -1,31 +1,23 @@
-// Decides after each round of a "fix until clean" loop (the plan's, the validation fixes'), by
-// revmux's loop rules (references/loop.md): a round with no critical or major finding ends the
-// loop; so does one whose gating findings did not go down from the round before (the fixes are not
-// landing), the round cap, or a review that could not complete. What the loop leaves open becomes
-// an open remark of the whole change, under the loop's `label`.
+// Decides after each review round of a "fix until clean" loop of a stage (the plan's, the
+// validation fixes'), by the rules the build's loops follow (../review-loop.ts, after revmux's
+// references/loop.md): a round with no critical or major finding ends the loop, so do the round
+// cap and a review that could not complete; otherwise the round's findings go to the fixer, and
+// HEAD is noted so a failed fix can be undone. What the loop leaves open becomes an open remark of
+// the whole change, under the loop's `label`. The loop's state lives in loops/<key>.json.
 import { emit, input } from 'archon:script';
+import { head } from '../build-state.ts';
+import { readLoop, writeLoop } from '../stage-loop.ts';
 import { addRemarks, WHOLE } from '../remarks.ts';
-import { findingLines, type Reviewed, roundsCap } from '../review-loop.ts';
+import { afterReview, type Reviewed, roundsCap } from '../review-loop.ts';
 
-const reviewed = JSON.parse(input('reviewed')) as Reviewed & { round: number };
-const previous = input('previous');
+const key = input('key');
 const label = input('label');
-const gating = (f: { severity: string }) => f.severity === 'critical' || f.severity === 'major';
-const stop = (remarks: string[]) => {
-  addRemarks(WHOLE, remarks);
-  emit({ fix: false, done: true, blocking: reviewed.blocking });
-};
-const minors = () => findingLines(reviewed.list, f => !gating(f)).map(f => `${label}: ${f}`);
-const open = (why: string) => findingLines(reviewed.list, gating).map(f => `${label}: ${f}: still open ${why}`);
-
-if (!reviewed.complete) {
-  stop([`${label} (revmux) could not complete, so the run went on without a clean review: ${reviewed.report || 'no report'}`]);
-} else if (reviewed.blocking === 0) {
-  stop(minors());
-} else if (previous !== '' && reviewed.blocking >= Number(previous)) {
-  stop([...open(`after round ${reviewed.round}: the critical and major findings did not go down after a fix`), ...minors()]);
-} else if (reviewed.round >= roundsCap(input('review_rounds'))) {
-  stop([...open(`after ${reviewed.round} review rounds, the cap`), ...minors()]);
-} else {
-  emit({ fix: true, done: false, blocking: reviewed.blocking });
-}
+const text = input('reviewed');
+const reviewed = text && text !== 'null' ? (JSON.parse(text) as Reviewed) : null;
+const loop = readLoop(key);
+const remarks = afterReview(loop, reviewed, roundsCap(input('review_rounds')));
+const done = loop.phase === 'done';
+if (done) addRemarks(WHOLE, remarks.map(r => `${label}: ${r}`));
+else loop.before = head();
+writeLoop(key, loop);
+emit({ fix: !done, done });

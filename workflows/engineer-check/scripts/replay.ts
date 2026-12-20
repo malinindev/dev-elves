@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { emit } from 'archon:script';
+import { emit, input } from 'archon:script';
 import { QA_DIR } from '../../.shared/qa-app.ts';
 import { type Recorded, replay, RESULTS_FILE } from '../../.shared/qa-replay.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
@@ -20,7 +20,8 @@ const main = new Set(scenarios.filter(s => s.main).map(s => s.id));
 for (const file of existsSync(dir) ? readdirSync(dir) : []) if (/\.(webm|png)$/.test(file)) rmSync(join(dir, file));
 rmSync(join(dir, 'tested-tree'), { force: true });
 
-const { replayed, error } = await replay(recorded, main);
+const settings = { apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: input('base'), login: input('qa_login_test') };
+const { replayed, error } = await replay(settings, recorded, main);
 const name = (r: Recorded, ext: string) => `${r.id}${r.device === 'desktop' ? '' : `-${r.device}`}.${ext}`;
 for (const r of replayed) {
   if (r.video && main.has(r.id) && existsSync(r.video)) copyFileSync(r.video, join(dir, name(r, 'webm')));
@@ -30,12 +31,13 @@ for (const r of replayed) {
 if (replayed.length) writeFileSync(join(dir, 'tested-tree'), execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim());
 
 const failed = replayed.filter(r => !r.passed);
-const unrecorded = recorded.filter(r => r.status !== 'blocked' && !r.test);
+// A scenario with no recorded test, blocked ones included, was never checked on the final code.
+const unrecorded = recorded.filter(r => !r.test);
 addRemarks(WHOLE, [
   ...(error ? [`The replay of blind QA's recorded tests did not complete: ${error.slice(0, 1500)}`] : []),
   ...failed.map(r => `Blind QA: the recorded test of scenario ${r.id} (${r.device}) fails on the final code: ${r.error.split('\n')[0]}${existsSync(join(dir, name(r, 'png'))) ? ` (screenshot qa/${name(r, 'png')})` : ''}`),
-  ...unrecorded.map(r => `Blind QA: scenario ${r.id} (${r.device}) has no recorded test, so the final code was not checked against it.`),
+  ...unrecorded.map(r => `Blind QA: scenario ${r.id} (${r.device}) has no recorded test${r.status === 'blocked' ? ` (the tester could not carry it out: ${r.observed})` : ''}, so the final code was not checked against it.`),
 ]);
 const lines = replayed.map(r => `- ${r.id} (${r.device}): ${r.passed ? 'passes' : `FAILS: ${r.error.split('\n')[0]}`}${main.has(r.id) && r.passed ? ` (video qa/${name(r, 'webm')})` : ''}`);
 writeFileSync(join(dir, 'replay.md'), `# Replay of the recorded tests on the final code\n\n${error ? `${error}\n\n` : ''}${lines.join('\n') || 'No recorded test.'}\n`);
-emit({ ran: replayed.length > 0, passed: replayed.length > 0 && failed.length === 0 && !error, failed: failed.length });
+emit({ ran: replayed.length > 0, passed: replayed.length > 0 && failed.length === 0 && unrecorded.length === 0 && !error, failed: failed.length });

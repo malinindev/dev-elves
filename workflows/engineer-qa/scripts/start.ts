@@ -1,14 +1,14 @@
 // Starts the project's apps for blind QA and wires the tester's only tools: Playwright's test MCP
 // server, whose browser tools record what the tester does as Playwright code, and whose generator
 // writes each scenario down as a test that replays without a model. The tester cannot read the
-// code it is testing. Every scenario starts with the sign-in test (qa_login_test), whose secrets
-// the server reads from a private file; the tester adds only the files of qa_fixtures and those the
-// plan's scenarios name. A start that fails is a QA result, not a node failure: what is missing
+// code it is testing. The pack signs in once with qa_login_test, without a model, and every page
+// and test of the tester starts from the saved session: the server never gets the secrets. The
+// tester adds only the files of qa_fixtures and those the plan's scenarios name. A start that fails is a QA result, not a node failure: what is missing
 // on this machine or in its environment is said, never blamed on the change.
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
-import { loginVariables, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, startApps, writeSecrets, writeTestProject } from '../../.shared/qa-app.ts';
+import { loginVariables, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, secretNames, signIn, startApps, stopApp, writeTestProject } from '../../.shared/qa-app.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 
 // The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
@@ -67,7 +67,7 @@ async function start() {
   const devices = projects();
   if (typeof devices === 'string') return fail('not-configured', devices);
   const loginTest = input('login_test');
-  const { names, missing } = loginVariables(loginTest);
+  const { missing } = loginVariables(loginTest);
   if (missing.length) return fail('environment', `qa_login_test reads ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
   const fixtures = fixtureFiles(input('fixtures'));
   if (fixtures.problems.length) return fail('environment', `qa_fixtures: ${fixtures.problems.join(' ')}`);
@@ -81,17 +81,24 @@ async function start() {
   // Each tester round records its tests anew.
   rmSync(join(dir, 'tests'), { recursive: true, force: true });
   const started = await startApps(
-    { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base') },
+    { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login: loginTest },
     DEADLINE,
   );
   if ('problem' in started) return fail(started.problem, started.error);
   writeTestProject(started.apps, devices.includes('mobile'), loginTest, playwright);
-  const secrets = writeSecrets(names);
+  const signedIn = signIn(loginTest);
+  if (signedIn.error) {
+    stopApp();
+    return fail('environment', signedIn.error);
+  }
+  // The tests the tester writes run inside this server: it gets the saved session and none of the
+  // sign-in secrets, which `env -u` takes out of whatever environment it inherits.
+  const unset = secretNames(loginTest).flatMap(name => ['-u', name]);
   writeFileSync(MCP_FILE, JSON.stringify({
     mcpServers: {
       playwright: {
         command: 'sh',
-        args: ['-c', 'set -a; . "$1"; set +a; cd "$2" || exit 1; shift 2; exec "$@"', 'sh', secrets, dir, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
+        args: ['-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset, `EW_QA_AUTH=${signedIn.auth}`, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
       },
     },
   }));
@@ -99,7 +106,7 @@ async function start() {
     apps: started.apps.map(app => (started.apps.length === 1 ? app.url : `${app.name}: ${app.url}`)).join('\n'),
     projects: devices.join(','),
     scenarios,
-    login: loginTest.trim() || "await page.goto('/');",
+    login: loginTest.trim() ? 'yes' : 'no',
     fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${fixtures.files.length} files of qa_fixtures)`] : [])].join('\n'),
     problem: '',
     error: '',

@@ -7,7 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { latestOutput } from '../../.shared/outcomes.ts';
 import { QA_DIR } from '../../.shared/qa-app.ts';
+import { FAILING_FILE, REPAIR_FILE } from '../../.shared/qa-replay.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 
 type Requirements = { items: { id: string; status: string; evidence: string }[]; unrequested?: string[]; deviations?: string[] } | null;
@@ -15,20 +17,20 @@ type QA = { ran: boolean; passed: boolean; report: string; problem: string } | n
 type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-const parse = <T>(name: string): T => {
-  const text = input(name);
-  return (text && text !== 'null' ? JSON.parse(text) : null) as T;
-};
-const requirements = parse<Requirements>('requirements');
-const qa = parse<QA>('qa');
+// Read from the node-outcome listing, not bound: a binding to a check that failed would fail this
+// step, and what the other check found would never reach the fixer.
+const requirements = latestOutput('requirements') as Requirements;
+const qa = latestOutput('qa__finish') as QA;
 const ui = input('ui') === 'true';
 
+// A line that starts with the ID, as in `R1.`, `- AE1 (R1, R2).` or `### AE2: title`.
+const idLines = (text: string, prefix: string) =>
+  [...text.matchAll(new RegExp(`^\\s*(?:#{1,6}\\s+|[-*+]\\s+|\\d+\\.\\s+)?(?:\\*\\*|__)?((?:${prefix})\\d+)\\b`, 'gm'))].map(m => m[1]);
+const documents = [join(artifacts, 'plan', 'approved-doc.md'), join(artifacts, 'doc.md')].filter(existsSync).map(doc => readFileSync(doc, 'utf8'));
 /** The conditions of approval (AC-IDs) of a plan from a pack before 0.10.0: one not shown met is fixed. */
-const conditions = new Set(
-  [join(artifacts, 'plan', 'approved-doc.md'), join(artifacts, 'doc.md')]
-    .filter(existsSync)
-    .flatMap(doc => [...(readFileSync(doc, 'utf8').split(/^## Conditions of approval\s*$/m)[1]?.split(/^## /m)[0] ?? '').matchAll(/\b(AC\d+)\b/g)].map(m => m[1])),
-);
+const conditions = new Set(documents.flatMap(text => idLines(text.split(/^## Conditions of approval\s*$/m)[1]?.split(/^## /m)[0] ?? '', 'AC')));
+/** Every requirement (R-ID), acceptance example (AE-ID) and condition of approval of the plan. */
+const planIds = [...new Set([...documents.flatMap(text => idLines(text, 'R|AE')), ...conditions])];
 
 const fix: string[] = [];
 const open: string[] = [];
@@ -64,6 +66,9 @@ else {
     else if (item.status !== 'met' && conditions.has(item.id)) fix.push(`Condition of approval ${item.id} is not shown met: ${item.evidence}`);
     else if (item.status !== 'met') open.push(`Requirement ${item.id} could not be shown met: ${item.evidence}`);
   }
+  const checked = new Set(requirements.items.map(item => item.id));
+  const skipped = planIds.filter(id => !checked.has(id));
+  if (skipped.length) open.push(`The requirements check (Codex) did not judge ${skipped.join(', ')}, so they were not checked against the code.`);
   for (const text of requirements.unrequested ?? []) open.push(`The change does what no requirement asks: ${text}`);
   for (const text of requirements.deviations ?? []) open.push(`The change departs from the plan: ${text}`);
 }
@@ -73,6 +78,8 @@ mkdirSync(join(artifacts, 'check'), { recursive: true });
 mkdirSync(QA_DIR(), { recursive: true });
 const file = join(artifacts, 'check', 'findings.md');
 writeFileSync(file, fix.length ? `${fix.map(f => `- ${f}`).join('\n')}\n` : 'None.\n');
-writeFileSync(join(QA_DIR(), 'failing.json'), JSON.stringify(failing, null, 2));
+writeFileSync(FAILING_FILE(), JSON.stringify(failing, null, 2));
+// Every fix attempt replays all of these: a fix of one may break another that passed before it.
+writeFileSync(REPAIR_FILE(), JSON.stringify(failing, null, 2));
 const start = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 emit({ any: fix.length > 0, findings: file, start });

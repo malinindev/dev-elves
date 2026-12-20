@@ -265,43 +265,103 @@ fi
 describe('the decision after a round of a plan or validation review loop, by revmux\'s loop rules', () => {
   const major = { id: 'g-1', severity: 'major', title: 'U3 reads a missing table', file: 'plan.md' };
   const minor = { id: 's-1', severity: 'minor', title: 'Name the hook', file: 'a.ts', line: 3 };
-  function decide(findings: unknown[], { round = 1, previous = '', rounds = '3', complete = true } = {}) {
-    const artifacts = join(scratch(), 'artifacts');
-    const list = join(artifacts, 'findings.json');
-    writeFileSync(list, JSON.stringify(findings));
-    const blocking = findings.filter(f => ['critical', 'major'].includes((f as { severity: string }).severity)).length;
-    const reviewed = { complete, clean: blocking === 0, blocking, minor: findings.length - blocking, report: '/r/findings.md', list, serious: '[]', round, last: false };
-    const output = runScript('.shared/scripts/review-decide.ts', { label: 'Plan review', reviewed: JSON.stringify(reviewed), previous, review_rounds: rounds }, { artifacts }).output;
+  /** One loop of a stage, in a checkout: `review` runs a round, `fix` the fixer's answer after it. */
+  function stageLoop(rounds = '3') {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'artifacts/\n');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    let round = 0;
+    const review = (findings: unknown[], complete = true) => {
+      round += 1;
+      const list = join(artifacts, `findings-${round}.json`);
+      writeFileSync(list, JSON.stringify(findings));
+      const blocking = findings.filter(f => ['critical', 'major'].includes((f as { severity: string }).severity)).length;
+      const reviewed = { complete, clean: blocking === 0, blocking, minor: findings.length - blocking, report: '/r/findings.md', list, serious: '[]', round, last: false };
+      return runScript('.shared/scripts/review-decide.ts', { key: 'plan', label: 'Plan review', reviewed: JSON.stringify(reviewed), review_rounds: rounds }, { artifacts, cwd: dir }).output;
+    };
+    const fix = (answer: Record<string, unknown> | null, revert = 'true') => {
+      // As Engineering includes the plan stage; the stage's own revision step is not the fixer.
+      const listing = outcomes(dir, [
+        { node_id: 'plan__revise', state: 'completed', output: { status: 'fixed', code: 0 } },
+        answer ? { node_id: 'plan__review.revise', state: 'completed', output: answer } : { node_id: 'plan__review.revise', state: 'failed' },
+      ]);
+      return runScript('.shared/scripts/review-fixed.ts', { ended: 'false', key: 'plan', label: 'Plan review', fixer: 'review.revise', revert }, { artifacts, cwd: dir, env: { NODE_OUTCOMES_FILE: listing } }).output;
+    };
     const file = join(artifacts, 'remarks.json');
-    return { output, remarks: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).map((r: { scope: string; text: string }) => `${r.scope}: ${r.text}`) : [] };
+    const remarks = () => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).map((r: { scope: string; text: string }) => `${r.scope}: ${r.text}`) : []);
+    return { dir, git, review, fix, remarks };
   }
+  const fixed = (code: number, repeated: string[] = []) => ({ status: 'fixed', summary: 's', code, repeated, excluded: [] });
 
   test('a round with no critical or major finding ends the loop; its minor findings are remarks of the whole change', () => {
-    expect(decide([minor])).toEqual({ output: { fix: false, done: true, blocking: 0 }, remarks: ['whole change: Plan review: [minor] Name the hook (a.ts:3)'] });
+    const l = stageLoop();
+    expect(l.review([minor])).toEqual({ fix: false, done: true });
+    expect(l.remarks()).toEqual(['whole change: Plan review: [minor] Name the hook (a.ts:3)']);
+    // The step after the fixer runs every round: after one that ended the loop it only says so.
+    const listing = outcomes(l.dir, []);
+    expect(runScript('.shared/scripts/review-fixed.ts', { ended: 'true', key: 'plan', label: 'Plan review', fixer: 'review.revise', revert: 'true' }, { artifacts: join(l.dir, 'artifacts'), cwd: l.dir, env: { NODE_OUTCOMES_FILE: listing } }).output).toEqual({ done: true });
+    expect(l.remarks()).toHaveLength(1);
   });
   test('gating findings are fixed while rounds are left and they go down', () => {
-    expect(decide([major])).toEqual({ output: { fix: true, done: false, blocking: 1 }, remarks: [] });
-    expect(decide([major], { round: 2, previous: '2' })).toMatchObject({ output: { fix: true, done: false } });
+    const l = stageLoop();
+    expect(l.review([major])).toEqual({ fix: true, done: false });
+    expect(l.fix(fixed(1))).toEqual({ done: false });
+    expect(l.review([major])).toEqual({ fix: true, done: false });
+    expect(l.remarks()).toEqual([]);
   });
-  test('gating findings that did not go down after a fix end the loop, open', () => {
-    expect(decide([major, minor], { round: 2, previous: '1' })).toEqual({
-      output: { fix: false, done: true, blocking: 1 },
-      remarks: [
-        'whole change: Plan review: [major] U3 reads a missing table (plan.md): still open after round 2: the critical and major findings did not go down after a fix',
-        'whole change: Plan review: [minor] Name the hook (a.ts:3)',
-      ],
-    });
+  test('the same finding back with no fewer gating findings ends the loop, open, and the stalled fix is undone', () => {
+    const l = stageLoop('5');
+    l.review([major]);
+    l.fix(fixed(1));
+    l.review([major, minor]);
+    const before = l.git('rev-parse', 'HEAD');
+    l.git('commit', '-q', '--allow-empty', '-m', 'a fix that does not land');
+    expect(l.fix(fixed(1, ['g-1']))).toEqual({ done: true });
+    expect(l.git('rev-parse', 'HEAD')).toBe(before);
+    expect(l.remarks()).toEqual([
+      'whole change: Plan review: The review loop stopped: g-1 came back unchanged after a fix, so another round would not settle it.',
+      'whole change: Plan review: [major] U3 reads a missing table (plan.md)',
+      'whole change: Plan review: [minor] Name the hook (a.ts:3)',
+    ]);
   });
   test('the round cap ends the loop, never past five even when set higher', () => {
-    expect(decide([major], { round: 3, rounds: '3' })).toMatchObject({ output: { fix: false, done: true }, remarks: ['whole change: Plan review: [major] U3 reads a missing table (plan.md): still open after 3 review rounds, the cap'] });
-    expect(decide([major], { round: 5, rounds: '9' })).toMatchObject({ output: { fix: false, done: true } });
-    expect(decide([major], { round: 4, rounds: '9' })).toMatchObject({ output: { fix: true } });
+    const capped = stageLoop('2');
+    capped.review([major]);
+    capped.fix(fixed(1));
+    expect(capped.review([major])).toEqual({ fix: false, done: true });
+    expect(capped.remarks()).toEqual(['whole change: Plan review: [major] U3 reads a missing table (plan.md): still open after 2 review rounds, the cap']);
+    const high = stageLoop('9');
+    for (let round = 1; round < 5; round += 1) {
+      expect(high.review([major])).toEqual({ fix: true, done: false });
+      high.fix(fixed(1));
+    }
+    expect(high.review([major])).toEqual({ fix: false, done: true });
+  });
+  test('a fixer that failed is undone and tried once more; a second failure ends the loop, open', () => {
+    const l = stageLoop();
+    l.review([major]);
+    const before = l.git('rev-parse', 'HEAD');
+    l.git('commit', '-q', '--allow-empty', '-m', 'half a fix');
+    expect(l.fix(null)).toEqual({ done: false });
+    expect(l.git('rev-parse', 'HEAD')).toBe(before);
+    expect(l.fix({ status: 'failed', summary: 'the plan would not parse' })).toEqual({ done: true });
+    expect(l.remarks()[0]).toBe('whole change: Plan review: Fixing the review findings failed twice, so they stay open: the plan would not parse');
+  });
+  test('where the fixer changes no commit, a failed fix undoes nothing', () => {
+    const l = stageLoop();
+    l.review([major]);
+    l.git('commit', '-q', '--allow-empty', '-m', 'the plan document is not in git');
+    const head = l.git('rev-parse', 'HEAD');
+    l.fix(null, 'false');
+    expect(l.git('rev-parse', 'HEAD')).toBe(head);
   });
   test('a review that could not complete ends the loop with a remark, not a stop', () => {
-    expect(decide([major], { complete: false })).toEqual({
-      output: { fix: false, done: true, blocking: 1 },
-      remarks: ['whole change: Plan review (revmux) could not complete, so the run went on without a clean review: /r/findings.md'],
-    });
+    const l = stageLoop();
+    expect(l.review([major], false)).toEqual({ fix: false, done: true });
+    expect(l.remarks()[0]).toBe('whole change: Plan review: The code review (revmux) could not complete, retried once when the time allowed, so this code went on without a clean review. Its report: /r/findings.md');
   });
 });
 
@@ -438,7 +498,8 @@ describe('blind QA result', () => {
     mkdirSync(join(artifacts, 'plan'), { recursive: true });
     writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(ids));
     for (const id of tests) writeFileSync(join(artifacts, 'qa', 'tests', `${id}.spec.ts`), 'test');
-    const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects, answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
+    const listing = outcomes(artifacts, [{ node_id: 'qa__qa', state: 'completed', output: { results, summary: 's' } }]);
+    const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects }, { artifacts, env: { NODE_OUTCOMES_FILE: listing } }).output;
     const recorded = () => JSON.parse(readFileSync(join(artifacts, 'qa', 'results.json'), 'utf8'));
     return { output, recorded, report: () => readFileSync(String(output?.report), 'utf8') };
   }
@@ -456,11 +517,13 @@ describe('blind QA result', () => {
       { id: 'AE2', device: 'desktop', status: 'fail', observed: 'The tester did not check it.', test: '' },
     ]);
   });
-  test('a check whose test file was not written keeps its status, with no test, and the report says so', () => {
+  test('a check whose own test file was not written keeps its status, with no test, and the report says so', () => {
     const { output, recorded, report } = finish([pass('AE1'), pass('AE2')], { tests: ['AE1'] });
     expect(output).toMatchObject({ passed: true });
     expect(recorded()[1]).toMatchObject({ id: 'AE2', status: 'pass', test: '' });
     expect(report()).toContain('**AE2 (desktop): PASS**.  (no test recorded)');
+    // A test of another scenario does not stand for this one.
+    expect(finish([pass('AE1'), pass('AE2', 'desktop', 'tests/AE1.spec.ts')]).recorded()[1]).toMatchObject({ id: 'AE2', test: '' });
   });
   test('the scenarios frozen when the plan was extracted are the ones expected; a result of another is left out', () => {
     const { output, recorded } = finish([pass('AE1'), { id: 'X', device: 'desktop', status: 'fail', observed: '', test: '' }], { ids: ['AE1'] });
@@ -470,7 +533,7 @@ describe('blind QA result', () => {
   test('with a phone, every scenario needs a pass on both projects', () => {
     const projects = 'desktop,mobile';
     expect(finish([pass('AE1')], { ids: ['AE1'], projects }).output).toMatchObject({ passed: false });
-    const both = finish([pass('AE1'), pass('AE1', 'mobile', 'tests/AE1.spec.ts')], { ids: ['AE1'], projects });
+    const both = finish([pass('AE1'), pass('AE1', 'mobile', 'tests/mobile/AE1.spec.ts')], { ids: ['AE1'], projects });
     expect(both.output).toMatchObject({ passed: true });
     expect(both.report()).toContain('2 of 2 checks (scenario × project) passed.');
   });
@@ -488,10 +551,11 @@ describe('blind QA result', () => {
   test('a start that failed, or no answer, is said in the report', () => {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '', answer: 'null' }, { artifacts }).output;
+    const env = { NODE_OUTCOMES_FILE: outcomes(artifacts, [{ node_id: 'qa__qa', state: 'failed' }]) };
+    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '' }, { artifacts, env }).output;
     expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing' });
     expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: tool-missing. playwright-mcp is not installed');
-    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop', answer: 'null' }, { artifacts }).output).toMatchObject({ ran: false, problem: 'incomplete' });
+    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop' }, { artifacts, env }).output).toMatchObject({ ran: false, problem: 'incomplete' });
   });
 });
 
@@ -525,24 +589,45 @@ describe('blind QA start', () => {
     if (result.output?.problem) stop();
     return { ...result, dir, artifacts, stop };
   }
-  test("the tester's browser is Playwright's test MCP server; the sign-in test's secrets are in a private file only the server reads", () => {
+  test("the tester's browser is Playwright's test MCP server, signed in from a session saved before it starts; no secret reaches it", () => {
     const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: "p'a#ss" } });
-    expect(result.output).toMatchObject({ problem: '', projects: 'desktop', login, scenarios: '## AE1: a\n\nsteps' });
+    expect(result.output).toMatchObject({ problem: '', projects: 'desktop', login: 'yes', scenarios: '## AE1: a\n\nsteps' });
     const qa = join(result.artifacts, 'qa');
-    expect(readFileSync(join(qa, 'tests', 'seed.spec.ts'), 'utf8')).toContain("  await page.fill('#email', process.env.QA_EMAIL);");
-    expect(readFileSync(join(qa, 'playwright.config.mjs'), 'utf8')).not.toContain("name: 'mobile'");
+    // The sign-in runs on its own, once; the tester's seed only opens the app.
+    expect(readFileSync(join(qa, 'runs.log'), 'utf8')).toBe('sign-in\n');
+    expect(readFileSync(join(qa, 'sign-in.spec.ts'), 'utf8')).toContain("  await page.fill('#email', process.env.QA_EMAIL);");
+    expect(readFileSync(join(qa, 'tests', 'seed.spec.ts'), 'utf8')).not.toContain('QA_EMAIL');
+    const config = readFileSync(join(qa, 'playwright.config.mjs'), 'utf8');
+    expect(config).toContain('storageState: process.env.EW_QA_AUTH || undefined');
+    expect(config).not.toContain("name: 'mobile'");
     const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
     expect(server.command).toBe('sh');
-    const [secrets, cwd, node, cli, ...rest] = server.args.slice(3);
-    expect([cwd, node, cli, ...rest]).toEqual([qa, 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
-    // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
-    expect(secrets.startsWith(result.artifacts)).toBe(false);
-    expect(statSync(secrets).mode & 0o777).toBe(0o600);
-    expect(execFileSync('sh', ['-c', 'set -a; . "$1"; printf "%s|%s" "$QA_EMAIL" "$QA_PASSWORD"', 'sh', secrets], { encoding: 'utf8' })).toBe("qa@example.com|p'a#ss");
+    const [cwd, env, ...rest] = server.args.slice(3);
+    const auth = rest[4].replace(/^EW_QA_AUTH=/, '');
+    expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
+    // The session is outside the artifacts, where neither an upload nor a copy of the run reaches it.
+    expect(auth.startsWith(result.artifacts)).toBe(false);
+    expect(statSync(join(auth, '..')).mode & 0o777).toBe(0o700);
+    expect(JSON.parse(readFileSync(auth, 'utf8')).cookies[0].value).toBe('qa@example.com');
+    // What the server runs gets the session and not the secrets it inherits.
+    const seen = execFileSync('sh', [...server.args.slice(0, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
+    expect(seen).toBe(`${auth}|unset`);
     expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
     result.stop();
-    expect(existsSync(secrets)).toBe(false);
+    expect(existsSync(auth)).toBe(false);
     expect(existsSync(join(result.dir, '.ew-qa-mcp.json'))).toBe(false);
+  });
+  test('a sign-in that fails is the environment, said without its secrets', () => {
+    const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'hunter22', QA_FAIL_SIGN_IN: '1' } });
+    expect(result.output).toMatchObject({ problem: 'environment' });
+    expect(String(result.output?.error)).toStartWith('qa_login_test did not sign in (exit 1): the sign-in page rejected [secret] with [secret]');
+    expect(existsSync(join(result.dir, '.ew-qa-mcp.json'))).toBe(false);
+  });
+  test('with no sign-in the tester is a guest', () => {
+    const result = start({});
+    expect(result.output).toMatchObject({ problem: '', login: 'no' });
+    expect(existsSync(join(result.artifacts, 'qa', 'runs.log'))).toBe(false);
+    result.stop();
   });
   test('the tester has copies of the fixture files, made before the seed runs', () => {
     const seeded = join(scratch(), 'seeded');
@@ -913,7 +998,7 @@ describe('blind QA starts the apps the change touches', () => {
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
     const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, devices, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output;
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
-    const saved = join(artifacts, 'qa', 'apps.json');
+    const saved = join(artifacts, 'qa-runtime', 'apps.json');
     return { ...started, names: existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).map((app: { name: string }) => app.name) : [] };
   }
 
