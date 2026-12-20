@@ -129,7 +129,7 @@ inputs:
       the user of every page and test, the second the other user of a scenario (sharing, roles, a
       second device). Every line names as many accounts. Only test accounts of a test
       environment: the tester sees and types them. Empty: one tester, and qa_login_test signs in
-      one user with EW_QA_USER empty. With no qa_login_test, three testers work as guests.
+      one user with EW_QA_USER empty. With no qa_login_test, one tester works as a guest: testers without accounts of their own would share the app's data.
   qa_login:
     default: ""
     section: QA

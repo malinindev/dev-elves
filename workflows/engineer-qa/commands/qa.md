@@ -90,7 +90,9 @@ scenarios ask for, and never make a password visible (no "show password" button)
 `evidence`:
 
 - `tool`: a tool answered with an error and trying again did not help, such as a seed that fails
-  or a page that does not load; `evidence` is a line of that error answer, copied exactly;
+  or a page that does not load; `evidence` is a line of that error answer, copied exactly. A
+  check, a wait or a test run that fails (`browser_verify_*`, `browser_wait_for`, `test_run`) is
+  the app's answer, not a block: that scenario is `fail`;
 - `no-second-user`: the scenario needs a second user and you have none;
 - `no-such-file`: the scenario needs a kind of file none of yours is; `evidence` names it.
 

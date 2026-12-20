@@ -53,7 +53,7 @@ nodes:
       required: [apps, projects, scenarios, login, users, fixtures, lanes, problem, error]
 
   # The checks go out in small groups, a tester per group in a session of its own, to as many
-  # lanes as qa_users has lines of accounts (three for a guest); the lanes' testers work at once.
+  # lanes as qa_users has lines of accounts (one for a guest); the lanes' testers work at once.
   # The pack takes a result only when it is one and puts the rest back, with why, for another try.
   - id: testers
     display: { label: "Blind QA" }
@@ -192,6 +192,7 @@ nodes:
           runtime: bun
           with:
             lanes: $start.output.lanes
+            group: testers
           output_format:
             type: object
             additionalProperties: false
@@ -199,16 +200,116 @@ nodes:
               finished: { type: boolean }
             required: [finished]
 
+  # Archon ends a loop when a body step fails, even after its retry, and every lane's queue with
+  # it. This second loop takes the checks that one left: the groups in hand, then the queues.
+  # When the first loop finished, it stops at its first pick.
+  - id: testers-resumed
+    display: { label: "Blind QA, after a tester failed" }
+    depends_on: [start, testers]
+    trigger_rule: all_done
+    when: "$start.output.apps != ''"
+    loop_group:
+      max_iterations: 200
+      fresh_context: true
+      until_bash: 'f=$lane-record.output.finished; [ "$f" = true ]'
+      nodes:
+        - id: lane-pick
+          display: { label: "Next groups" }
+          script: lane-pick
+          runtime: bun
+          with:
+            lanes: $start.output.lanes
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              finished: { type: boolean }
+              has1: { type: boolean }
+              has2: { type: boolean }
+              has3: { type: boolean }
+              work1: { type: string }
+              work2: { type: string }
+              work3: { type: string }
+            required: [finished, has1, has2, has3, work1, work2, work3]
+
+        - id: tester-1
+          display: { label: "Tester, lane 1" }
+          depends_on: [lane-pick]
+          when: "$lane-pick.output.has1 == 'true'"
+          context: fresh
+          command: qa
+          with: { lane: "1", work: $lane-pick.output.work1 }
+          model: *tester-model
+          effort: high
+          settingSources: []
+          allowed_tools: []
+          denied_tools: *tester-denied
+          mcp: { path: .ew-qa-mcp-1.json, optional: true }
+          idle_timeout: 600000
+          retry: *tester-retry
+          output_format: *tester-answer
+
+        - id: tester-2
+          display: { label: "Tester, lane 2" }
+          depends_on: [lane-pick]
+          when: "$lane-pick.output.has2 == 'true'"
+          context: fresh
+          command: qa
+          with: { lane: "2", work: $lane-pick.output.work2 }
+          model: *tester-model
+          effort: high
+          settingSources: []
+          allowed_tools: []
+          denied_tools: *tester-denied
+          mcp: { path: .ew-qa-mcp-2.json, optional: true }
+          idle_timeout: 600000
+          retry: *tester-retry
+          output_format: *tester-answer
+
+        - id: tester-3
+          display: { label: "Tester, lane 3" }
+          depends_on: [lane-pick]
+          when: "$lane-pick.output.has3 == 'true'"
+          context: fresh
+          command: qa
+          with: { lane: "3", work: $lane-pick.output.work3 }
+          model: *tester-model
+          effort: high
+          settingSources: []
+          allowed_tools: []
+          denied_tools: *tester-denied
+          mcp: { path: .ew-qa-mcp-3.json, optional: true }
+          idle_timeout: 600000
+          retry: *tester-retry
+          output_format: *tester-answer
+
+        - id: lane-record
+          display: { label: "Take the results" }
+          depends_on: [lane-pick, tester-1, tester-2, tester-3]
+          trigger_rule: all_done
+          script: lane-record
+          runtime: bun
+          with:
+            lanes: $start.output.lanes
+            group: testers-resumed
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              finished: { type: boolean }
+            required: [finished]
+
+
   - id: stop
     display: { label: "Stop the app" }
-    depends_on: [start, testers]
+    depends_on: [start, testers, testers-resumed]
     trigger_rule: all_done
     script: stop
     runtime: bun
 
   - id: finish
     display: { label: "QA report" }
-    depends_on: [testers, stop]
+    depends_on: [testers, testers-resumed, stop]
     trigger_rule: all_done
     script: finish
     runtime: bun

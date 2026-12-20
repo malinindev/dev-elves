@@ -1,10 +1,11 @@
 // The queue of blind QA's checks (a scenario on a project) and the pack's judgement of what each
 // tester gave back. Checks go out in small groups to the lanes, a tester per group, so no tester
 // carries every scenario in one session. A result is taken only when it is one: pass or fail with
-// what the tester saw and the test it wrote, or blocked with a cause the pack can confirm (an
-// error answer of the tester's tool in that session, a second user the lane does not have, a
-// kind of file QA was not given). Anything else goes back to the lane's queue with why, up to
-// MAX_ATTEMPTS, and then stands as unchecked.
+// what the tester saw and the test it wrote, or blocked with a cause: an error answer of the
+// tester's tool in that session, which the pack confirms, but not a failed check of the app; a
+// second user the lane does not have, which it also confirms; a kind of file QA was not given, as
+// the tester names it. Anything else goes back to the lane's queue with why, up to MAX_ATTEMPTS,
+// and then stands as unchecked.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { QA_DIR, toolErrorsFile } from './qa-app.ts';
@@ -73,6 +74,8 @@ export function pickGroup(lane: number, dir = QA_DIR(), now = Date.now()): Check
 }
 
 const normal = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+/** Tools whose error answer is what the app showed (a check, a wait, a test that failed): a fail, not a block. */
+const appAnswer = (tool: string) => /^browser_verify_|^browser_wait_for$|^test_run$/.test(tool);
 
 /**
  * The pack's verdict on a tester's answer for one check: the result to keep, or why it is not one.
@@ -87,8 +90,9 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
   const observed = answer.observed.trim();
   if (answer.status === 'blocked') {
     const evidence = normal(answer.evidence);
+    const quoted = evidence.length >= 12 ? errors.filter(e => normal(e.text).includes(evidence)) : [];
     const confirmed =
-      (answer.blocked_by === 'tool' && evidence.length >= 12 && errors.some(e => normal(e.text).includes(evidence))) ||
+      (answer.blocked_by === 'tool' && quoted.some(e => !appAnswer(e.tool))) ||
       (answer.blocked_by === 'no-second-user' && !second) ||
       (answer.blocked_by === 'no-such-file' && evidence.length > 0);
     if (confirmed) return { result: { id: check.id, device: check.device, status: 'blocked', observed: observed || answer.evidence, test: '' } };
@@ -96,7 +100,9 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
       retry:
         answer.blocked_by === 'no-second-user'
           ? 'It was marked blocked for want of a second user, but this lane has one: open it with tests/seed-second-user.spec.ts.'
-          : `It was marked blocked, but no error answer of the browser tool in that session reads "${answer.evidence.slice(0, 200)}". Blocked is only for what the tool answered with an error, a second user the lane lacks or a kind of file QA was not given: try the scenario.`,
+          : quoted.length
+            ? `It was marked blocked, but "${answer.evidence.slice(0, 200)}" is the answer of a check, a wait or a test (${quoted[0].tool}): that is what the app showed. Mark it fail with what you saw, or try again if a step of yours went wrong.`
+            : `It was marked blocked, but no error answer of the browser tool in that session reads "${answer.evidence.slice(0, 200)}". Blocked is only for what the tool answered with an error, a second user the lane lacks or a kind of file QA was not given: try the scenario.`,
     };
   }
   if (!observed) return { retry: `It was marked ${answer.status} without what the tester saw.` };
@@ -132,6 +138,14 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
   write(join(folder, 'queue.json'), queue);
   write(join(folder, 'current.json'), { checks: [], started: 0 });
   if (answer?.summary.trim()) appendFileSync(join(folder, 'summary.md'), `${answer.summary.trim()}\n\n`);
+}
+
+/** Whether the lane has a group picked and not yet recorded. */
+export const groupInHand = (lane: number, dir = QA_DIR()) => read<{ checks: Check[] }>(join(laneDir(lane, dir), 'current.json'), { checks: [] }).checks.length > 0;
+
+/** Whether the lane's accounts (written by start) include a second user. */
+export function hasSecondUser(lane: number, dir = QA_DIR()): boolean {
+  return read<string[]>(join(laneDir(lane, dir), 'accounts.json'), []).length === 2;
 }
 
 /** Whether every lane's queue is empty. */

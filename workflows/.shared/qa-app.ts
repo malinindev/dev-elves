@@ -20,7 +20,7 @@ export type Sessions = { auth: string; second: string };
 
 /**
  * Testers working at once, each in a lane of its own: its accounts (a line of qa_users), its
- * browser and its tool's MCP config. A guest's lanes share no account.
+ * browser and its tool's MCP config.
  */
 export const MAX_LANES = 3;
 /** A lane's tester MCP config, written into the checkout because Archon reads `mcp:` from there. */
@@ -191,10 +191,10 @@ export function qaUsers(users: string): string[][] | string {
 
 /**
  * The lanes QA runs: a line of qa_users each; one, sharing the account, when qa_login_test signs
- * in without them; ${MAX_LANES} for a guest, whose browsers share nothing.
+ * in without them, and for a guest: testers without accounts of their own would share the app's data.
  */
 export function laneCount(login: string, users: string[][]): number {
-  if (!login.trim()) return MAX_LANES;
+  if (!login.trim()) return 1;
   return Math.max(1, users.length);
 }
 /** Replaces the values of the sign-in secrets in a text that may reach a log or a report. */

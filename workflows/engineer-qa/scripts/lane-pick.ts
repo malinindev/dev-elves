@@ -1,17 +1,24 @@
 // Gives each lane's tester its next group of checks, with the scenarios' steps, the lane's
 // accounts and why an earlier answer for a check was not taken. A lane with nothing left gets
-// nothing, and its tester does not run.
+// nothing, and its tester does not run. A group still in hand was never taken: the first loop
+// ended on a failed tester before its record step. Its answers are taken first, as that step would.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { latestOutput } from '../../.shared/outcomes.ts';
 import { MAX_LANES, QA_DIR } from '../../.shared/qa-app.ts';
-import { type Check, ownFile, pickGroup } from '../../.shared/qa-lanes.ts';
+import { type Answer, type Check, groupInHand, hasSecondUser, ownFile, pickGroup, recordLane } from '../../.shared/qa-lanes.ts';
 
 const dir = QA_DIR();
 const lanes = Number(input('lanes'));
 const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8') : '';
 /** A scenario's section of scenarios.md: its `## ID: title` heading and steps. */
-const section = (id: string) => scenarios.split(/^(?=## )/m).find(part => part.startsWith(`## ${id}:`))?.trim() ?? `## ${id}`;
+const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
+const ids = existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : [];
+const escape = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Split at the plan's scenario headings only, so a `## ` line inside a scenario's steps stays in it.
+const sections = scenarios.split(ids.length ? new RegExp(`^(?=## (?:${ids.map(escape).join('|')}): )`, 'm') : /^(?=## )/m);
+const section = (id: string) => sections.find(part => part.startsWith(`## ${id}: `))?.trim() ?? `## ${id}`;
 
 function work(lane: number, checks: Check[]): string {
   if (!checks.length) return '';
@@ -25,6 +32,9 @@ function work(lane: number, checks: Check[]): string {
   return [`Project: ${checks[0].device}`, users ? `Your accounts:\n${users}` : '', ...listed].filter(Boolean).join('\n\n');
 }
 
+for (let lane = 1; lane <= Math.min(lanes, MAX_LANES); lane += 1) {
+  if (groupInHand(lane, dir)) recordLane(lane, latestOutput(`testers.tester-${lane}`) as { results: Answer[]; summary: string } | null, hasSecondUser(lane, dir), dir);
+}
 const picked = Array.from({ length: MAX_LANES }, (_, i) => (i < lanes ? work(i + 1, pickGroup(i + 1, dir)) : ''));
 emit({
   finished: picked.every(text => !text),

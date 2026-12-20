@@ -32,11 +32,11 @@ if (problem) {
   const expected = ids.flatMap(id => (projects.length ? projects : ['desktop']).map(device => ({ id, device })));
   const answers = (c: { id: string; device: string }) => answer.results.filter(r => r.id === c.id && r.device === c.device);
   const written = (r: Result) => r.test === ownFile(r) && existsSync(join(dir, r.test));
-  // One result per expected check: one no lane kept is a failure without a test.
+  // One result per expected check: one no lane kept was never checked, because QA stopped.
   const results: Result[] = expected.map(c => {
     const [found] = answers(c);
     if (found) return { ...found, test: written(found) ? found.test : '' };
-    return { ...c, status: 'fail', observed: 'QA stopped before it was checked.', test: '', lane: 1 };
+    return { ...c, status: 'blocked', observed: 'Not checked: a tester session failed twice and QA stopped before it got to this check.', test: '', lane: 1 };
   });
   writeFileSync(join(dir, 'results.json'), JSON.stringify(results, null, 2));
   const environment = results.length > 0 && expected.every((c, i) => results[i].status === 'blocked' || answers(c).length === 0);

@@ -565,10 +565,10 @@ describe('blind QA result', () => {
     expect(output).toMatchObject({ ran: true, passed: true, problem: '' });
     expect(recorded()).toEqual([pass('AE1'), pass('AE2')]);
   });
-  test('a check no lane kept a result for is a failure without a test', () => {
+  test('a check no lane kept a result for, because QA stopped, stands as not checked', () => {
     const { output, recorded } = finish([pass('AE1')]);
-    expect(output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
-    expect(recorded()[1]).toEqual({ id: 'AE2', device: 'desktop', status: 'fail', observed: 'QA stopped before it was checked.', test: '', lane: 1 });
+    expect(output).toMatchObject({ ran: true, passed: false });
+    expect(recorded()[1]).toEqual({ id: 'AE2', device: 'desktop', status: 'blocked', observed: expect.stringContaining('Not checked: a tester session failed'), test: '', lane: 1 });
   });
   test('a check whose own test file was not written keeps its status, with no test, and the report says so', () => {
     const { output, recorded, report } = finish([pass('AE1'), pass('AE2')], { tests: ['AE1'] });
@@ -646,6 +646,11 @@ describe('blind QA lanes', () => {
     const excuse = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Not enough time to set up shared data' });
     expect(judge(check, [excuse], error, true, written)).toMatchObject({ retry: expect.stringContaining('no error answer of the browser tool') });
     expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'no-second-user' })], [], true, written)).toMatchObject({ retry: expect.stringContaining('this lane has one') });
+    // A failed check, wait or test is what the app showed: a fail, however it is quoted.
+    for (const tool of ['browser_verify_text_visible', 'browser_wait_for', 'test_run']) {
+      const missing = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Text not found: Shared with me' });
+      expect(judge(check, [missing], [{ at: 1, tool, text: 'Error: Text not found: Shared with me' }], true, written)).toMatchObject({ retry: expect.stringContaining('that is what the app showed') });
+    }
     // What the tool answered, even reflowed, confirms it; so does a second user the lane lacks, or a kind of file.
     const quoted = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'page.goto: net::ERR_CONNECTION_REFUSED   at http://localhost:3000/' });
     expect(judge(check, [quoted], error, true, written)).toMatchObject({ result: { status: 'blocked', test: '' } });
@@ -680,7 +685,9 @@ describe('blind QA lanes', () => {
     const artifacts = join(scratch(), 'artifacts');
     const dir = join(artifacts, 'qa');
     mkdirSync(join(dir, 'tests'), { recursive: true });
-    writeFileSync(join(dir, 'scenarios.md'), '## AE1: share a file\n\nShare it with the second user.\n\n## AE2: rename\n\nRename it.\n');
+    writeFileSync(join(dir, 'scenarios.md'), '## AE1: share a file\n\nShare it with the second user.\n\n## Expected\n\nThe second user sees it.\n\n## AE2: rename\n\nRename it.\n');
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(['AE1', 'AE2']));
     planLanes(['AE1', 'AE2'], ['desktop'], 2, dir);
     writeFileSync(join(dir, 'lanes', '1', 'accounts.json'), JSON.stringify(['ann@example.com', 'bob@example.com']));
     writeFileSync(join(dir, 'lanes', '2', 'accounts.json'), JSON.stringify(['cat@example.com', 'dan@example.com']));
@@ -688,21 +695,48 @@ describe('blind QA lanes', () => {
     expect(picked).toMatchObject({ finished: false, has1: true, has2: false, has3: false, work2: '', work3: '' });
     expect(picked?.work1).toContain('Project: desktop');
     expect(picked?.work1).toContain('second user: bob@example.com');
-    expect(picked?.work1).toContain('## AE1: share a file\n\nShare it with the second user.');
+    // A heading inside a scenario's steps stays in it.
+    expect(picked?.work1).toContain('## AE1: share a file\n\nShare it with the second user.\n\n## Expected\n\nThe second user sees it.');
     expect(picked?.work1).toContain('Its test: `tests/AE2.spec.ts`.');
     expect(picked?.work1).not.toContain('cat@example.com');
     writeFileSync(join(dir, 'tests', 'AE1.spec.ts'), 'test');
     const tester = (iteration: number, output?: unknown) => ({ node_id: 'qa__testers.tester-1', state: output ? 'completed' : 'failed', output, loop_group_path: [{ groupId: 'qa__testers', iteration }] });
     // An earlier round's answer is not this one's: the tester that failed now gave none.
     const listing = outcomes(artifacts, [tester(1, { results: [answer('AE1', 'pass'), answer('AE2', 'pass')], summary: 'old' }), tester(2)]);
-    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2' }, { artifacts, env: { NODE_OUTCOMES_FILE: listing } }).output).toEqual({ finished: false });
+    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2', group: 'testers' }, { artifacts, env: { NODE_OUTCOMES_FILE: listing } }).output).toEqual({ finished: false });
     expect(lane(dir, 1, 'queue.json').map((c: Check) => c.note)).toEqual(['The tester stopped without an answer.', 'The tester stopped without an answer.']);
     // An earlier answer for a check put back is no answer to its next try.
     expect(runScript('engineer-qa/scripts/lane-pick.ts', { lanes: '2' }, { artifacts }).output?.work1).toContain("An earlier tester's answer for it was not taken: The tester stopped without an answer.");
     const now = outcomes(artifacts, [tester(3, { results: [answer('AE1', 'pass'), answer('AE2', 'fail')], summary: 'new' })]);
     writeFileSync(join(dir, 'tests', 'AE2.spec.ts'), 'test');
-    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2' }, { artifacts, env: { NODE_OUTCOMES_FILE: now } }).output).toEqual({ finished: true });
+    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2', group: 'testers' }, { artifacts, env: { NODE_OUTCOMES_FILE: now } }).output).toEqual({ finished: true });
     expect(lane(dir, 1, 'results.json').map((r: { id: string; status: string; test: string }) => `${r.id} ${r.status} ${r.test}`)).toEqual(['AE1 pass tests/AE1.spec.ts', 'AE2 fail tests/AE2.spec.ts']);
+  });
+
+  test('after a tester failed and ended the first loop, the second takes the groups in hand and goes on', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const dir = join(artifacts, 'qa');
+    mkdirSync(join(dir, 'tests'), { recursive: true });
+    writeFileSync(join(dir, 'scenarios.md'), '## AE1: a\n\nA.\n\n## AE2: b\n\nB.\n\n## AE3: c\n\nC.\n\n## AE4: d\n\nD.\n');
+    planLanes(['AE1', 'AE2', 'AE3', 'AE4'], ['desktop'], 2, dir);
+    for (const n of [1, 2]) writeFileSync(join(dir, 'lanes', String(n), 'accounts.json'), '[]');
+    // The first loop picked AE1-AE3 for lane 1 and AE4 for lane 2; lane 1's tester answered, lane 2's failed, and no record step ran.
+    runScript('engineer-qa/scripts/lane-pick.ts', { lanes: '2' }, { artifacts });
+    for (const id of ['AE1', 'AE2', 'AE3']) writeFileSync(join(dir, 'tests', `${id}.spec.ts`), 'test');
+    const first = { results: ['AE1', 'AE2', 'AE3'].map(id => answer(id, 'pass')), summary: 'lane one' };
+    const listing = outcomes(artifacts, [
+      { node_id: 'qa__testers.tester-1', state: 'completed', output: first, loop_group_path: [{ groupId: 'qa__testers', iteration: 1 }] },
+      { node_id: 'qa__testers.tester-2', state: 'failed', loop_group_path: [{ groupId: 'qa__testers', iteration: 1 }] },
+    ]);
+    const resumed = runScript('engineer-qa/scripts/lane-pick.ts', { lanes: '2' }, { artifacts, env: { NODE_OUTCOMES_FILE: listing } }).output;
+    expect(lane(dir, 1, 'results.json').map((r: { id: string }) => r.id)).toEqual(['AE1', 'AE2', 'AE3']);
+    expect(resumed).toMatchObject({ finished: false, has1: false, has2: true });
+    expect(resumed?.work2).toContain("An earlier tester's answer for it was not taken: The tester stopped without an answer.");
+    // The second loop's record step reads its own testers.
+    writeFileSync(join(dir, 'tests', 'AE4.spec.ts'), 'test');
+    const again = outcomes(artifacts, [{ node_id: 'qa__testers-resumed.tester-2', state: 'completed', output: { results: [answer('AE4', 'fail')], summary: '' }, loop_group_path: [{ groupId: 'qa__testers-resumed', iteration: 1 }] }]);
+    expect(runScript('engineer-qa/scripts/lane-record.ts', { lanes: '2', group: 'testers-resumed' }, { artifacts, env: { NODE_OUTCOMES_FILE: again } }).output).toEqual({ finished: true });
+    expect(lane(dir, 2, 'results.json')).toEqual([expect.objectContaining({ id: 'AE4', status: 'fail' })]);
   });
 });
 
@@ -997,11 +1031,12 @@ describe('blind QA start', () => {
       ['a, b\nb, c', 'names an account twice'],
     ]) expect(start({ login_test: users, users: listed }).output).toMatchObject({ problem: 'not-configured', error: expect.stringContaining(error) });
   });
-  test('with no sign-in the testers are guests, three at once, as they share no account', () => {
+  test('with no sign-in one guest tester works, as testers without accounts would share the data', () => {
     const result = start({});
-    expect(result.output).toMatchObject({ problem: '', login: 'no', lanes: 3 });
+    expect(result.output).toMatchObject({ problem: '', login: 'no', lanes: 1 });
     expect(existsSync(join(result.artifacts, 'qa', 'runs.log'))).toBe(false);
-    for (const lane of [1, 2, 3]) expect(JSON.parse(readFileSync(join(result.dir, `.ew-qa-mcp-${lane}.json`), 'utf8')).mcpServers.playwright.args).toContain('EW_QA_AUTH=');
+    expect(JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp-1.json'), 'utf8')).mcpServers.playwright.args).toContain('EW_QA_AUTH=');
+    expect(existsSync(join(result.dir, '.ew-qa-mcp-2.json'))).toBe(false);
     result.stop();
   });
   test('the tester has copies of the fixture files, made before the seed runs', () => {
