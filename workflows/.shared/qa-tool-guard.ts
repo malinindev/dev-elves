@@ -7,16 +7,19 @@
 // server writes tests and reads the files the tester adds only inside it, and the tester's client
 // would give its own working folder, the checkout, where neither is. Every error answer the tester
 // gets is appended to `log`, a JSON line each, so the pack can tell a scenario blocked by its tool
-// from one the tester left.
+// from one the tester left. The test server lists every browser tool but runs only some: the guard
+// runs reload, forward, the mouse and held keys itself, as fixed Playwright code, and hides the
+// rest. It also cuts a bare pause to MAX_PAUSE_S: waiting for the text expected ends sooner.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { MAX_PAUSE_S, ownCode, UNRUN } from './qa-guard-tools.ts';
 
 type Message = {
   id?: string | number;
   method?: string;
-  params?: { requestId?: string | number; name?: string };
-  result?: { isError?: boolean; content?: { text?: string }[] };
+  params?: { requestId?: string | number; name?: string; arguments?: Record<string, unknown> };
+  result?: { isError?: boolean; content?: { type?: string; text?: string }[]; tools?: { name: string }[] };
   error?: { message?: string };
 };
 
@@ -36,6 +39,10 @@ const tools = new Map<string | number, string>();
 const answered = new Set<string | number>();
 /** What the tester sent while a restarted server was not ready yet. */
 let waiting: string[] | undefined;
+/** The tester's requests for the tool list, whose answers lose the tools no one runs. */
+const listings = new Set<string | number>();
+/** Bare pauses the guard cut, by call id, with the seconds asked for: their answers say so. */
+const cut = new Map<string | number, number>();
 
 const parse = (line: string): Message => {
   try {
@@ -128,6 +135,17 @@ function startServer(restart: boolean) {
       clearTimeout(open.get(message.id));
       open.delete(message.id);
       noteAnswer(message.id, message);
+      const asked = cut.get(message.id);
+      cut.delete(message.id);
+      if (listings.delete(message.id) && message.result?.tools) {
+        toTester({ ...message, result: { ...message.result, tools: message.result.tools.filter(tool => !UNRUN.has(tool.name)) } });
+        return;
+      }
+      if (asked !== undefined && message.result?.content) {
+        const note = { type: 'text', text: `The pause was cut from ${asked} s to ${MAX_PAUSE_S} s. Wait for what you expect instead (text, or textGone with time as its limit): it ends as soon as the page shows it.` };
+        toTester({ ...message, result: { ...message.result, content: [note, ...message.result.content] } });
+        return;
+      }
     }
     process.stdout.write(`${line}\n`);
   });
@@ -147,7 +165,8 @@ function toServer(line: string, answer = false) {
   server?.stdin?.write(`${line}\n`);
 }
 
-lines(process.stdin, line => {
+lines(process.stdin, received => {
+  let line = received;
   const message = parse(line);
   if (message.method === 'initialize') initialize = message;
   if (message.method === 'notifications/initialized') initialized = message;
@@ -159,9 +178,27 @@ lines(process.stdin, line => {
     tools.delete(cancelled);
     answered.add(cancelled);
   }
+  if (message.method === 'tools/list' && message.id !== undefined) listings.add(message.id);
   if (message.method === 'tools/call' && message.id !== undefined) {
     const id = message.id;
-    tools.set(id, message.params?.name ?? '');
+    const name = message.params?.name ?? '';
+    tools.set(id, name);
+    const args = message.params?.arguments ?? {};
+    let code: string | undefined;
+    try {
+      code = ownCode(name, args);
+    } catch (error) {
+      // The tester's own mistake, not the guard's: logged as the tool's answer.
+      const refused = { id, result: { content: [{ type: 'text', text: `Error: ${name}: ${error instanceof Error ? error.message : String(error)}.` }], isError: true } };
+      noteAnswer(id, refused);
+      toTester(refused);
+      return;
+    }
+    if (code) line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, name: 'browser_run_code_unsafe', arguments: { intent: typeof args.intent === 'string' && args.intent ? args.intent : name, code } } });
+    else if (name === 'browser_wait_for' && !args.text && !args.textGone && Number(args.time) > MAX_PAUSE_S) {
+      cut.set(id, Number(args.time));
+      line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, arguments: { ...args, time: MAX_PAUSE_S } } });
+    }
     open.set(
       id,
       setTimeout(() => {

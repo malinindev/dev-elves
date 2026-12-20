@@ -69,6 +69,8 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
+          # Takes a group the last loop left in hand, and may start a stopped app again.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
           output_format:
@@ -190,6 +192,8 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
+          # A stopped app is started again here: the seed takes up to 5 minutes, each app up to 5 more.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
             group: testers
@@ -217,6 +221,8 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
+          # Takes a group the last loop left in hand, and may start a stopped app again.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
           output_format:
@@ -289,6 +295,8 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
+          # A stopped app is started again here: the seed takes up to 5 minutes, each app up to 5 more.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
             group: testers-resumed

@@ -8,14 +8,18 @@
 // and then stands as unchecked.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { QA_DIR, toolErrorsFile } from './qa-app.ts';
+import { appsDown, MAX_LANES, QA_DIR, restartApps, toolErrorsFile } from './qa-app.ts';
 
 /** Checks a tester gets in one session, all on one project. */
 export const GROUP_SIZE = 3;
 /** Sessions a check gets before it stands as unchecked. */
 export const MAX_ATTEMPTS = 3;
 
-export type Check = { id: string; device: string; attempt: number; note: string };
+/**
+ * A check in a lane's queue; `seen` is what a tester reported for it in a session during which an
+ * app stopped: checked again, but kept when no later session gives a result.
+ */
+export type Check = { id: string; device: string; attempt: number; note: string; seen?: Omit<Result, 'lane'> };
 export type Answer = {
   id: string;
   device: string;
@@ -83,7 +87,13 @@ const appAnswer = (tool: string) => /^browser_verify_|^browser_wait_for$|^test_r
  * `errors` are the error answers the tester's tool gave in its session; `second` whether the lane
  * has a second user; `written` whether a test file exists.
  */
-export function judge(check: Check, answers: Answer[], errors: ToolError[], second: boolean, written: (test: string) => boolean): { result: Omit<Result, 'lane'> } | { retry: string } {
+export function judge(
+  check: Check,
+  answers: Answer[],
+  errors: ToolError[],
+  second: boolean,
+  written: (test: string) => boolean,
+): { result: Omit<Result, 'lane'> } | { retry: string; unrecorded?: Omit<Result, 'lane'> } {
   const found = answers.filter(a => a.id === check.id && a.device === check.device);
   if (!found.length) return { retry: 'The tester did not check it.' };
   if (found.length > 1) return { retry: 'The tester reported it more than once.' };
@@ -109,7 +119,7 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
   if (!observed) return { retry: `It was marked ${answer.status} without what the tester saw.` };
   const test = ownFile(check);
   const result = { id: check.id, device: check.device, status: answer.status, observed, test: answer.test === test && written(test) ? test : '' };
-  if (!result.test && check.attempt < MAX_ATTEMPTS) return { retry: `It was marked ${answer.status}, but its test ${test} was not written: write it with generator_write_test.` };
+  if (!result.test && check.attempt < MAX_ATTEMPTS) return { retry: `It was marked ${answer.status}, but its test ${test} was not written: write it with generator_write_test.`, unrecorded: result };
   return { result };
 }
 
@@ -117,8 +127,10 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
  * Judges the answer of the lane's tester (null when it gave none: it failed or stopped) for the
  * group it took: keeps each result, and puts back each check that has none with the reason, its
  * attempt counted; after MAX_ATTEMPTS a check stands as unchecked. Keeps the tester's summary.
+ * `stopped` names the apps that stopped during the session: what failed or was blocked then was
+ * seen on a dead app, so it goes back too.
  */
-export function recordLane(lane: number, answer: { results: Answer[]; summary: string } | null, second: boolean, dir = QA_DIR()) {
+export function recordLane(lane: number, answer: { results: Answer[]; summary: string } | null, second: boolean, dir = QA_DIR(), stopped = '') {
   const folder = laneDir(lane, dir);
   const current = read<{ checks: Check[]; started: number }>(join(folder, 'current.json'), { checks: [], started: 0 });
   if (!current.checks.length) return;
@@ -130,16 +142,31 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
   const results = read<Result[]>(join(folder, 'results.json'), []);
   const queue = read<Check[]>(join(folder, 'queue.json'), []);
   for (const check of current.checks) {
-    const verdict = answer ? judge(check, answer.results, errors, second, test => existsSync(join(dir, test))) : { retry: 'The tester stopped without an answer.' };
-    if ('result' in verdict) results.push({ ...verdict.result, lane });
-    else if (check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: verdict.retry });
-    else results.push({ id: check.id, device: check.device, status: 'blocked', observed: `Not checked: after ${MAX_ATTEMPTS} sessions QA had no result it could take. The last: ${verdict.retry}`, test: '', lane });
+    const judged = answer ? judge(check, answer.results, errors, second, test => existsSync(join(dir, test))) : { retry: 'The tester stopped without an answer.' };
+    // What a tester saw while an app was down may be the outage, or the change that brought it down.
+    const now = !stopped ? undefined : 'result' in judged ? judged.result : judged.unrecorded;
+    const seen = now && now.status !== 'pass' ? (outranked(now, check) ? check.seen : now) : undefined;
+    if (seen && check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: `The app (${stopped}) stopped during that session and was started again: check it again.`, seen });
+    else if (seen) results.push(withStop(seen, lane, `the app (${stopped}) stopped during this session`));
+    else if ('result' in judged && judged.result.status === 'blocked' && check.seen && outranked(judged.result, check)) results.push(withStop(check.seen, lane, `the app stopped during that session; a later one was blocked: ${judged.result.observed}`));
+    else if ('result' in judged) results.push({ ...judged.result, lane });
+    else if (check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: judged.retry });
+    else if (check.seen) results.push(withStop(check.seen, lane, `the app stopped during that session, and no later one gave a result: ${judged.retry}`));
+    else results.push({ id: check.id, device: check.device, status: 'blocked', observed: `Not checked: after ${MAX_ATTEMPTS} sessions QA had no result it could take. The last: ${judged.retry}`, test: '', lane });
   }
   write(join(folder, 'results.json'), results);
   write(join(folder, 'queue.json'), queue);
   write(join(folder, 'current.json'), { checks: [], started: 0 });
   if (answer?.summary.trim()) appendFileSync(join(folder, 'summary.md'), `${answer.summary.trim()}\n\n`);
 }
+
+/** How much a result proves: a fail with its test, a fail, a block. */
+const weight = (result: Omit<Result, 'lane'>) => (result.status === 'fail' ? (result.test ? 2 : 1) : 0);
+/** A later answer hides nothing stronger seen while an app was down, such as a fail with its test. */
+const outranked = (later: Omit<Result, 'lane'>, check: Check) => check.seen !== undefined && weight(check.seen) > weight(later);
+
+/** A tester's result from a session during which an app stopped, kept with that said. */
+const withStop = (seen: Omit<Result, 'lane'>, lane: number, why: string): Result => ({ ...seen, observed: `${seen.observed} (Seen while ${why.replace(/\.$/, '')}.)`, lane });
 
 /** Whether the lane has a group picked and not yet recorded. */
 export const groupInHand = (lane: number, dir = QA_DIR()) => read<{ checks: Check[] }>(join(laneDir(lane, dir), 'current.json'), { checks: [] }).checks.length > 0;
@@ -149,9 +176,52 @@ export function hasSecondUser(lane: number, dir = QA_DIR()): boolean {
   return read<string[]>(join(laneDir(lane, dir), 'accounts.json'), []).length === 2;
 }
 
+/**
+ * Ends every lane's work when the apps could not be started again: each check left, in hand or
+ * queued, stands as not checked with why.
+ */
+export function abandonLanes(lanes: number, why: string, dir = QA_DIR()) {
+  for (let lane = 1; lane <= lanes; lane += 1) {
+    const folder = laneDir(lane, dir);
+    if (!existsSync(folder)) continue;
+    const left = [...read<{ checks: Check[] }>(join(folder, 'current.json'), { checks: [] }).checks, ...read<Check[]>(join(folder, 'queue.json'), [])];
+    const results = read<Result[]>(join(folder, 'results.json'), []);
+    results.push(...left.map(check => (check.seen ? withStop(check.seen, lane, why) : { id: check.id, device: check.device, status: 'blocked' as const, observed: `Not checked: ${why}`, test: '', lane })));
+    write(join(folder, 'results.json'), results);
+    write(join(folder, 'queue.json'), []);
+    write(join(folder, 'current.json'), { checks: [], started: 0 });
+  }
+}
+
+/**
+ * Takes the answers of every lane's group in hand, `answerOf(lane)` (null when its tester gave
+ * none), noting an app that stopped during the session; then starts such an app again, between
+ * sessions, and when it does not start, ends the lanes' work.
+ */
+export async function recordSessions(lanes: number, answerOf: (lane: number) => { results: Answer[]; summary: string } | null, guard: string, dir = QA_DIR()) {
+  const stopped = (await appsDown()).join(', ');
+  for (let lane = 1; lane <= Math.min(lanes, MAX_LANES); lane += 1) {
+    if (groupInHand(lane, dir)) recordLane(lane, answerOf(lane), hasSecondUser(lane, dir), dir, stopped);
+  }
+  if (!stopped || lanesFinished(lanes, dir)) return;
+  // Under the step's 30 minutes: the seed takes up to 5, each app up to 5 more.
+  const failed = await restartApps(guard, Date.now() + 25 * 60_000);
+  if (failed) abandonLanes(lanes, `the app (${stopped}) stopped during QA and did not start again: ${failed.slice(0, 1000)}`, dir);
+}
+
 /** Whether every lane's queue is empty. */
 export function lanesFinished(lanes: number, dir = QA_DIR()): boolean {
   return Array.from({ length: lanes }, (_, i) => read<Check[]>(join(laneDir(i + 1, dir), 'queue.json'), [])).every(queue => !queue.length);
+}
+
+/** Results seen while an app was down, of checks QA stopped before it checked again. */
+export function seenLeft(dir = QA_DIR()): Result[] {
+  const lanes = existsSync(join(dir, 'lanes')) ? Array.from({ length: MAX_LANES }, (_, i) => i + 1).filter(lane => existsSync(laneDir(lane, dir))) : [];
+  return lanes.flatMap(lane => {
+    const folder = laneDir(lane, dir);
+    const left = [...read<{ checks: Check[] }>(join(folder, 'current.json'), { checks: [] }).checks, ...read<Check[]>(join(folder, 'queue.json'), [])];
+    return left.flatMap(check => (check.seen ? [withStop(check.seen, lane, 'the app stopped during that session, and QA stopped before it checked again')] : []));
+  });
 }
 
 /** The results every lane kept, and the testers' summaries. */

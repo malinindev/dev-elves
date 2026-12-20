@@ -1,13 +1,14 @@
 // Gives each lane's tester its next group of checks, with the scenarios' steps, the lane's
 // accounts and why an earlier answer for a check was not taken. A lane with nothing left gets
 // nothing, and its tester does not run. A group still in hand was never recorded: the first loop's
-// record step did not finish. Its answers are taken first, as that step would.
+// record step did not finish. Its answers are taken first, as that step would, an app that stopped
+// included.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { emit, input } from 'archon:script';
+import { emit, input, packDir } from 'archon:script';
 import { latestOutput } from '../../.shared/outcomes.ts';
 import { MAX_LANES, QA_DIR } from '../../.shared/qa-app.ts';
-import { type Answer, type Check, groupInHand, hasSecondUser, ownFile, pickGroup, recordLane } from '../../.shared/qa-lanes.ts';
+import { type Answer, type Check, groupInHand, ownFile, pickGroup, recordSessions } from '../../.shared/qa-lanes.ts';
 
 const dir = QA_DIR();
 const lanes = Number(input('lanes'));
@@ -32,8 +33,8 @@ function work(lane: number, checks: Check[]): string {
   return [`Project: ${checks[0].device}`, users ? `Your accounts:\n${users}` : '', ...listed].filter(Boolean).join('\n\n');
 }
 
-for (let lane = 1; lane <= Math.min(lanes, MAX_LANES); lane += 1) {
-  if (groupInHand(lane, dir)) recordLane(lane, latestOutput(`testers.tester-${lane}`) as { results: Answer[]; summary: string } | null, hasSecondUser(lane, dir), dir);
+if (Array.from({ length: Math.min(lanes, MAX_LANES) }, (_, i) => groupInHand(i + 1, dir)).some(Boolean)) {
+  await recordSessions(lanes, lane => latestOutput(`testers.tester-${lane}`) as { results: Answer[]; summary: string } | null, join(packDir(), '.shared', 'qa-tool-guard.ts'), dir);
 }
 const picked = Array.from({ length: MAX_LANES }, (_, i) => (i < lanes ? work(i + 1, pickGroup(i + 1, dir)) : ''));
 emit({
