@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { uploadProblem } from '../workflows/.shared/qa-upload.ts';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 describe('approval decision', () => {
@@ -589,9 +590,10 @@ describe('blind QA result', () => {
   test('a round in which the tester carried out no scenario is no QA result: the environment failed', () => {
     const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account', test: '' });
     const all = finish([blocked('AE1'), blocked('AE2')]);
-    expect(all.output).toMatchObject({ ran: false, passed: false, problem: 'environment' });
+    // Why, in the tester's words, for the remark of the pull requests.
+    expect(all.output).toMatchObject({ ran: false, passed: false, problem: 'environment', reason: 's' });
     expect(all.report()).toContain('QA could not carry out any scenario in this environment');
-    expect(finish([blocked('AE1'), pass('AE2')]).output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+    expect(finish([blocked('AE1'), pass('AE2')]).output).toMatchObject({ ran: true, passed: false, problem: 'failed', reason: '' });
     // An answer that checked nothing, or only scenarios the plan does not have, carried out none either.
     expect(finish([]).output).toMatchObject({ ran: false, problem: 'environment' });
     expect(finish([blocked('AE1')]).output).toMatchObject({ ran: false, problem: 'environment' });
@@ -602,10 +604,47 @@ describe('blind QA result', () => {
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     const env = { NODE_OUTCOMES_FILE: outcomes(artifacts, [{ node_id: 'qa__qa', state: 'failed' }]) };
     const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '' }, { artifacts, env }).output;
-    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing' });
+    // The start's error, which may end with the app's or the seed's log, stays in the report, out of the remarks.
+    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing', reason: '' });
     expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: tool-missing. playwright-mcp is not installed');
     expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop' }, { artifacts, env }).output).toMatchObject({ ran: false, problem: 'incomplete' });
   });
+});
+
+describe("the tester's file upload", () => {
+  // Playwright's own test MCP server where this machine has it, as the tester's; else the stand-in.
+  const installed = Bun.which('playwright-mcp');
+  const real = installed ? [join(dirname(realpathSync(installed)), 'node_modules', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) : undefined;
+  for (const [kind, playwright] of [['stand-in', ''], ['Playwright', real]] as const) {
+    test.skipIf(kind === 'Playwright' && !playwright)(`${kind}: a file inside the checkout is added, one outside it is refused`, async () => {
+      const dir = scratch();
+      const bin = join(dir, 'bin');
+      if (!playwright) fakePlaywright(bin);
+      const cli = playwright || join(bin, 'node_modules', 'playwright');
+      const checkout = join(dir, 'checkout');
+      mkdirSync(checkout);
+      writeFileSync(join(checkout, 'in.pdf'), 'pdf');
+      writeFileSync(join(dir, 'out.pdf'), 'pdf');
+      const here = process.cwd();
+      process.chdir(checkout);
+      try {
+        expect(await uploadProblem(join(checkout, 'in.pdf'), cli, join(dir, 'project'))).toBe('');
+        const refused = await uploadProblem(join(dir, 'out.pdf'), cli, join(dir, 'project2'));
+        expect(refused).toContain("The tester's browser tool could not add");
+        expect(refused).toContain('outside allowed roots');
+        // A server that cannot start (no node on PATH) is said, not a crash.
+        const path = process.env.PATH;
+        process.env.PATH = join(dir, 'nowhere');
+        try {
+          expect(await uploadProblem(join(checkout, 'in.pdf'), cli, join(dir, 'project3'))).toContain('the server did not start');
+        } finally {
+          process.env.PATH = path;
+        }
+      } finally {
+        process.chdir(here);
+      }
+    }, 120_000);
+  }
 });
 
 describe('blind QA start', () => {
@@ -681,9 +720,11 @@ describe('blind QA start', () => {
   test('the tester has copies of the fixture files, made before the seed runs', () => {
     const seeded = join(scratch(), 'seeded');
     const result = start({ fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo changed > fixtures/pdf/one.pdf; echo done` });
-    const files = join(result.artifacts, 'qa', 'files');
+    const files = join(result.dir, '.ew-qa-files');
     expect(result.output).toMatchObject({ problem: '', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
     expect(readFileSync(join(files, 'repo', 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
+    // Inside the checkout, where the tester's browser tool reads files, and out of git.
+    expect(execFileSync('git', ['status', '--porcelain', '--', '.ew-qa-files'], { cwd: result.dir, encoding: 'utf8' })).toBe('');
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
     expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('done\n');
     result.stop();
@@ -725,7 +766,7 @@ describe('blind QA start', () => {
       { scenario: 'AE5', name: '../../escape.md', content: 'x' },
     ];
     const result = start({}, { scenarios: '## AE2: bad line\n\nsteps\n', scenarioFiles: listed });
-    const files = join(result.artifacts, 'qa', 'files', 'scenarios');
+    const files = join(result.dir, '.ew-qa-files', 'scenarios');
     const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', '.csv'), join(files, 'AE5', 'notes.md')];
     expect(String(result.output?.fixtures).split('\n')).toEqual([...staged, '(left out: a second "notes.md" of AE5)', '(left out: "../../escape.md" of AE5, which is not a file name)']);
     expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);

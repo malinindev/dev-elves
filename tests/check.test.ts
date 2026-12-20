@@ -86,6 +86,9 @@ describe('what validation found', () => {
     const c = checkout();
     expect(findings(c, { qa: { ran: false, passed: false, report: '/qa/report.md', problem: 'environment' } }).output).toMatchObject({ any: false });
     expect(c.remarks()).toEqual(['Blind QA could not carry out any scenario in this environment (sign-in, files or data), so it judged nothing. Check qa_login_test, qa_fixtures and qa_seed_command with /setup-repo. See /qa/report.md.']);
+    const why = checkout();
+    findings(why, { qa: { ran: false, passed: false, report: '/qa/report.md', problem: 'environment', reason: 'browser_file_upload refuses every file: outside allowed roots.' } });
+    expect(why.remarks()).toEqual([expect.stringContaining('so it judged nothing. Check qa_login_test, qa_fixtures and qa_seed_command with /setup-repo. Why: browser_file_upload refuses every file: outside allowed roots. See /qa/report.md.')]);
     const silent = checkout();
     findings(silent);
     expect(silent.remarks()).toEqual(['Blind QA did not report.']);
@@ -293,7 +296,9 @@ describe('the replay of every recorded scenario on the final code', () => {
     c.recordTest('tests/AE1.spec.ts');
     writeJson(join(c.qa, 'results.json'), [result('AE1', 'pass')]);
     expect(c.run('replay', { ...c.qaSettings, qa_start_command: '' }).output).toEqual({ ran: false, passed: false, failed: 0 });
-    expect(c.remarks()[0]).toStartWith("The replay of blind QA's recorded tests did not complete: The apps did not start for the replay (not-configured)");
+    // Why, with the app's or the seed's log, stays in the report, out of the pull requests.
+    expect(c.remarks()).toEqual([`The replay of blind QA's recorded tests did not complete; why is in ${join(c.qa, 'replay.md')}.`]);
+    expect(c.read('qa/replay.md')).toContain('The apps did not start for the replay (not-configured)');
   });
 });
 

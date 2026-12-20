@@ -3,7 +3,9 @@
 // on every project QA checks, matched by ID: a missing or duplicated check is not a pass, and a
 // pass or fail with no test file written is said. A round in which the tester carried out no
 // scenario (each blocked or left out) is no QA result: the environment failed (sign-in, files,
-// data), not the change.
+// data), not the change, and `reason` says why, in the tester's words. A start that failed gives
+// none: its error holds the app's and the seed's logs, which stay in the report, out of the pull
+// requests.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
@@ -20,13 +22,15 @@ const answer = lastOutput('qa') as Answer;
 const problem = input('problem');
 const projects = input('projects').split(',').map(d => d.trim()).filter(Boolean);
 const report = join(dir, 'report.md');
+/** Why QA judged nothing, short enough for a remark of the pull requests. */
+const shorten = (text: string) => (text.length > 1000 ? `${text.slice(0, 1000)}…` : text).trim();
 
 if (problem) {
   writeFileSync(report, `# Blind QA\n\nQA did not run: ${problem}. ${input('error')}\n`);
-  emit({ ran: false, passed: false, report, problem });
+  emit({ ran: false, passed: false, report, problem, reason: '' });
 } else if (!answer) {
   writeFileSync(report, '# Blind QA\n\nThe tester returned no answer.\n');
-  emit({ ran: false, passed: false, report, problem: 'incomplete' });
+  emit({ ran: false, passed: false, report, problem: 'incomplete', reason: '' });
 } else {
   const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
   const ids = existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : [];
@@ -50,6 +54,6 @@ if (problem) {
     ? 'QA could not carry out any scenario in this environment, so it judged nothing.'
     : `${results.filter(r => r.status === 'pass').length} of ${results.length} ${unit} passed.`;
   writeFileSync(report, `# Blind QA\n\n${verdict}\n\n${answer.summary}\n\n${lines.join('\n')}\n`);
-  if (environment) emit({ ran: false, passed: false, report, problem: 'environment' });
-  else emit({ ran: true, passed, report, problem: passed ? '' : 'failed' });
+  if (environment) emit({ ran: false, passed: false, report, problem: 'environment', reason: shorten(answer.summary) });
+  else emit({ ran: true, passed, report, problem: passed ? '' : 'failed', reason: '' });
 }
