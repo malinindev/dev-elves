@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
-import { laneCount, loginProblem, mcpFile, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, startApps, stopApp, testerServer, writeTestProject } from '../../.shared/qa-app.ts';
+import { laneCount, loginProblem, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, startApps, stopApp, writeTestProject, writeTesterConfigs } from '../../.shared/qa-app.ts';
 import { planLanes } from '../../.shared/qa-lanes.ts';
 import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
@@ -94,11 +94,8 @@ async function start() {
   const lanes = laneCount(loginTest, users);
   planLanes(ids, devices, lanes);
   const guard = join(packDir(), '.shared', 'qa-tool-guard.ts');
-  signedIn.lanes.forEach((sessions, index) => {
-    const lane = index + 1;
-    writeFileSync(join(dir, 'lanes', String(lane), 'accounts.json'), JSON.stringify(loginTest.trim() ? (users[index] ?? []) : []));
-    writeFileSync(mcpFile(lane), JSON.stringify({ mcpServers: { playwright: testerServer(dir, sessions, loginTest, playwright, guard, lane) } }));
-  });
+  signedIn.lanes.forEach((_, index) => writeFileSync(join(dir, 'lanes', String(index + 1), 'accounts.json'), JSON.stringify(loginTest.trim() ? (users[index] ?? []) : [])));
+  writeTesterConfigs(signedIn.lanes, loginTest, playwright, guard);
   emit({
     apps: started.apps.map(app => (started.apps.length === 1 ? app.url : `${app.name}: ${app.url}`)).join('\n'),
     projects: devices.join(','),

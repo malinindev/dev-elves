@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runTests, type Settings, signIn, writeTestProject } from '../workflows/.shared/qa-app.ts';
 import { type Answer, type Check, judge, lanesFinished, MAX_ATTEMPTS, pickGroup, planLanes, recordLane } from '../workflows/.shared/qa-lanes.ts';
+import { ownCode } from '../workflows/.shared/qa-guard-tools.ts';
 import { testerPathProblem } from '../workflows/.shared/qa-tester-check.ts';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -797,10 +798,15 @@ test('two users', async ({ page, secondPage }) => {
   await expect(page.getByRole('heading')).toHaveText('Signed in as ann');
   await secondPage.goto('/');
   await expect(secondPage.getByRole('heading')).toHaveText('Signed in as bob');
+  // The page itself loads at full speed; its data waits.
   const started = Date.now();
   await page.goto('/big');
-  console.log('took ' + (Date.now() - started));
-  expect(Date.now() - started)${slow ? '.toBeGreaterThan(1500)' : '.toBeLessThan(1500)'};
+  expect(Date.now() - started).toBeLessThan(1500);
+  for (const each of [page, secondPage]) {
+    const asked = Date.now();
+    await each.evaluate(() => fetch('/big').then(response => response.text()));
+    expect(Date.now() - asked)${slow ? '.toBeGreaterThan(1500)' : '.toBeLessThan(1500)'};
+  }
 });
 `;
       writeFileSync(join(dir, 'qa', 'tests', 'slow.spec.ts'), timed(true));
@@ -824,9 +830,10 @@ test('two users', async ({ page, secondPage }) => {
 });
 
 /** An MCP client of the tester's browser tool over stdio, which gives its workspace when asked. */
+type Reply = { result?: { content?: { text?: string }[]; isError?: boolean; tools?: { name: string }[] } };
 function mcpClient(command: string[], root: string) {
   const child = spawn(command[0], command.slice(1), { stdio: ['pipe', 'pipe', 'ignore'] });
-  const waiting = new Map<number, (reply: { result?: { content?: { text?: string }[]; isError?: boolean } }) => void>();
+  const waiting = new Map<number, (reply: Reply) => void>();
   let buffer = '';
   let next = 0;
   const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
@@ -843,13 +850,17 @@ function mcpClient(command: string[], root: string) {
   const request = (method: string, params: object) => {
     next += 1;
     const id = next;
-    const reply = new Promise<{ result?: { content?: { text?: string }[]; isError?: boolean } }>(resolve => waiting.set(id, resolve));
+    const reply = new Promise<Reply>(resolve => waiting.set(id, resolve));
     send({ id, method, params });
     return reply;
   };
   const call = async (name: string, args: object) => {
     const reply = await request('tools/call', { name, arguments: { intent: 'check', ...args } });
     return { error: Boolean(reply.result?.isError), text: (reply.result?.content ?? []).map(part => part.text ?? '').join('\n') };
+  };
+  const list = async () => {
+    const reply = await request('tools/list', {});
+    return (reply.result?.tools ?? []).map(tool => tool.name);
   };
   const open = async () => {
     await request('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: {} }, clientInfo: { name: 'test', version: '1' } });
@@ -858,8 +869,55 @@ function mcpClient(command: string[], root: string) {
   const exited = new Promise(resolve => child.on('exit', resolve));
   /** Cancels the last request sent, as a client that gave up on it does. */
   const cancel = () => send({ method: 'notifications/cancelled', params: { requestId: next } });
-  return { open, call, cancel, close: () => { child.stdin.end(); return exited; } };
+  return { open, call, list, cancel, close: () => { child.stdin.end(); return exited; } };
 }
+
+describe('an app that stops during QA', () => {
+  /** A lane with AE1-AE3 in hand and AE4 queued, whose app ran on a port nothing answers now. */
+  async function stoppedApp(start: string) {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    const qa = join(artifacts, 'qa');
+    mkdirSync(join(qa, 'tests'), { recursive: true });
+    planLanes(['AE1', 'AE2', 'AE3', 'AE4'], ['desktop'], 1, qa);
+    pickGroup(1, qa);
+    for (const id of ['AE1', 'AE2']) writeFileSync(join(qa, 'tests', `${id}.spec.ts`), 'test');
+    const gone = Bun.serve({ port: 0, fetch: () => new Response('ok') });
+    const url = `http://localhost:${gone.port}`;
+    gone.stop(true);
+    writeJson(join(artifacts, 'qa-runtime', 'apps.json'), [{ name: 'shop', url, ready: '/' }]);
+    writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: shop\n  paths: [apps/shop/]\n  start: ${start}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' });
+    const bin = join(dir, 'bin');
+    fakePlaywright(bin);
+    const answer = { results: [{ id: 'AE1', status: 'pass' }, { id: 'AE2', status: 'fail' }, { id: 'AE3', status: 'blocked', blocked_by: 'tool', evidence: 'net::ERR_CONNECTION_REFUSED' }].map(r => ({ device: 'desktop', observed: 'seen', test: `tests/${r.id}.spec.ts`, blocked_by: '', evidence: '', ...r })), summary: '' };
+    const listing = outcomes(artifacts, [{ node_id: 'qa__testers.tester-1', state: 'completed', output: answer, loop_group_path: [{ groupId: 'qa__testers', iteration: 1 }] }]);
+    const env = { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing };
+    const recorded = runScript('engineer-qa/scripts/lane-record.ts', { lanes: '1', group: 'testers' }, { artifacts, cwd: dir, env });
+    const lane = (file: string) => JSON.parse(readFileSync(join(qa, 'lanes', '1', file), 'utf8'));
+    const answers = await fetch(url).then(r => r.text(), () => 'nothing');
+    runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
+    return { recorded, answers, results: lane('results.json'), queue: lane('queue.json') };
+  }
+
+  test('is started again on its port, and what the tester saw on it, but a pass, is checked again', async () => {
+    const server = `node -e "require('http').createServer((q, r) => r.end('back')).listen(process.env.PORT)"`;
+    const { recorded, answers, results, queue } = await stoppedApp(server);
+    expect(recorded.output).toEqual({ finished: false });
+    expect(answers).toBe('back');
+    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass']);
+    expect(queue.map((c: Check) => `${c.id} ${c.attempt}`)).toEqual(['AE4 1', 'AE2 2', 'AE3 2']);
+    expect(queue[1].note).toBe('The app (shop) stopped during that session and was started again: check it again.');
+  }, 60_000);
+
+  test('that does not start again leaves the checks not done as not checked, with why', async () => {
+    const { recorded, results, queue } = await stoppedApp('echo emulator crashed; exit 1');
+    expect(recorded.output).toEqual({ finished: true });
+    expect(queue).toEqual([]);
+    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE4 blocked', 'AE2 blocked', 'AE3 blocked']);
+    expect(results[1].observed).toStartWith('Not checked: the app (shop) stopped during QA and did not start again: ');
+    expect(results[1].observed).toContain('emulator crashed');
+  }, 60_000);
+});
 
 describe("the tester's browser tool has a limit per call", () => {
   const guard = join(PACK, '.shared', 'qa-tool-guard.ts');
@@ -899,6 +957,40 @@ describe("the tester's browser tool has a limit per call", () => {
     await client.close();
   }, 30_000);
 
+  test("the guard's code for a tool is built from its numbers and names only", () => {
+    expect(ownCode('browser_navigate_forward')).toBe('async (page) => { await page.goForward(); }');
+    expect(ownCode('browser_mouse_click_xy', { x: 5, y: 6, clickCount: 2 })).toBe("async (page) => { await page.mouse.click(5, 6, { ...{ button: 'left' }, clickCount: 2, delay: 0 }); }");
+    expect(ownCode('browser_mouse_drag_xy', { startX: 1, startY: 2, endX: 3, endY: 4 })).toBe('async (page) => { await page.mouse.move(1, 2); await page.mouse.down(); await page.mouse.move(3, 4, { steps: 10 }); await page.mouse.up(); }');
+    expect(ownCode('browser_mouse_wheel', { deltaY: 300 })).toBe('async (page) => { await page.mouse.wheel(0, 300); }');
+    expect(ownCode('browser_keyup', { key: "a'); x('" })).toBe(`async (page) => { await page.keyboard.up(${JSON.stringify("a'); x('")}); }`);
+    expect(() => ownCode('browser_mouse_up', { button: 'left); x(' })).toThrow('button is left, right or middle');
+    expect(() => ownCode('browser_keydown', {})).toThrow('key is the name of a key');
+    expect(() => ownCode('browser_mouse_move_xy', { x: 1 })).toThrow('not a number');
+    expect(ownCode('browser_click', { x: 1 })).toBeUndefined();
+  });
+
+  test('the tools the server lists but does not run are run by the guard or hidden, and a bare pause is cut', async () => {
+    const dir = scratch();
+    const bin = join(dir, 'bin');
+    fakePlaywright(bin);
+    const log = join(dir, 'tool-errors.jsonl');
+    const client = mcpClient([process.execPath, guard, '60000', dir, log, 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], scratch());
+    await client.open();
+    expect(await client.list()).toEqual(['browser_click', 'browser_reload', 'browser_mouse_down', 'browser_wait_for', 'browser_run_code_unsafe']);
+    expect(await client.call('browser_reload', {})).toEqual({ error: false, text: 'ran async (page) => { await page.reload(); }' });
+    expect(await client.call('browser_mouse_down', { button: 'right' })).toEqual({ error: false, text: "ran async (page) => { await page.mouse.down({ button: 'right' }); }" });
+    // Only numbers and names go into the code; anything else is the tool's own error.
+    const refused = await client.call('browser_mouse_move_xy', { x: '1); process.exit(', y: 2 });
+    expect(refused).toEqual({ error: true, text: 'Error: browser_mouse_move_xy: a coordinate or count is not a number.' });
+    expect(readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))).toEqual([{ at: expect.any(Number), tool: 'browser_mouse_move_xy', text: refused.text }]);
+    const pause = await client.call('browser_wait_for', { time: 30 });
+    expect(pause).toEqual({ error: false, text: expect.stringContaining('The pause was cut from 30 s to 5 s.') });
+    expect(pause.text).toContain('waited {"intent":"check","time":5}');
+    // A wait for text keeps its time, as the limit of that wait.
+    expect(await client.call('browser_wait_for', { text: 'Saved', time: 30 })).toEqual({ error: false, text: 'waited {"intent":"check","text":"Saved","time":30}' });
+    await client.close();
+  }, 30_000);
+
   // Playwright's own test MCP server where this machine has it, with the config the tester gets.
   const installed = Bun.which('playwright-mcp');
   const real = installed ? [join(dirname(realpathSync(installed)), 'node_modules', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) : undefined;
@@ -918,6 +1010,30 @@ describe("the tester's browser tool has a limit per call", () => {
       expect(Date.now() - started).toBeLessThan(30_000);
       expect(click).toMatchObject({ error: true, text: expect.stringContaining('intercepts pointer events') });
       expect(readFileSync(join(dir, 'errors.jsonl'), 'utf8')).toContain('intercepts pointer events');
+      await client.close();
+    } finally {
+      process.env.ARTIFACTS_DIR = artifacts;
+      app.stop(true);
+    }
+  }, 120_000);
+  test.skipIf(!real)('Playwright: reload, forward, the mouse by coordinates and a held key work', async () => {
+    const page = '<body style="margin:0"><div id="pad" style="width:300px;height:300px" onmousedown="document.title=\'down\'" onmouseup="document.title+=\' up\'"></div><script>addEventListener("keydown", e => document.title += " " + e.key)</script></body>';
+    const app = Bun.serve({ port: 0, fetch: () => new Response(page, { headers: { 'content-type': 'text/html' } }) });
+    const dir = scratch();
+    const artifacts = process.env.ARTIFACTS_DIR;
+    process.env.ARTIFACTS_DIR = dir;
+    try {
+      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
+      const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), join(dir, 'errors.jsonl'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
+      await client.open();
+      const listed = await client.list();
+      expect(listed).toEqual(expect.arrayContaining(['browser_reload', 'browser_navigate_forward', 'browser_mouse_drag_xy', 'browser_keydown']));
+      expect(listed).not.toContain('browser_check');
+      expect((await client.call('generator_setup_page', { plan: 'Pad.' })).error).toBe(false);
+      for (const [name, args] of [['browser_reload', {}], ['browser_navigate_forward', {}], ['browser_mouse_move_xy', { x: 50, y: 50 }], ['browser_mouse_down', {}], ['browser_mouse_up', {}], ['browser_keydown', { key: 'Shift' }], ['browser_keyup', { key: 'Shift' }]] as const) {
+        expect({ name, ...(await client.call(name, args)) }).toMatchObject({ name, error: false });
+      }
+      expect((await client.call('browser_evaluate', { function: '() => document.title' })).text).toContain('down up Shift');
       await client.close();
     } finally {
       process.env.ARTIFACTS_DIR = artifacts;
@@ -1491,12 +1607,13 @@ describe('blind QA starts the apps the change touches', () => {
     const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, devices, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output;
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
     const saved = join(artifacts, 'qa-runtime', 'apps.json');
-    return { ...started, names: existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).map((app: { name: string }) => app.name) : [] };
+    return { ...started, settings: existsSync(join(artifacts, 'qa-runtime', 'settings.json')), names: existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).map((app: { name: string }) => app.name) : [] };
   }
 
   test('only the app whose files changed', () => {
     const started = qaStart('apps/shop/page.js', apps);
-    expect(started).toMatchObject({ problem: '', names: ['shop'] });
+    // With how it started them, for a start again between testers.
+    expect(started).toMatchObject({ problem: '', names: ['shop'], settings: true });
     expect(String(started.apps)).toMatch(/^http:\/\/localhost:\d+$/);
   });
   test('every app when the change is in shared code', () => {

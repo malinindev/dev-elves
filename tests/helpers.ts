@@ -102,9 +102,14 @@ if (process.argv[2] === 'run-test-mcp-server') {
       buffer = buffer.slice(end + 1);
       if (message.id === 'roots') root = fs.realpathSync(new URL(message.result.roots[0].uri).pathname);
       else if (message.method === 'initialize') { send({ id: message.id, result: { capabilities: {} } }); send({ id: 'roots', method: 'roots/list' }); }
+      // As the real one, it lists tools it does not run, and runs code it is given.
+      else if (message.method === 'tools/list') send({ id: message.id, result: { tools: ['browser_click', 'browser_reload', 'browser_check', 'browser_mouse_down', 'browser_wait_for', 'browser_run_code_unsafe'].map(name => ({ name, inputSchema: { type: 'object' } })) } });
       else if (message.method === 'tools/call') {
         const { name, arguments: args } = message.params;
-        if (name === 'browser_file_upload') {
+        if (name === 'browser_run_code_unsafe') text(message.id, 'ran ' + args.code);
+        else if (name === 'browser_wait_for') text(message.id, 'waited ' + JSON.stringify(args));
+        else if (name === 'browser_reload' || name === 'browser_check') text(message.id, 'Error: Tool "' + name + '" not found', true);
+        else if (name === 'browser_file_upload') {
           const denied = process.env.EW_FAKE_DENY_UPLOAD ? args.paths[0] : args.paths.find(file => !inside(file));
           if (denied) text(message.id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root + '/.playwright-mcp, ' + root, true);
           else { uploaded = args.paths.length; text(message.id, 'uploaded'); }

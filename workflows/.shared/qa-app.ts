@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 export type App = { name: string; paths: string[]; start: string; ready: string };
-export type Running = { name: string; url: string };
+export type Running = { name: string; url: string; ready?: string };
 /**
  * The QA settings a start needs; `login` is qa_login_test, whose secrets never reach a log or a
  * test, and `users` is qa_users, the accounts it signs in, a line per tester working at once.
@@ -43,6 +43,8 @@ const STOP_GRACE_MS = 30_000;
 /** The URL of each app, kept from the first start: `[{ name, url }]`. Not in qa/, which a continued run takes over. */
 const APPS_FILE = () => join(RUNTIME_DIR(), 'apps.json');
 const READY_TIMEOUT_MS = 5 * 60_000;
+/** The settings of the QA start, kept so a restart of the apps between testers starts the same ones. */
+const SETTINGS_FILE = () => join(RUNTIME_DIR(), 'settings.json');
 
 /** The Playwright package `@playwright/mcp` brings, whose test runner and test MCP server QA uses; '' when absent. */
 export function playwrightDir(): string {
@@ -164,10 +166,13 @@ export async function startApps(settings: Settings, deadline: number, remember =
       stopApp();
       return { problem: 'app-failed', error: started.error };
     }
-    running.push({ name: app.name, url: started.url });
+    running.push({ name: app.name, url: started.url, ready: app.ready });
   }
   // A trial start (the preflight's) keeps no ports: the run's QA chooses its apps by the change.
-  if (remember) writeFileSync(APPS_FILE(), JSON.stringify(running, null, 2));
+  if (remember) {
+    writeFileSync(APPS_FILE(), JSON.stringify(running, null, 2));
+    writeFileSync(SETTINGS_FILE(), JSON.stringify(settings));
+  }
   return { apps: running };
 }
 
@@ -322,6 +327,43 @@ function waitForGroups(groups: number[], ms: number): number[] {
   return left;
 }
 
+/** Writes each lane's tester MCP config, for the sessions it signs in with. */
+export function writeTesterConfigs(lanes: Sessions[], login: string, playwright: string, guard: string, dir = QA_DIR()) {
+  lanes.forEach((sessions, index) => {
+    const lane = index + 1;
+    writeFileSync(mcpFile(lane), JSON.stringify({ mcpServers: { playwright: testerServer(dir, sessions, login, playwright, guard, lane) } }));
+  });
+}
+
+/** The started apps that no longer answer at their ready path (a refused connection or a 5xx), by name. */
+export async function appsDown(): Promise<string[]> {
+  if (!existsSync(APPS_FILE())) return [];
+  const apps = JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[];
+  const answers = await Promise.all(
+    apps.map(app => fetch(`${app.url}${app.ready ?? '/'}`, { signal: AbortSignal.timeout(10_000) }).then(r => r.status < 500, () => false)),
+  );
+  return apps.filter((_, i) => !answers[i]).map(app => app.name);
+}
+
+/**
+ * Starts the apps of this QA again, on their ports and after the seed, signs in again (a restarted
+ * emulator may not know the earlier sessions) and points the testers' configs at the new sessions.
+ * Run between the testers' sessions, never during one. Returns why it failed, or ''.
+ */
+export async function restartApps(guard: string, deadline: number): Promise<string> {
+  if (!existsSync(SETTINGS_FILE())) return 'QA kept no record of how it started the apps.';
+  const settings = JSON.parse(readFileSync(SETTINGS_FILE(), 'utf8')) as Settings;
+  const started = await startApps(settings, deadline);
+  if ('problem' in started) return started.error;
+  const signed = signIn(settings.login, settings.users);
+  if (signed.error) {
+    stopApp();
+    return signed.error;
+  }
+  writeTesterConfigs(signed.lanes, settings.login, playwrightDir(), guard);
+  return '';
+}
+
 /**
  * Stops the apps the last start in this checkout began, a cancelled run's included, and waits
  * until they have ended, so their ports are free for the next start; removes the QA node's MCP
@@ -372,9 +414,10 @@ export const toolErrorsFile = (lane: number, dir = QA_DIR()) => join(dir, 'lanes
 
 /**
  * The test module the tester's tests import (`ew-qa`): Playwright's `test` and `expect`, with
- * `test.use({ slowNetwork: true })` for a slow mobile network (Chromium's emulation of a slow
- * 4G: 563 ms latency, 1.4 Mbit/s down, 675 kbit/s up) and `secondPage`, a page of its own
- * browser context signed in as the second user of qa_users.
+ * `test.use({ slowNetwork: true })` for a slow network to the app's data: each fetch and XHR
+ * request waits SLOW_DATA_MS before it goes out, while the page and its scripts load at full
+ * speed (throttling those too would hold a dev server's hundreds of modules for many minutes);
+ * and `secondPage`, a page of its own browser context signed in as the second user of qa_users.
  */
 function writeQaModule(dir: string) {
   mkdirSync(dir, { recursive: true });
@@ -383,11 +426,14 @@ function writeQaModule(dir: string) {
 
 export { expect };
 
-const SLOW = { offline: false, latency: 563, downloadThroughput: 180 * 1024, uploadThroughput: 84 * 1024 };
+const SLOW_DATA_MS = 2000;
 
 async function slow(page) {
-  const session = await page.context().newCDPSession(page);
-  await session.send('Network.emulateNetworkConditions', SLOW);
+  await page.route('**/*', async route => {
+    const kind = route.request().resourceType();
+    if (kind === 'fetch' || kind === 'xhr') await new Promise(resolve => setTimeout(resolve, SLOW_DATA_MS));
+    await route.fallback();
+  });
 }
 
 export const test = base.extend({

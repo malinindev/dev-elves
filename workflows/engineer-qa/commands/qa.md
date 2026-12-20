@@ -43,13 +43,23 @@ never use any other file. A scenario that needs a kind of file none of these is:
 `generator_setup_page` takes a `seedFile`, the page you get:
 
 - `tests/seed.spec.ts`: the app's start page, signed in as the first user;
-- `tests/seed-slow-network.spec.ts`: the same, on a slow mobile network (high latency, low
-  bandwidth), for a scenario about loading, slow uploads or a slow connection;
+- `tests/seed-slow-network.spec.ts`: the same, with a slow network to the app's data: each
+  request for data (fetch, XHR) waits 2 s, while the page itself loads at full speed. For a
+  scenario about loading states, slow saves or a slow connection;
 - `tests/seed-second-user.spec.ts`, when there is a second user: the start page signed in as the
   second user.
 
 Each `generator_setup_page` gives a new page and starts a new recording; what you did before
 stays in the app. A second tab of the same user is `browser_tabs` (new).
+
+Besides the clicks and keys by element, you have `browser_reload`, `browser_navigate_back` and
+`browser_navigate_forward`; the mouse by coordinates, read off a screenshot
+(`browser_mouse_move_xy`, `browser_mouse_down`, `browser_mouse_up`, `browser_mouse_drag_xy`,
+`browser_mouse_click_xy`, `browser_mouse_wheel`), for what shows while a button is held, such
+as a drag in progress; and a key held down (`browser_keydown`, `browser_keyup`).
+
+Wait for what you expect: `browser_wait_for` with `text`, or `textGone` for a spinner, ends as
+soon as the page shows it, with `time` as its limit. A bare pause is cut to 5 s.
 
 ## For each of your checks
 

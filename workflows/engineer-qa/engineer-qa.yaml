@@ -190,6 +190,8 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
+          # A stopped app is started again here: the seed takes up to 5 minutes, each app up to 5 more.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
             group: testers
@@ -289,6 +291,8 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
+          # A stopped app is started again here: the seed takes up to 5 minutes, each app up to 5 more.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
             group: testers-resumed
