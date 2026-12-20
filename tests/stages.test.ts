@@ -738,6 +738,14 @@ describe('blind QA lanes', () => {
     logRefusal();
     recordLane(1, { results: [refused], summary: '' }, false, dir);
     expect(lane(dir, 1, 'results.json')).toEqual([expect.objectContaining({ status: 'fail', observed: expect.stringContaining('Error 502 (Seen while the app stopped during that session; a later one was blocked: ') })]);
+    // A fail with its test is not replaced by one whose test was not written.
+    planLanes(['AE1'], ['desktop'], 1, dir);
+    writeFileSync(join(dir, 'tests', 'AE1.spec.ts'), 'test');
+    pickGroup(1, dir);
+    recordLane(1, { results: [answer('AE1', 'fail', { observed: 'first' })], summary: '' }, false, dir, 'shop');
+    pickGroup(1, dir);
+    recordLane(1, { results: [answer('AE1', 'fail', { observed: 'second', test: '' })], summary: '' }, false, dir, 'shop');
+    expect(lane(dir, 1, 'queue.json')[0].seen).toMatchObject({ observed: 'first', test: 'tests/AE1.spec.ts' });
   });
 
   test("the steps give each lane's tester its group, and take what it answered from the run's record", () => {

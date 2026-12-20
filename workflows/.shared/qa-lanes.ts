@@ -148,7 +148,7 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
     const seen = now && now.status !== 'pass' ? (outranked(now, check) ? check.seen : now) : undefined;
     if (seen && check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: `The app (${stopped}) stopped during that session and was started again: check it again.`, seen });
     else if (seen) results.push(withStop(seen, lane, `the app (${stopped}) stopped during this session`));
-    else if ('result' in judged && check.seen && outranked(judged.result, check)) results.push(withStop(check.seen, lane, `the app stopped during that session; a later one was blocked: ${judged.result.observed}`));
+    else if ('result' in judged && judged.result.status === 'blocked' && check.seen && outranked(judged.result, check)) results.push(withStop(check.seen, lane, `the app stopped during that session; a later one was blocked: ${judged.result.observed}`));
     else if ('result' in judged) results.push({ ...judged.result, lane });
     else if (check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: judged.retry });
     else if (check.seen) results.push(withStop(check.seen, lane, `the app stopped during that session, and no later one gave a result: ${judged.retry}`));
@@ -160,8 +160,10 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
   if (answer?.summary.trim()) appendFileSync(join(folder, 'summary.md'), `${answer.summary.trim()}\n\n`);
 }
 
-/** A later block hides no fail seen while an app was down: it only says the check could not be done again. */
-const outranked = (later: Omit<Result, 'lane'>, check: Check) => later.status === 'blocked' && check.seen?.status === 'fail';
+/** How much a result proves: a fail with its test, a fail, a block. */
+const weight = (result: Omit<Result, 'lane'>) => (result.status === 'fail' ? (result.test ? 2 : 1) : 0);
+/** A later answer hides nothing stronger seen while an app was down, such as a fail with its test. */
+const outranked = (later: Omit<Result, 'lane'>, check: Check) => check.seen !== undefined && weight(check.seen) > weight(later);
 
 /** A tester's result from a session during which an app stopped, kept with that said. */
 const withStop = (seen: Omit<Result, 'lane'>, lane: number, why: string): Result => ({ ...seen, observed: `${seen.observed} (Seen while ${why.replace(/\.$/, '')}.)`, lane });
