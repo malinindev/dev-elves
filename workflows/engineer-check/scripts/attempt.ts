@@ -34,7 +34,7 @@ discardTo(head());
 // All the tests that failed at first, not only those failing after the last attempt: a fix of one
 // may break another that an earlier attempt fixed.
 const failing = existsSync(REPAIR_FILE()) ? (JSON.parse(readFileSync(REPAIR_FILE(), 'utf8')) as Recorded[]) : [];
-const settings = { apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: input('base'), login: input('qa_login_test') };
+const settings = { apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: input('base'), login: input('qa_login_test'), users: input('qa_users') };
 const { replayed, error } = await replay(settings, failing);
 const still = error ? failing : replayed.filter(r => !r.passed);
 writeFileSync(FAILING_FILE(), JSON.stringify(still, null, 2));

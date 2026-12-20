@@ -3,21 +3,16 @@
 // writes each scenario down as a test that replays without a model. The tester cannot read the
 // code it is testing. The pack signs in once with qa_login_test, without a model, and every page
 // and test of the tester starts from the saved session: the server never gets the secrets. The
-// tester adds only the files of qa_fixtures and those the plan's scenarios name, copied into the
-// checkout (QA_FILES_DIR), the only place its browser tool reads files from. A start that fails is
+// tester adds only the files of qa_fixtures and those the plan's scenarios name, copied into
+// `qa/files/`, inside the QA project its browser tool works in. A start that fails is
 // a QA result, not a node failure: what is missing on this machine or in its environment is said,
 // never blamed on the change.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
-import { loginProblem, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, secretNames, signIn, startApps, stopApp, writeTestProject } from '../../.shared/qa-app.ts';
+import { loginProblem, MCP_FILE, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, startApps, stopApp, testerServer, writeTestProject } from '../../.shared/qa-app.ts';
 import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
-/**
- * The limit of one call of the tester's browser tool, by qa-tool-guard: above what an action
- * (10 s), a page load (30 s) or a recorded test (3 min) the server runs may take.
- */
-const TOOL_CALL_MS = 5 * 60_000;
 // The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
 const DEADLINE = Date.now() + 25 * 60_000;
 const dir = QA_DIR();
@@ -58,7 +53,7 @@ async function start() {
   rmSync(join(dir, 'tests'), { recursive: true, force: true });
   rmSync(join(dir, 'results.json'), { force: true });
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
-  const fail = (problem: string, error: string) => emit({ apps: '', projects: '', scenarios, login: '', fixtures: '', problem, error });
+  const fail = (problem: string, error: string) => emit({ apps: '', projects: '', scenarios, login: '', users: '', fixtures: '', problem, error });
   if (!scenarios) return fail('no-scenarios', '');
   const playwright = playwrightDir();
   if (!playwright) return fail('tool-missing', 'playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh');
@@ -67,44 +62,37 @@ async function start() {
   const loginTest = input('login_test');
   const login = loginProblem(loginTest);
   if (login) return fail('environment', login);
+  const users = qaUsers(input('users'));
+  if (typeof users === 'string') return fail('not-configured', users);
   const fixtures = fixtureFiles(input('fixtures'));
   if (fixtures.problems.length) return fail('environment', `qa_fixtures: ${fixtures.problems.join(' ')}`);
   // Copied now, before the seed and the apps run and could change them.
   let staged: string[];
   try {
-    const files = resetQaFiles();
+    const files = resetQaFiles(dir);
     staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files)];
   } catch (error) {
     return fail('environment', `The files for QA could not be copied: ${error instanceof Error ? error.message : String(error)}`);
   }
   const started = await startApps(
-    { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login: loginTest },
+    { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login: loginTest, users: input('users') },
     DEADLINE,
   );
   if ('problem' in started) return fail(started.problem, started.error);
-  writeTestProject(started.apps, devices.includes('mobile'), loginTest, playwright);
-  const signedIn = signIn(loginTest);
+  const second = Boolean(loginTest.trim()) && users.length === 2;
+  writeTestProject(started.apps, devices.includes('mobile'), loginTest, playwright, second);
+  const signedIn = signIn(loginTest, input('users'));
   if (signedIn.error) {
     stopApp();
     return fail('environment', signedIn.error);
   }
-  // The tests the tester writes run inside this server: it gets the saved session and none of the
-  // sign-in secrets, which `env -u` takes out of whatever environment it inherits. The guard in
-  // front of it ends a call that runs over its limit.
-  const unset = secretNames(loginTest).flatMap(name => ['-u', name]);
-  writeFileSync(MCP_FILE, JSON.stringify({
-    mcpServers: {
-      playwright: {
-        command: process.execPath,
-        args: [join(packDir(), '.shared', 'qa-tool-guard.ts'), String(TOOL_CALL_MS), 'sh', '-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset, `EW_QA_AUTH=${signedIn.auth}`, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
-      },
-    },
-  }));
+  writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: { playwright: testerServer(dir, signedIn, loginTest, playwright, join(packDir(), '.shared', 'qa-tool-guard.ts')) } }));
   emit({
     apps: started.apps.map(app => (started.apps.length === 1 ? app.url : `${app.name}: ${app.url}`)).join('\n'),
     projects: devices.join(','),
     scenarios,
     login: loginTest.trim() ? 'yes' : 'no',
+    users: loginTest.trim() ? (users.length ? users.map((user, i) => `${i ? 'second' : 'first'} user: ${user}`).join('\n') : 'first user only') : '',
     fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${fixtures.files.length} files of qa_fixtures)`] : [])].join('\n'),
     problem: '',
     error: '',

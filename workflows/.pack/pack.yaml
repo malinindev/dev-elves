@@ -117,6 +117,16 @@ inputs:
       the code. Secrets are variables of the run's environment (the repository's or
       ~/.archon/.env), read as process.env.NAME; they never reach the tester. Empty: QA tests as
       a guest.
+  qa_users:
+    default: ""
+    section: QA
+    description: >-
+      The test accounts QA signs in, comma-separated, at most two, such as
+      `qa-owner@example.com, qa-second@example.com`. qa_login_test runs once per account, with
+      process.env.EW_QA_USER set to it: the first is the user of every page and test, the second
+      is the other user of a scenario (sharing, roles, a second device). Only test accounts of a
+      test environment: the tester sees and types them. Empty: qa_login_test signs in one user,
+      with EW_QA_USER empty.
   qa_login:
     default: ""
     section: QA
@@ -225,6 +235,7 @@ bindings:
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_users: { input: qa_users }
       qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
@@ -257,6 +268,7 @@ bindings:
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_users: { input: qa_users }
       qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
@@ -291,6 +303,7 @@ bindings:
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_users: { input: qa_users }
       qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
@@ -325,6 +338,7 @@ bindings:
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
       qa_login_test: { input: qa_login_test }
+      qa_users: { input: qa_users }
       qa_login: { input: qa_login }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }

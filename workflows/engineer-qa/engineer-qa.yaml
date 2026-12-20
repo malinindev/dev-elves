@@ -30,6 +30,7 @@ nodes:
       apps: $INPUTS.qa_apps
       devices: $INPUTS.qa_devices
       login_test: $INPUTS.qa_login_test
+      users: $INPUTS.qa_users
       fixtures: $INPUTS.qa_fixtures
       seed: $INPUTS.qa_seed_command
       base: $INPUTS.base
@@ -41,10 +42,11 @@ nodes:
         projects: { type: string }
         scenarios: { type: string }
         login: { type: string }
+        users: { type: string }
         fixtures: { type: string }
         problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment] }
         error: { type: string }
-      required: [apps, projects, scenarios, login, fixtures, problem, error]
+      required: [apps, projects, scenarios, login, users, fixtures, problem, error]
 
   - id: qa
     display: { label: "Blind QA" }

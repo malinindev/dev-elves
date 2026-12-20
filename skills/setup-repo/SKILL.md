@@ -148,6 +148,12 @@ is caught by CI: delivery waits for CI on every pull request and fixes a red one
     start while one is unset. When the project shows no way to sign in but the app has one, ask
     the user which variables hold a tester's account (names only, never the values). Leave it
     out for an app with no sign-in.
+  - `qa_users`: when the app has sharing, roles or anything one user sees of another, two test
+    accounts, comma-separated (`qa-owner@example.com, qa-second@example.com`). `qa_login_test`
+    then signs in the account `process.env.EW_QA_USER` names, and runs once for each: the first
+    is the tester's user, the second the other user of a scenario. Fixed accounts, not one made
+    up at each sign-in, so a recorded test can name them. Only test accounts of a test
+    environment: the tester sees them.
   - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such
     as the e2e suite's test PDFs, comma-separated, inside the repository. QA gives the tester
     copies of the first 200 files, without hidden files and symbolic links.

@@ -10,8 +10,13 @@ import { basename, dirname, join } from 'node:path';
 
 export type App = { name: string; paths: string[]; start: string; ready: string };
 export type Running = { name: string; url: string };
-/** The QA settings a start needs; `login` is qa_login_test, whose secrets never reach a log or a test. */
-export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string; login: string };
+/**
+ * The QA settings a start needs; `login` is qa_login_test, whose secrets never reach a log or a
+ * test, and `users` is qa_users, the accounts it signs in.
+ */
+export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string; login: string; users: string };
+/** The saved browser sessions: the first user's, and the second user's ('' when there is none). */
+export type Sessions = { auth: string; second: string };
 
 /** The QA node's MCP config, written into the checkout because Archon reads `mcp:` from there. */
 export const MCP_FILE = '.ew-qa-mcp.json';
@@ -126,7 +131,7 @@ export type Started = { apps: Running[] } | { problem: 'not-configured' | 'tool-
  * Runs the seed and starts the apps, each in its own process group until its ready path answers,
  * on the ports of the first start. A failure stops what started and says whose it is.
  */
-export async function startApps(settings: Settings, deadline: number): Promise<Started> {
+export async function startApps(settings: Settings, deadline: number, remember = true): Promise<Started> {
   const apps = configuredApps(settings);
   if (typeof apps === 'string') return { problem: 'not-configured', error: apps };
   if (apps.length === 0) return { problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' };
@@ -156,12 +161,20 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
     }
     running.push({ name: app.name, url: started.url });
   }
-  writeFileSync(APPS_FILE(), JSON.stringify(running, null, 2));
+  // A trial start (the preflight's) keeps no ports: the run's QA chooses its apps by the change.
+  if (remember) writeFileSync(APPS_FILE(), JSON.stringify(running, null, 2));
   return { apps: running };
 }
 
 /** The secrets qa_login_test reads, by name: they reach no log, no report and no test but the sign-in. */
 export const secretNames = (login: string) => loginVariables(login).names;
+
+/** The accounts of qa_users, first and second, or what is wrong with the list. */
+export function qaUsers(users: string): string[] | string {
+  const listed = users.split(/[,\n]/).map(user => user.trim()).filter(Boolean);
+  if (listed.length > 2) return `qa_users names ${listed.length} accounts; QA signs in two at most, the first and the second user.`;
+  return listed;
+}
 /** Replaces the values of the sign-in secrets in a text that may reach a log or a report. */
 export function redactor(login: string): (text: string) => string {
   const values = secretNames(login).map(name => process.env[name] ?? '').filter(value => value.length >= 4);
@@ -174,41 +187,53 @@ const PRIVATE_PREFIX = 'ew-qa-';
 const PRIVATE_TIMER_FILE = () => join(RUNTIME_DIR(), 'private-timer');
 
 /**
- * Signs in once with qa_login_test, without a model and with its secrets, and saves the browser's
- * session (cookies, local storage, IndexedDB) to a private file every test then starts from. The
- * tester's server and every replay of a recorded test get that file, never the secrets. Returns
- * the file ('' with no qa_login_test), or why the sign-in failed. Run after each start of the
- * apps: a restarted app (an emulator) may not know the earlier session.
+ * Signs in with qa_login_test, without a model and with its secrets, once per account of
+ * qa_users (`process.env.EW_QA_USER` names it; once with none when qa_users is empty), and saves
+ * each browser session (cookies, local storage, IndexedDB) to a private file: every page and
+ * test starts from the first one, `secondPage` from the second. The tester's server and every
+ * replay of a recorded test get those files, never the secrets. Returns the files ('' with no
+ * qa_login_test), or why a sign-in failed. Run after each start of the apps: a restarted app
+ * (an emulator) may not know the earlier session.
  */
-export function signIn(login: string): { auth: string; error: string } {
-  if (!login.trim()) return { auth: '', error: '' };
+export function signIn(login: string, users: string, project = QA_DIR()): Sessions & { error: string } {
+  const none = { auth: '', second: '' };
+  if (!login.trim()) return { ...none, error: '' };
+  const accounts = qaUsers(users);
+  if (typeof accounts === 'string') return { ...none, error: accounts };
   removePrivate();
   const dir = mkdtempSync(join(tmpdir(), PRIVATE_PREFIX));
+  mkdirSync(RUNTIME_DIR(), { recursive: true });
   writeFileSync(PRIVATE_DIR_FILE(), dir);
   // Gone after two hours, as the apps are, even when the run is cancelled before the stop.
   // Not with the apps' processes: the stop ends it only once the folder is gone.
   const timer = spawn('sh', ['-c', 'sleep 7200; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' });
   timer.unref();
   writeFileSync(PRIVATE_TIMER_FILE(), String(timer.pid));
-  const auth = join(dir, 'auth.json');
-  const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
-    cwd: QA_DIR(),
-    encoding: 'utf8',
-    timeout: 10 * 60_000,
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, EW_QA_AUTH: auth, EW_QA_OUT: './sign-in-results' },
-  });
-  if (run.status === 0 && existsSync(auth)) return { auth, error: '' };
-  const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
-  return { auth: '', error: `qa_login_test did not sign in (exit ${run.status ?? run.signal}): ${output.slice(-3000)}` };
+  const sessions: string[] = [];
+  for (const [index, user] of (accounts.length ? accounts : ['']).entries()) {
+    const auth = join(dir, index === 0 ? 'auth.json' : 'auth-second.json');
+    const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
+      cwd: project,
+      encoding: 'utf8',
+      timeout: 10 * 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, EW_QA_AUTH: auth, EW_QA_OUT: './sign-in-results', EW_QA_USER: user },
+    });
+    if (run.status !== 0 || !existsSync(auth)) {
+      const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
+      return { ...none, error: `qa_login_test did not sign in${user ? ` ${user}` : ''} (exit ${run.status ?? run.signal}): ${output.slice(-3000)}` };
+    }
+    sessions.push(auth);
+  }
+  return { auth: sessions[0], second: sessions[1] ?? '', error: '' };
 }
 
 /**
  * The environment of a test the tester wrote: no sign-in secret (the test is the tester's code),
  * the saved session, and where its results go.
  */
-export function testEnv(login: string, auth: string, extra: Record<string, string> = {}): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, ...extra, EW_QA_AUTH: auth };
+export function testEnv(login: string, sessions: Sessions, extra: Record<string, string> = {}): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env, ...extra, EW_QA_AUTH: sessions.auth, EW_QA_AUTH_SECOND: sessions.second };
   for (const name of secretNames(login)) delete env[name];
   return env;
 }
@@ -294,14 +319,73 @@ export function stopApp() {
 }
 
 /**
+ * The limit of one call of the tester's browser tool, by qa-tool-guard: above what an action
+ * (10 s), a page load (30 s) or a recorded test (3 min) the server runs may take.
+ */
+const TOOL_CALL_MS = 5 * 60_000;
+
+/**
+ * The command of the tester's browser tool for the QA project `dir`: Playwright's test MCP
+ * server behind qa-tool-guard, which limits each call and gives `dir` as the workspace. The tests
+ * the tester writes run inside the server: it gets the saved sessions and none of the sign-in
+ * secrets, which `env -u` takes out of whatever environment it inherits.
+ */
+export function testerServer(dir: string, sessions: Sessions, login: string, playwright: string, guard: string): { command: string; args: string[] } {
+  const unset = secretNames(login).flatMap(name => ['-u', name]);
+  return {
+    command: process.execPath,
+    args: [guard, String(TOOL_CALL_MS), dir, 'sh', '-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset,
+      `EW_QA_AUTH=${sessions.auth}`, `EW_QA_AUTH_SECOND=${sessions.second}`, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
+  };
+}
+
+/**
+ * The test module the tester's tests import (`ew-qa`): Playwright's `test` and `expect`, with
+ * `test.use({ slowNetwork: true })` for a slow mobile network (Chromium's emulation of a slow
+ * 4G: 563 ms latency, 1.4 Mbit/s down, 675 kbit/s up) and `secondPage`, a page of its own
+ * browser context signed in as the second user of qa_users.
+ */
+function writeQaModule(dir: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'ew-qa', type: 'module', main: 'index.mjs' }));
+  writeFileSync(join(dir, 'index.mjs'), `import { test as base, expect } from 'playwright/test';
+
+export { expect };
+
+const SLOW = { offline: false, latency: 563, downloadThroughput: 180 * 1024, uploadThroughput: 84 * 1024 };
+
+async function slow(page) {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Network.emulateNetworkConditions', SLOW);
+}
+
+export const test = base.extend({
+  slowNetwork: [false, { option: true }],
+  page: async ({ page, slowNetwork }, use) => {
+    if (slowNetwork) await slow(page);
+    await use(page);
+  },
+  secondPage: async ({ browser, baseURL, viewport, isMobile, hasTouch, userAgent, deviceScaleFactor, permissions, slowNetwork }, use) => {
+    const storageState = process.env.EW_QA_AUTH_SECOND;
+    if (!storageState) throw new Error('There is no second user: qa_users names one account or none.');
+    const context = await browser.newContext({ baseURL, viewport, isMobile, hasTouch, userAgent, deviceScaleFactor, permissions, storageState });
+    const page = await context.newPage();
+    if (slowNetwork) await slow(page);
+    await use(page);
+    await context.close();
+  },
+});
+`);
+}
+
+/**
  * Writes the Playwright project of the recorded tests into `qa/`: the config (a `desktop`
  * project, and a `mobile` one for tests under `tests/mobile/`), the seed test the tester's pages
  * start from, the sign-in test with its own config (run by `signIn` alone), and links to the
  * Playwright package the tests import. Every test starts from the session `signIn` saved
  * (EW_QA_AUTH); video and the output folder come from the environment of each run.
  */
-export function writeTestProject(apps: Running[], mobile: boolean, loginTest: string, playwright: string) {
-  const dir = QA_DIR();
+export function writeTestProject(apps: Running[], mobile: boolean, loginTest: string, playwright: string, secondUser = false, dir = QA_DIR()) {
   mkdirSync(join(dir, 'tests', 'mobile'), { recursive: true });
   mkdirSync(join(dir, 'node_modules'), { recursive: true });
   for (const name of ['playwright', 'playwright-core']) {
@@ -333,16 +417,22 @@ export default {
   },
   projects: [
     { name: 'desktop', testIgnore: /mobile\\//, use: { ...devices['Desktop Chrome'] } },${mobile ? `
-    { name: 'mobile', testMatch: /(mobile\\/.*|seed)\\.spec\\.ts$/, use: { ...devices['Pixel 7'] } },` : ''}
+    { name: 'mobile', testMatch: /(mobile\\/.*|seed[\\w-]*)\\.spec\\.ts$/, use: { ...devices['Pixel 7'] } },` : ''}
   ],
 };
 `);
-  writeFileSync(join(dir, 'tests', 'seed.spec.ts'), `import { test } from 'playwright/test';
-
+  writeQaModule(join(dir, 'node_modules', 'ew-qa'));
+  // The pages the tester starts from: signed in as the first user, the same on a slow network,
+  // and signed in as the second user when qa_users names one.
+  const seed = (use: string) => `import { test } from 'ew-qa';
+${use}
 test('seed', async ({ page }) => {
   await page.goto('/');
 });
-`);
+`;
+  writeFileSync(join(dir, 'tests', 'seed.spec.ts'), seed(''));
+  writeFileSync(join(dir, 'tests', 'seed-slow-network.spec.ts'), seed('test.use({ slowNetwork: true });\n'));
+  if (secondUser) writeFileSync(join(dir, 'tests', 'seed-second-user.spec.ts'), seed('test.use({ storageState: process.env.EW_QA_AUTH_SECOND });\n'));
   if (!loginTest.trim()) return;
   writeFileSync(join(dir, 'sign-in.config.mjs'), `import config from './playwright.config.mjs';
 export default {
@@ -371,7 +461,8 @@ ${loginTest.trim().split('\n').map(line => `    ${line}`).join('\n')}
  * destructuring, a lowercase name) is `unread`: its secret would not be kept out.
  */
 export function loginVariables(test: string, env: NodeJS.ProcessEnv = process.env): { names: string[]; missing: string[]; unread: boolean } {
-  const names = [...new Set([...test.matchAll(/process\.env\.([A-Z_][A-Z0-9_]*)\b/g)].map(match => match[1]))];
+  // EW_QA_USER is the account of qa_users the pack signs in, not a secret.
+  const names = [...new Set([...test.matchAll(/process\.env\.([A-Z_][A-Z0-9_]*)\b/g)].map(match => match[1]))].filter(name => name !== 'EW_QA_USER');
   const reads = [...test.matchAll(/process\.env\b/g)].length;
   return { names, missing: names.filter(name => !env[name]), unread: reads > [...test.matchAll(/process\.env\.[A-Z_][A-Z0-9_]*\b/g)].length };
 }
@@ -391,16 +482,15 @@ export type TestResult = { file: string; project: string; status: 'passed' | 'fa
  * an output folder of their own, signed in by the saved session `auth` and without the sign-in
  * secrets. Returns each test's result, or the runner's error when it reported none.
  */
-export function runTests(files: string[], video: boolean, out: string, login: string, auth: string): { results: TestResult[]; error: string } {
+export function runTests(files: string[], video: boolean, out: string, login: string, sessions: Sessions, dir = QA_DIR()): { results: TestResult[]; error: string } {
   if (!files.length) return { results: [], error: '' };
-  const dir = QA_DIR();
   rmSync(join(dir, out), { recursive: true, force: true });
   const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'playwright.config.mjs', ...files], {
     cwd: dir,
     encoding: 'utf8',
     timeout: 60 * 60_000,
     maxBuffer: 64 * 1024 * 1024,
-    env: testEnv(login, auth, { EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' }),
+    env: testEnv(login, sessions, { EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' }),
   });
   const report = join(dir, out, 'report.json');
   if (!existsSync(report)) return { results: [], error: `The Playwright runner wrote no report (exit ${run.status ?? run.signal}): ${`${run.stdout ?? ''}${run.stderr ?? ''}`.slice(-3000)}` };

@@ -3,8 +3,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { writeTestProject } from '../workflows/.shared/qa-app.ts';
-import { uploadProblem } from '../workflows/.shared/qa-upload.ts';
+import { runTests, type Settings, signIn, writeTestProject } from '../workflows/.shared/qa-app.ts';
+import { testerPathProblem } from '../workflows/.shared/qa-tester-check.ts';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 describe('approval decision', () => {
@@ -613,40 +613,80 @@ describe('blind QA result', () => {
   });
 });
 
-describe("the tester's file upload", () => {
-  // Playwright's own test MCP server where this machine has it, as the tester's; else the stand-in.
+describe("the tester's path, walked before a run", () => {
+  // Playwright's own test MCP server where this machine has it, with a real app and browser; else the stand-in.
   const installed = Bun.which('playwright-mcp');
   const real = installed ? [join(dirname(realpathSync(installed)), 'node_modules', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) : undefined;
-  for (const [kind, playwright] of [['stand-in', ''], ['Playwright', real]] as const) {
-    test.skipIf(kind === 'Playwright' && !playwright)(`${kind}: a file inside the checkout is added, one outside it is refused`, async () => {
-      const dir = scratch();
-      const bin = join(dir, 'bin');
-      if (!playwright) fakePlaywright(bin);
-      const cli = playwright || join(bin, 'node_modules', 'playwright');
-      const checkout = join(dir, 'checkout');
-      mkdirSync(checkout);
-      writeFileSync(join(checkout, 'in.pdf'), 'pdf');
-      writeFileSync(join(dir, 'out.pdf'), 'pdf');
-      const here = process.cwd();
-      process.chdir(checkout);
-      try {
-        expect(await uploadProblem(join(checkout, 'in.pdf'), cli, join(dir, 'project'))).toBe('');
-        const refused = await uploadProblem(join(dir, 'out.pdf'), cli, join(dir, 'project2'));
-        expect(refused).toContain("The tester's browser tool could not add");
-        expect(refused).toContain('outside allowed roots');
-        // A server that cannot start (no node on PATH) is said, not a crash.
-        const path = process.env.PATH;
-        process.env.PATH = join(dir, 'nowhere');
-        try {
-          expect(await uploadProblem(join(checkout, 'in.pdf'), cli, join(dir, 'project3'))).toContain('the server did not start');
-        } finally {
-          process.env.PATH = path;
-        }
-      } finally {
-        process.chdir(here);
-      }
-    }, 120_000);
+  /** An app that signs in by a link, `/sign-in?user=<name>`, and shows who is signed in. */
+  const app = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: r => { const u = new URL(r.url); if (u.pathname === "/sign-in") return new Response("", { status: 302, headers: { location: "/", "set-cookie": "user=" + u.searchParams.get("user") + "; Path=/" } }); const user = (r.headers.get("cookie") ?? "").match(/user=([^;]*)/)?.[1] ?? "guest"; return new Response("<h1>Signed in as " + user + "</h1>", { headers: { "content-type": "text/html" } }); } })'`;
+  const login = "await page.goto('/sign-in?user=' + (process.env.EW_QA_USER || 'qa'));\nawait expect(page.getByRole('heading')).not.toHaveText('Signed in as guest');";
+  function walk(playwright: string, settings: Partial<Settings> = {}, fixture = true) {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    writeFileSync(join(dir, 'bill.csv'), 'item,amount\n');
+    const here = process.cwd();
+    const artifacts = process.env.ARTIFACTS_DIR;
+    process.chdir(dir);
+    process.env.ARTIFACTS_DIR = join(dir, 'artifacts');
+    const all: Settings = { apps: '', command: app, ready_path: '/', seed: '', base: 'HEAD', login, users: '', ...settings };
+    const project = join(dir, 'artifacts', 'qa-runtime', 'tester-check');
+    const done = testerPathProblem(all, playwright, fixture ? join(dir, 'bill.csv') : undefined, project, join(PACK, '.shared', 'qa-tool-guard.ts'));
+    return done.finally(() => {
+      process.chdir(here);
+      process.env.ARTIFACTS_DIR = artifacts;
+    }).then(problem => ({ problem, dir, project }));
   }
+  test.skipIf(!real)("Playwright: a recorded test has the second user's page and a slow network", async () => {
+    const dir = scratch();
+    // In a process of its own: the sign-in and the replay below wait for their runner synchronously.
+    const appFile = join(dir, 'app.ts');
+    writeFileSync(appFile, `const big = 'x'.repeat(400 * 1024);
+const server = Bun.serve({ port: 0, fetch: request => {
+  const url = new URL(request.url);
+  if (url.pathname === '/sign-in') return new Response('', { status: 302, headers: { location: '/', 'set-cookie': 'user=' + url.searchParams.get('user') + '; Path=/' } });
+  if (url.pathname === '/big') return new Response(big);
+  const user = (request.headers.get('cookie') ?? '').match(/user=([^;]*)/)?.[1] ?? 'guest';
+  return new Response('<h1>Signed in as ' + user + '</h1>', { headers: { 'content-type': 'text/html' } });
+} });
+console.log(server.port);
+`);
+    const appProcess = Bun.spawn([process.execPath, appFile], { stdout: 'pipe' });
+    const { value } = await appProcess.stdout.getReader().read();
+    const port = Number(new TextDecoder().decode(value).trim());
+    const artifacts = process.env.ARTIFACTS_DIR;
+    process.env.ARTIFACTS_DIR = dir;
+    try {
+      writeTestProject([{ name: 'app', url: `http://localhost:${port}` }], false, login, String(real), true);
+      const { error, ...sessions } = signIn(login, 'ann, bob');
+      expect(error).toBe('');
+      const timed = (slow: boolean) => `import { test, expect } from 'ew-qa';
+${slow ? 'test.use({ slowNetwork: true });' : ''}
+test('two users', async ({ page, secondPage }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading')).toHaveText('Signed in as ann');
+  await secondPage.goto('/');
+  await expect(secondPage.getByRole('heading')).toHaveText('Signed in as bob');
+  const started = Date.now();
+  await page.goto('/big');
+  console.log('took ' + (Date.now() - started));
+  expect(Date.now() - started)${slow ? '.toBeGreaterThan(1500)' : '.toBeLessThan(1500)'};
+});
+`;
+      writeFileSync(join(dir, 'qa', 'tests', 'slow.spec.ts'), timed(true));
+      writeFileSync(join(dir, 'qa', 'tests', 'fast.spec.ts'), timed(false));
+      const { results } = runTests(['tests/slow.spec.ts', 'tests/fast.spec.ts'], false, 'results', login, sessions);
+      expect(results.map(r => [r.file, r.status, r.error])).toEqual([['tests/fast.spec.ts', 'passed', ''], ['tests/slow.spec.ts', 'passed', '']]);
+    } finally {
+      process.env.ARTIFACTS_DIR = artifacts;
+      appProcess.kill();
+    }
+  }, 120_000);
+  test.skipIf(!real)('Playwright: two users sign in, a file goes in, a test is written and replays', async () => {
+    const { problem, project } = await walk(String(real), { users: 'ann, bob' });
+    expect(problem).toBe('');
+    expect(readFileSync(join(project, 'tests', 'ew-tester-check.spec.ts'), 'utf8')).toContain('secondPage');
+  }, 180_000);
 });
 
 /** An MCP client of the tester's browser tool over stdio, which gives its workspace when asked. */
@@ -693,7 +733,8 @@ describe("the tester's browser tool has a limit per call", () => {
     const dir = scratch();
     const bin = join(dir, 'bin');
     fakePlaywright(bin);
-    const client = mcpClient([process.execPath, guard, '1000', 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], dir);
+    // The client offers its own working folder; the guard gives the server the QA project instead.
+    const client = mcpClient([process.execPath, guard, '1000', dir, 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], scratch());
     await client.open();
     const first = await client.call('browser_click', { target: 'button' });
     expect(first.error).toBe(false);
@@ -727,7 +768,7 @@ describe("the tester's browser tool has a limit per call", () => {
     process.env.ARTIFACTS_DIR = dir;
     try {
       writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
-      const client = mcpClient([process.execPath, guard, '300000', 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
+      const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
       await client.open();
       expect((await client.call('generator_setup_page', { plan: 'Save.' })).error).toBe(false);
       const started = Date.now();
@@ -766,7 +807,7 @@ describe('blind QA start', () => {
       path = `${bin}:/usr/bin:/bin`;
     }
     const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
-    const all = { command: server, ready_path: '/', apps: '', devices: 'desktop', login_test: '', fixtures: '', seed: '', base, ...inputs };
+    const all = { command: server, ready_path: '/', apps: '', devices: 'desktop', login_test: '', users: '', fixtures: '', seed: '', base, ...inputs };
     const result = runScript('engineer-qa/scripts/start.ts', all, { artifacts, cwd: dir, env: { PATH: path, ...env } });
     const stop = () => runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir });
     if (result.output?.problem) stop();
@@ -789,16 +830,17 @@ describe('blind QA start', () => {
     const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
     // Behind the guard that ends a call over its limit.
     expect(server.command).toBe(process.execPath);
-    expect(server.args.slice(0, 4)).toEqual([join(PACK, '.shared', 'qa-tool-guard.ts'), '300000', 'sh', '-c']);
-    const [cwd, env, ...rest] = server.args.slice(6);
+    // The guard gives the QA project as the workspace, where the tests and the tester's files are.
+    expect(server.args.slice(0, 5)).toEqual([join(PACK, '.shared', 'qa-tool-guard.ts'), '300000', qa, 'sh', '-c']);
+    const [cwd, env, ...rest] = server.args.slice(7);
     const auth = rest[4].replace(/^EW_QA_AUTH=/, '');
-    expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
+    expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'EW_QA_AUTH_SECOND=', 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
     // The session is outside the artifacts, where neither an upload nor a copy of the run reaches it.
     expect(auth.startsWith(result.artifacts)).toBe(false);
     expect(statSync(join(auth, '..')).mode & 0o777).toBe(0o700);
     expect(JSON.parse(readFileSync(auth, 'utf8')).cookies[0].value).toBe('qa@example.com');
     // What the server runs gets the session and not the secrets it inherits.
-    const seen = execFileSync('sh', [...server.args.slice(3, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
+    const seen = execFileSync('sh', [...server.args.slice(4, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
     expect(seen).toBe(`${auth}|unset`);
     expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
     result.stop();
@@ -811,6 +853,24 @@ describe('blind QA start', () => {
     expect(String(result.output?.error)).toStartWith('qa_login_test did not sign in (exit 1): the sign-in page rejected [secret] with [secret]');
     expect(existsSync(join(result.dir, '.ew-qa-mcp.json'))).toBe(false);
   });
+  test('the accounts of qa_users each sign in, through EW_QA_USER, which is no secret; the tester knows them', () => {
+    const users = "await page.goto('/sign-in?user=' + process.env.EW_QA_USER);";
+    const result = start({ login_test: users, users: 'qa-owner@example.com, qa-second@example.com' });
+    expect(result.output).toMatchObject({ problem: '', users: 'first user: qa-owner@example.com\nsecond user: qa-second@example.com' });
+    const qa = join(result.artifacts, 'qa');
+    expect(readFileSync(join(qa, 'runs.log'), 'utf8')).toBe('sign-in qa-owner@example.com\nsign-in qa-second@example.com\n');
+    expect(readFileSync(join(qa, 'tests', 'seed-second-user.spec.ts'), 'utf8')).toContain('EW_QA_AUTH_SECOND');
+    expect(readFileSync(join(qa, 'tests', 'seed-slow-network.spec.ts'), 'utf8')).toContain('slowNetwork: true');
+    const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
+    expect(server.args.find((arg: string) => arg.startsWith('EW_QA_AUTH_SECOND='))).toEndWith('auth-second.json');
+    result.stop();
+    // One account, or none: no second user, and no page of one.
+    const one = start({ login_test: users, users: 'qa-owner@example.com' });
+    expect(one.output).toMatchObject({ problem: '', users: 'first user: qa-owner@example.com' });
+    expect(existsSync(join(one.artifacts, 'qa', 'tests', 'seed-second-user.spec.ts'))).toBe(false);
+    one.stop();
+    expect(start({ login_test: users, users: 'a, b, c' }).output).toMatchObject({ problem: 'not-configured', error: expect.stringContaining('two at most') });
+  });
   test('with no sign-in the tester is a guest', () => {
     const result = start({});
     expect(result.output).toMatchObject({ problem: '', login: 'no' });
@@ -820,11 +880,11 @@ describe('blind QA start', () => {
   test('the tester has copies of the fixture files, made before the seed runs', () => {
     const seeded = join(scratch(), 'seeded');
     const result = start({ fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo changed > fixtures/pdf/one.pdf; echo done` });
-    const files = join(result.dir, '.ew-qa-files');
+    // Inside the QA project, the workspace of the tester's browser tool; nothing in the checkout.
+    const files = join(result.artifacts, 'qa', 'files');
     expect(result.output).toMatchObject({ problem: '', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
     expect(readFileSync(join(files, 'repo', 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
-    // Inside the checkout, where the tester's browser tool reads files, and out of git.
-    expect(execFileSync('git', ['status', '--porcelain', '--', '.ew-qa-files'], { cwd: result.dir, encoding: 'utf8' })).toBe('');
+    expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: result.dir, encoding: 'utf8' }).split('\n').filter(line => line && !line.includes('fixtures/') && !line.includes('bin/') && !line.includes('artifacts/') && !line.includes('.ew-qa-mcp.json'))).toEqual([]);
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
     expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('done\n');
     result.stop();
@@ -866,7 +926,7 @@ describe('blind QA start', () => {
       { scenario: 'AE5', name: '../../escape.md', content: 'x' },
     ];
     const result = start({}, { scenarios: '## AE2: bad line\n\nsteps\n', scenarioFiles: listed });
-    const files = join(result.dir, '.ew-qa-files', 'scenarios');
+    const files = join(result.artifacts, 'qa', 'files', 'scenarios');
     const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', '.csv'), join(files, 'AE5', 'notes.md')];
     expect(String(result.output?.fixtures).split('\n')).toEqual([...staged, '(left out: a second "notes.md" of AE5)', '(left out: "../../escape.md" of AE5, which is not a file name)']);
     expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);

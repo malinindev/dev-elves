@@ -1,21 +1,17 @@
 // The files blind QA may add (qa_fixtures). Shared by the QA start step and the preflight, which
 // checks the same before a run starts.
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
- * Where the tester's files are: inside the run's checkout, the only place the tester's browser
- * tool (Playwright's test MCP server) reads files from, and hidden from git by a `.gitignore` of
- * its own, as Playwright hides its output folder.
+ * Empties the folder of the tester's files, `files/` of the QA project `project`, and returns it.
+ * The project is the workspace of the tester's browser tool (Playwright's test MCP server), the
+ * one root qa-tool-guard gives it: it reads files and writes tests only inside it.
  */
-export const QA_FILES_DIR = () => join(process.cwd(), '.ew-qa-files');
-
-/** Empties the folder of the tester's files, keeping it out of git. */
-export function resetQaFiles(): string {
-  const files = QA_FILES_DIR();
+export function resetQaFiles(project: string): string {
+  const files = join(project, 'files');
   rmSync(files, { recursive: true, force: true });
   mkdirSync(files, { recursive: true });
-  writeFileSync(join(files, '.gitignore'), '*\n');
   return files;
 }
 

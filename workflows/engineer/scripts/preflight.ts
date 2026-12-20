@@ -9,10 +9,10 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { emit, input, refuse } from 'archon:script';
-import { loginProblem, playwrightDir } from '../../.shared/qa-app.ts';
-import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
-import { uploadProblem } from '../../.shared/qa-upload.ts';
+import { emit, input, packDir, refuse } from 'archon:script';
+import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
+import { fixtureFiles } from '../../.shared/qa-env.ts';
+import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
 // started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
@@ -150,24 +150,35 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   if (!playwrightDir()) problems.push('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh.');
   const login = loginProblem(input('qa_login_test'), env);
   if (login) problems.push(login);
+  const users = qaUsers(input('qa_users'));
+  if (typeof users === 'string') problems.push(users);
   const folders = input('qa_fixtures').trim();
   problems.push(...fixtureFiles(folders, root).problems.map(problem => `qa_fixtures: ${problem}`));
   return problems;
 }
 
+/** The commit QA picks its apps by: where the checkout left the base branch, or HEAD. */
+function changeBase(): string {
+  const branch = process.env.BASE_BRANCH;
+  const found = branch ? spawnSync('git', ['merge-base', 'HEAD', `origin/${branch}`], { encoding: 'utf8' }) : undefined;
+  return found?.status === 0 ? found.stdout.trim() : 'HEAD';
+}
+
 /**
- * Whether the tester can add a file, tried once through its own browser tool: the first file of
- * qa_fixtures, or a file of the check's own when there is none, copied where QA puts its files.
- * Only on a machine where QA is otherwise ready.
+ * Whether the tester's whole path works, walked once without a model: the apps QA would start,
+ * the sign-in, the tester's page, a file added (the first of qa_fixtures), a test written with
+ * generator_write_test and replayed. Only on a machine where QA is otherwise ready.
  */
-export async function qaUploadProblems(): Promise<string[]> {
+export async function qaTesterPathProblems(): Promise<string[]> {
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
-  const files = resetQaFiles();
+  const settings = {
+    apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'),
+    base: changeBase(), login: input('qa_login_test'), users: input('qa_users'),
+  };
   const [first] = fixtureFiles(input('qa_fixtures').trim()).files;
-  const file = first ? stageFixtures([first], files)[0] : join(files, 'upload-check.txt');
-  if (!first) writeFileSync(file, 'upload check\n');
-  const problem = await uploadProblem(file, playwrightDir(), join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'upload-check'));
-  return problem ? [`${problem}\nBlind QA would be blocked on every scenario that adds a file: update the pack (install.sh) and toolchain/setup.sh.`] : [];
+  const project = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
+  const problem = await testerPathProblem(settings, playwrightDir(), first, project, join(packDir(), '.shared', 'qa-tool-guard.ts'));
+  return problem ? [`Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem}`] : [];
 }
 
 // Keys 0.12.0 retired, each with the one that replaced it.
@@ -193,7 +204,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
   const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems()];
-  if (!problems.length) problems.push(...(await qaUploadProblems()));
+  if (!problems.length) problems.push(...(await qaTesterPathProblems()));
   const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {
