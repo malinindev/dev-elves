@@ -9,10 +9,15 @@
 // never blamed on the change.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { emit, input } from 'archon:script';
+import { emit, input, packDir } from 'archon:script';
 import { loginProblem, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, secretNames, signIn, startApps, stopApp, writeTestProject } from '../../.shared/qa-app.ts';
 import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
+/**
+ * The limit of one call of the tester's browser tool, by qa-tool-guard: above what an action
+ * (10 s), a page load (30 s) or a recorded test (3 min) the server runs may take.
+ */
+const TOOL_CALL_MS = 5 * 60_000;
 // The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
 const DEADLINE = Date.now() + 25 * 60_000;
 const dir = QA_DIR();
@@ -84,13 +89,14 @@ async function start() {
     return fail('environment', signedIn.error);
   }
   // The tests the tester writes run inside this server: it gets the saved session and none of the
-  // sign-in secrets, which `env -u` takes out of whatever environment it inherits.
+  // sign-in secrets, which `env -u` takes out of whatever environment it inherits. The guard in
+  // front of it ends a call that runs over its limit.
   const unset = secretNames(loginTest).flatMap(name => ['-u', name]);
   writeFileSync(MCP_FILE, JSON.stringify({
     mcpServers: {
       playwright: {
-        command: 'sh',
-        args: ['-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset, `EW_QA_AUTH=${signedIn.auth}`, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
+        command: process.execPath,
+        args: [join(packDir(), '.shared', 'qa-tool-guard.ts'), String(TOOL_CALL_MS), 'sh', '-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset, `EW_QA_AUTH=${signedIn.auth}`, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
       },
     },
   }));

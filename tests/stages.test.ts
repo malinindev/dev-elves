@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { writeTestProject } from '../workflows/.shared/qa-app.ts';
 import { uploadProblem } from '../workflows/.shared/qa-upload.ts';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -647,6 +649,91 @@ describe("the tester's file upload", () => {
   }
 });
 
+/** An MCP client of the tester's browser tool over stdio, which gives its workspace when asked. */
+function mcpClient(command: string[], root: string) {
+  const child = spawn(command[0], command.slice(1), { stdio: ['pipe', 'pipe', 'ignore'] });
+  const waiting = new Map<number, (reply: { result?: { content?: { text?: string }[]; isError?: boolean } }) => void>();
+  let buffer = '';
+  let next = 0;
+  const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => {
+    buffer += chunk;
+    for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
+      const message = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      if (message.method === 'roots/list') send({ id: message.id, result: { roots: [{ uri: pathToFileURL(root).href }] } });
+      else waiting.get(message.id)?.(message);
+    }
+  });
+  const request = (method: string, params: object) => {
+    next += 1;
+    const id = next;
+    const reply = new Promise<{ result?: { content?: { text?: string }[]; isError?: boolean } }>(resolve => waiting.set(id, resolve));
+    send({ id, method, params });
+    return reply;
+  };
+  const call = async (name: string, args: object) => {
+    const reply = await request('tools/call', { name, arguments: { intent: 'check', ...args } });
+    return { error: Boolean(reply.result?.isError), text: (reply.result?.content ?? []).map(part => part.text ?? '').join('\n') };
+  };
+  const open = async () => {
+    await request('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: {} }, clientInfo: { name: 'test', version: '1' } });
+    send({ method: 'notifications/initialized' });
+  };
+  const exited = new Promise(resolve => child.on('exit', resolve));
+  return { open, call, close: () => { child.stdin.end(); return exited; } };
+}
+
+describe("the tester's browser tool has a limit per call", () => {
+  const guard = join(PACK, '.shared', 'qa-tool-guard.ts');
+  test('a call over the limit is an error the tester reads, and the next call gets a server started again', async () => {
+    const dir = scratch();
+    const bin = join(dir, 'bin');
+    fakePlaywright(bin);
+    const client = mcpClient([process.execPath, guard, '1000', 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], dir);
+    await client.open();
+    const first = await client.call('browser_click', { target: 'button' });
+    expect(first.error).toBe(false);
+    const started = Date.now();
+    const hung = await client.call('browser_click', { target: 'hang' });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(hung).toMatchObject({ error: true, text: expect.stringContaining('did not answer within 1 s') });
+    // Another server, given the tester's handshake: it asks for the workspace and takes files from it.
+    const again = await client.call('browser_click', { target: 'button' });
+    expect(again.error).toBe(false);
+    expect(again.text).not.toBe(first.text);
+    writeFileSync(join(dir, 'in.pdf'), 'pdf');
+    expect(await client.call('browser_file_upload', { paths: [join(dir, 'in.pdf')] })).toEqual({ error: false, text: 'uploaded' });
+    await client.close();
+  }, 30_000);
+
+  // Playwright's own test MCP server where this machine has it, with the config the tester gets.
+  const installed = Bun.which('playwright-mcp');
+  const real = installed ? [join(dirname(realpathSync(installed)), 'node_modules', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) : undefined;
+  test.skipIf(!real)('Playwright: a click on an element under another fails within seconds', async () => {
+    const page = '<button id="under" onclick="document.title=\'clicked\'">Save</button><div style="position:fixed;inset:0;background:#fff"></div>';
+    const app = Bun.serve({ port: 0, fetch: () => new Response(page, { headers: { 'content-type': 'text/html' } }) });
+    const dir = scratch();
+    const artifacts = process.env.ARTIFACTS_DIR;
+    process.env.ARTIFACTS_DIR = dir;
+    try {
+      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
+      const client = mcpClient([process.execPath, guard, '300000', 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
+      await client.open();
+      expect((await client.call('generator_setup_page', { plan: 'Save.' })).error).toBe(false);
+      const started = Date.now();
+      const click = await client.call('browser_click', { element: 'Save', target: '#under' });
+      expect(Date.now() - started).toBeLessThan(30_000);
+      expect(click).toMatchObject({ error: true, text: expect.stringContaining('intercepts pointer events') });
+      await client.close();
+    } finally {
+      process.env.ARTIFACTS_DIR = artifacts;
+      app.stop(true);
+    }
+  }, 120_000);
+});
+
 describe('blind QA start', () => {
   const login = "await page.goto('/login');\nawait page.fill('#email', process.env.QA_EMAIL);\nawait page.fill('#password', process.env.QA_PASSWORD);";
   function start(inputs: Record<string, string>, { env = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles = [], mobile, playwright = true }: { env?: Record<string, string>; scenarios?: string; scenarioFiles?: unknown[]; mobile?: boolean; playwright?: boolean } = {}) {
@@ -688,9 +775,14 @@ describe('blind QA start', () => {
     const config = readFileSync(join(qa, 'playwright.config.mjs'), 'utf8');
     expect(config).toContain('storageState: process.env.EW_QA_AUTH || undefined');
     expect(config).not.toContain("name: 'mobile'");
+    // An action or a page load that never completes fails the step instead of holding the tester.
+    expect(config).toContain('actionTimeout: 10000,');
+    expect(config).toContain('navigationTimeout: 30000,');
     const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
-    expect(server.command).toBe('sh');
-    const [cwd, env, ...rest] = server.args.slice(3);
+    // Behind the guard that ends a call over its limit.
+    expect(server.command).toBe(process.execPath);
+    expect(server.args.slice(0, 4)).toEqual([join(PACK, '.shared', 'qa-tool-guard.ts'), '300000', 'sh', '-c']);
+    const [cwd, env, ...rest] = server.args.slice(6);
     const auth = rest[4].replace(/^EW_QA_AUTH=/, '');
     expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
     // The session is outside the artifacts, where neither an upload nor a copy of the run reaches it.
@@ -698,7 +790,7 @@ describe('blind QA start', () => {
     expect(statSync(join(auth, '..')).mode & 0o777).toBe(0o700);
     expect(JSON.parse(readFileSync(auth, 'utf8')).cookies[0].value).toBe('qa@example.com');
     // What the server runs gets the session and not the secrets it inherits.
-    const seen = execFileSync('sh', [...server.args.slice(0, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
+    const seen = execFileSync('sh', [...server.args.slice(3, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
     expect(seen).toBe(`${auth}|unset`);
     expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
     result.stop();
@@ -788,6 +880,40 @@ describe('blind QA start', () => {
     expect(missing.output).toMatchObject({ problem: 'tool-missing', error: expect.stringContaining('playwright-mcp') });
     expect(existsSync(join(missing.artifacts, 'qa-runtime'))).toBe(false);
   });
+  test("a cancelled run's apps, left running, are stopped by the next start in the checkout, which gets their ports", () => {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    const bin = join(dir, 'bin');
+    fakePlaywright(bin);
+    const probe = Bun.serve({ port: 0, fetch: () => new Response('') });
+    const fixed = probe.port;
+    probe.stop(true);
+    // An emulator on a port of its own, as Firebase's are: a second copy cannot start beside the first.
+    const app = `bun -e 'Bun.serve({ port: ${fixed}, fetch: () => new Response("emulator") }); Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
+    const inputs = { command: app, ready_path: '/', apps: '', devices: 'desktop', login_test: '', fixtures: '', seed: '', base: 'HEAD' };
+    const run = (name: string) => {
+      const artifacts = join(dir, 'runs', name);
+      mkdirSync(join(artifacts, 'qa'), { recursive: true });
+      writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+      return { artifacts, output: runScript('engineer-qa/scripts/start.ts', inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}` } }).output };
+    };
+    // The first run is cancelled while its tester works: nothing stops its apps.
+    expect(run('cancelled').output).toMatchObject({ problem: '' });
+    const next = run('continued');
+    expect(next.output).toMatchObject({ problem: '' });
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).not.toContain('.ew-qa-apps');
+    runScript('engineer-qa/scripts/stop.ts', {}, { artifacts: next.artifacts, cwd: dir });
+    expect(spawnSync('curl', ['-s', `http://localhost:${fixed}/`]).status).not.toBe(0);
+  }, 60_000);
+  test('an app whose command fails is said at once, with its log', () => {
+    const started = Date.now();
+    const result = start({ command: 'echo port 8005 is taken >&2; exit 3' });
+    expect(result.output?.problem).toBe('app-failed');
+    expect(String(result.output?.error)).toContain('stopped (exit 3)');
+    expect(String(result.output?.error)).toContain('port 8005 is taken');
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 60_000);
   test("a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment's fault", () => {
     expect(start({ login_test: login }, { env: { QA_PASSWORD: 'x' } }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('reads QA_EMAIL,') });
     expect(start({ login_test: `${login}\nprocess.env['QA_TOKEN'];` }, { env: { QA_EMAIL: 'q', QA_PASSWORD: 'p' } }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('in a form other than process.env.NAME') });

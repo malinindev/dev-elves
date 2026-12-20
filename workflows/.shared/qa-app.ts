@@ -19,9 +19,17 @@ export const MCP_FILE = '.ew-qa-mcp.json';
 export const QA_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa');
 /** The text files the scenarios add, `[{ scenario, name, content }]`, as the plan gives them. */
 export const SCENARIO_FILES = 'qa/scenario-files.json';
-/** What QA runs on rather than reports: the apps' logs and process groups, the seed's log. */
+/** What QA runs on rather than reports: the apps' logs and ports, the seed's log. */
 export const RUNTIME_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime');
-const PIDS_FILE = () => join(RUNTIME_DIR(), 'app.pids');
+/**
+ * The process groups of the apps the last start in this checkout began, a line `<pid> <start
+ * time>` each. In the checkout, hidden from git, and not in the run's artifacts: a cancelled run
+ * leaves its apps running, and the next start in the checkout, of any run, stops them first.
+ */
+const APPS_RECORD_DIR = () => join(process.cwd(), '.ew-qa-apps');
+const PIDS_FILE = () => join(APPS_RECORD_DIR(), 'app.pids');
+/** How long a stop waits for the apps to end, emulators saving their data included, before it kills them. */
+const STOP_GRACE_MS = 30_000;
 /** The URL of each app, kept from the first start: `[{ name, url }]`. Not in qa/, which a continued run takes over. */
 const APPS_FILE = () => join(RUNTIME_DIR(), 'apps.json');
 const READY_TIMEOUT_MS = 5 * 60_000;
@@ -91,10 +99,18 @@ async function startApp(app: App, port: number, guard: string, deadline: number,
     env: { ...process.env, PORT: String(port) },
   });
   child.unref();
-  appendFileSync(PIDS_FILE(), `${child.pid}\n`);
+  // A command that failed (a port another program holds) is said at once, not after the wait.
+  let failed = '';
+  child.once('exit', (code, signal) => {
+    if (code !== 0) failed = `exit ${code ?? signal}`;
+  });
+  mkdirSync(APPS_RECORD_DIR(), { recursive: true });
+  writeFileSync(join(APPS_RECORD_DIR(), '.gitignore'), '*\n');
+  appendFileSync(PIDS_FILE(), `${child.pid} ${startTime(child.pid ?? 0)}\n`);
   const ready = `${url}${app.ready}`;
   const until = Math.min(Date.now() + READY_TIMEOUT_MS, deadline);
   while (Date.now() < until) {
+    if (failed) return { error: `${app.name} stopped (${failed}) before it answered at ${ready}. Its log ends with:\n${redact(readFileSync(logFile, 'utf8')).slice(-3000)}` };
     try {
       if ((await fetch(ready, { signal: AbortSignal.timeout(Math.max(1000, Math.min(10_000, until - Date.now()))) })).status < 500) return { url };
     } catch {
@@ -219,18 +235,60 @@ function removePrivate() {
   rmSync(PRIVATE_TIMER_FILE(), { force: true });
 }
 
-/** Stops the apps and removes the QA node's MCP config and the saved sign-in, whatever happened. */
-export function stopApp() {
-  rmSync(MCP_FILE, { force: true });
-  removePrivate();
-  if (!existsSync(PIDS_FILE())) return;
-  for (const pid of readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean)) {
+/** When the process started, as `ps` gives it; '' when there is no such process. */
+function startTime(pid: number): string {
+  return (spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '').trim();
+}
+
+/** The process groups among `groups` that still have a process that has not ended. */
+function runningGroups(groups: number[]): number[] {
+  const listed = spawnSync('ps', ['-A', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8' }).stdout ?? '';
+  const running = new Set(
+    listed.split('\n').map(line => line.trim().split(/\s+/)).filter(([, stat]) => stat && !stat.startsWith('Z')).map(([group]) => Number(group)),
+  );
+  return groups.filter(group => running.has(group));
+}
+
+function signalGroups(groups: number[], signal: 'SIGTERM' | 'SIGKILL') {
+  for (const group of groups) {
     try {
-      process.kill(-Number(pid), 'SIGTERM');
+      process.kill(-group, signal);
     } catch {
       // already gone
     }
   }
+}
+
+/** Waits until none of `groups` runs, at most `ms`; returns those still running. */
+function waitForGroups(groups: number[], ms: number): number[] {
+  const until = Date.now() + ms;
+  let left = runningGroups(groups);
+  while (left.length && Date.now() < until) {
+    Bun.sleepSync(200);
+    left = runningGroups(left);
+  }
+  return left;
+}
+
+/**
+ * Stops the apps the last start in this checkout began, a cancelled run's included, and waits
+ * until they have ended, so their ports are free for the next start; removes the QA node's MCP
+ * config and the saved sign-in, whatever happened. A group whose leader's pid now belongs to a
+ * process started at another time is not ours and is left alone.
+ */
+export function stopApp() {
+  rmSync(MCP_FILE, { force: true });
+  removePrivate();
+  if (!existsSync(PIDS_FILE())) return;
+  const groups = readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean).flatMap(line => {
+    const [pid, ...started] = line.split(' ');
+    const now = startTime(Number(pid));
+    return now && started.length && now !== started.join(' ') ? [] : [Number(pid)];
+  });
+  signalGroups(groups, 'SIGTERM');
+  const stuck = waitForGroups(groups, STOP_GRACE_MS);
+  signalGroups(stuck, 'SIGKILL');
+  waitForGroups(stuck, 5000);
   rmSync(PIDS_FILE(), { force: true });
 }
 
@@ -265,6 +323,10 @@ export default {
     headless: true,
     permissions: ['clipboard-read', 'clipboard-write'],
     storageState: process.env.EW_QA_AUTH || undefined,
+    // An action on what never becomes clickable (an element under another) fails, as a step of
+    // the tester or of a replay, instead of waiting without end.
+    actionTimeout: 10000,
+    navigationTimeout: 30000,
     video: process.env.EW_QA_VIDEO === 'on' ? 'on' : 'off',
     screenshot: 'only-on-failure',
   },
