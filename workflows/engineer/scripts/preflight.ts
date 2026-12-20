@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
-import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
+import { type PathProblem, testerPathProblem } from '../../.shared/qa-tester-check.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
 // started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
@@ -169,8 +169,8 @@ function changeBase(): string {
  * the sign-in, the tester's page, a file added (the first of qa_fixtures), a test written with
  * generator_write_test and replayed. Only on a machine where QA is otherwise ready.
  */
-export async function qaTesterPathProblems(): Promise<string[]> {
-  if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
+export async function qaTesterPathProblem(): Promise<PathProblem | undefined> {
+  if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return undefined;
   const settings = {
     apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'),
     base: changeBase(), login: input('qa_login_test'), users: input('qa_users'),
@@ -178,7 +178,7 @@ export async function qaTesterPathProblems(): Promise<string[]> {
   const [first] = fixtureFiles(input('qa_fixtures').trim()).files;
   const project = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
   const problem = await testerPathProblem(settings, playwrightDir(), first, project, join(packDir(), '.shared', 'qa-tool-guard.ts'));
-  return problem ? [`Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem}`] : [];
+  return problem && { ...problem, problem: `Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem.problem}` };
 }
 
 // Keys 0.12.0 retired, each with the one that replaced it.
@@ -204,7 +204,11 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
   const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems()];
-  if (!problems.length) problems.push(...(await qaTesterPathProblems()));
+  const path = problems.length ? undefined : await qaTesterPathProblem();
+  // A continued run's apps hold the earlier run's work, which may be what keeps them from starting
+  // or a user from signing in: the run is there to fix it, so it is named and the run goes on.
+  if (path?.inApp && process.env.ADOPTED_RUN_DIR) console.error(`Warning: ${path.problem}`);
+  else if (path) problems.push(path.problem);
   const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {

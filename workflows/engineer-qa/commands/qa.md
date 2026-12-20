@@ -55,9 +55,11 @@ stays in the app. A second tab of the same user is `browser_tabs` (new).
 ## For each scenario, on each project
 
 1. `generator_setup_page` with `plan` set to the scenario's ID, title and steps, `project` set to
-   the project and `seedFile` the page the scenario starts from. When that fails on the first
-   scenario, the environment is broken, not the app under test: do not try the scenarios, mark
-   every one `blocked`, and say in `summary` exactly what failed.
+   the project and `seedFile` the page the scenario starts from. When `tests/seed.spec.ts` fails
+   before any scenario has opened, the environment is broken, not the app under test: do not try
+   the scenarios, mark every one `blocked`, and say in `summary` exactly what failed. When another
+   seed fails, only the scenarios that start from it are `blocked`, with the tool's answer in
+   `observed`; go on with the rest.
 2. Follow the steps as a user would, with the browser tools. Check every result the scenario
    expects with a verify tool (`browser_verify_text_visible`, `browser_verify_element_visible`,
    `browser_verify_list_visible`, `browser_verify_value`): each becomes an assertion of the test.

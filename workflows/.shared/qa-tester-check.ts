@@ -72,26 +72,30 @@ function checkTest(second: boolean): string {
   return `import { test, expect } from 'ew-qa';\n\ntest('${LABEL}', async (${users}) => {\n${visit('page')}${second ? visit('secondPage') : ''}});\n`;
 }
 
+/** What breaks the tester's path; `inApp` when it broke before the tool: the apps did not start or a user did not sign in. */
+export type PathProblem = { problem: string; inApp: boolean };
+
 /**
- * What breaks the tester's path, or ''. `fixture` is a file of qa_fixtures to add (the check
- * writes one of its own when there is none), `project` a folder for the check's own QA project,
- * `guard` the path of qa-tool-guard.
+ * What breaks the tester's path, or undefined. `fixture` is a file of qa_fixtures to add (the
+ * check writes one of its own when there is none), `project` a folder for the check's own QA
+ * project, `guard` the path of qa-tool-guard.
  */
-export async function testerPathProblem(settings: Settings, playwright: string, fixture: string | undefined, project: string, guard: string): Promise<string> {
+export async function testerPathProblem(settings: Settings, playwright: string, fixture: string | undefined, project: string, guard: string): Promise<PathProblem | undefined> {
   const users = qaUsers(settings.users);
-  if (typeof users === 'string') return users;
-  const started = await startApps(settings, Date.now() + 15 * 60_000, false);
-  if ('problem' in started) return `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`;
+  if (typeof users === 'string') return { problem: users, inApp: false };
   let server: ChildProcess | undefined;
   try {
-    const second = Boolean(settings.login.trim()) && users.length === 2;
+    // Staged before the seed and the apps run, as QA does: they could change the fixture.
     rmSync(project, { recursive: true, force: true });
-    writeTestProject(started.apps, false, settings.login, playwright, second, project);
-    const { error: signInError, ...sessions }: Sessions & { error: string } = signIn(settings.login, settings.users, project);
-    if (signInError) return signInError;
     const files = resetQaFiles(project);
     const file = fixture ? stageFixtures([fixture], files)[0] : join(files, 'upload-check.txt');
     if (!fixture) await Bun.write(file, 'upload check\n');
+    const started = await startApps(settings, Date.now() + 15 * 60_000, false);
+    if ('problem' in started) return { problem: `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`, inApp: true };
+    const second = Boolean(settings.login.trim()) && users.length === 2;
+    writeTestProject(started.apps, false, settings.login, playwright, second, project);
+    const { error: signInError, ...sessions }: Sessions & { error: string } = signIn(settings.login, settings.users, project);
+    if (signInError) return { problem: signInError, inApp: true };
     const { command, args } = testerServer(project, sessions, settings.login, playwright, guard);
     server = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'] });
     const tool = client(server);
@@ -99,24 +103,25 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     const plan = 'Check that the tester can open the app, add a file and write a test.';
     if (second) await tool.tool('the second user\'s page', 'generator_setup_page', { plan, project: 'desktop', seedFile: 'tests/seed-second-user.spec.ts' });
     await tool.tool("the tester's page", 'generator_setup_page', { plan, project: 'desktop', seedFile: 'tests/seed.spec.ts' });
-    // A file chooser of the check's own, above whatever the app shows, so the check does not depend on the app's UI.
+    // A file chooser of the check's own, on a blank tab, so nothing the app shows (a modal dialog) can cover it.
+    await tool.tool('a new tab', 'browser_tabs', { action: 'new' });
     await tool.tool('a file chooser', 'browser_evaluate', {
-      function: `() => { const input = document.createElement('input'); input.type = 'file'; input.setAttribute('aria-label', '${LABEL}'); input.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647'; document.body.append(input); }`,
+      function: `() => { const input = document.createElement('input'); input.type = 'file'; input.setAttribute('aria-label', '${LABEL}'); document.body.append(input); }`,
     });
     await tool.tool('a click', 'browser_click', { element: LABEL, target: `input[aria-label="${LABEL}"]` });
     await tool.tool('adding a file', 'browser_file_upload', { paths: [file] });
     const count = await tool.tool('adding a file', 'browser_evaluate', { function: `() => document.querySelector('input[aria-label="${LABEL}"]').files.length` });
-    if (!/### Result\s+1\b/.test(count)) return `The tester's browser tool did not add ${file}: the file chooser took no file.`;
+    if (!/### Result\s+1\b/.test(count)) return { problem: `The tester's browser tool did not add ${file}: the file chooser took no file.`, inApp: false };
     await tool.tool('the recording', 'generator_read_log', {});
     await tool.tool('writing the test', 'generator_write_test', { fileName: TEST, code: checkTest(second) });
     server.kill('SIGTERM');
     const { results, error } = runTests([TEST], false, 'check-results', settings.login, sessions, project);
     const result = results[0];
-    if (!result) return `The recorded test did not replay: ${error.slice(-1500)}`;
-    if (result.status !== 'passed') return `The recorded test failed when replayed without the tester: ${result.error.slice(0, 1500)}`;
-    return '';
+    if (!result) return { problem: `The recorded test did not replay: ${error.slice(-1500)}`, inApp: false };
+    if (result.status !== 'passed') return { problem: `The recorded test failed when replayed without the tester: ${result.error.slice(0, 1500)}`, inApp: false };
+    return undefined;
   } catch (error) {
-    return `The tester's path broke at ${error instanceof Error ? error.message : String(error)}`;
+    return { problem: `The tester's path broke at ${error instanceof Error ? error.message : String(error)}`, inApp: false };
   } finally {
     server?.kill('SIGKILL');
     stopApp();

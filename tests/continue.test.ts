@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakePlaywright, fakeTools, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -452,6 +452,16 @@ describe('the preflight of a run', () => {
     expect(denied.stderr).toContain('adding a file (browser_file_upload)');
     expect(denied.stderr).toContain('outside allowed roots');
     expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_users: 'a, b, c' }).stderr).toContain('qa_users names 3 accounts');
+    // The fixture is staged before the seed runs, which may move it.
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_seed_command: 'mv fixtures/one.pdf moved.pdf' }).output).toEqual({ ready: true });
+    renameSync(join(preflight.dir, 'moved.pdf'), join(preflight.dir, 'fixtures', 'one.pdf'));
+    // Apps that do not start refuse a new run; a continued run, whose earlier work may be why, goes on and names it.
+    const broken = { qa_start_command: 'exit 3' };
+    expect(preflight('true', {}, broken).stderr).toContain('The apps did not start for the check');
+    const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' }, broken);
+    expect(continued.output).toEqual({ ready: true });
+    expect(continued.stderr).toContain("Warning: Blind QA's tester could not do its work here, checked on the way a scenario goes: The apps did not start for the check");
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1', ADOPTED_RUN_DIR: '/old-run' }, qa).output).toBeNull();
     // With no fixtures, a file of the check's own.
     expect(preflight('true', {}, { qa_start_command: server }).output).toEqual({ ready: true });
     expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });
@@ -462,7 +472,7 @@ describe('the preflight of a run', () => {
     const missing = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', PATH: `${bare}:/usr/bin:/bin` }, qa);
     expect(missing.output).toBeNull();
     expect(missing.stderr).toContain('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine');
-  });
+  }, 60_000);
 
   test('a continued run is not refused for a check that fails on its earlier work, which it names', () => {
     const result = machine()('pnpm-that-does-not-exist lint', { ADOPTED_RUN_DIR: '/old-run' });
