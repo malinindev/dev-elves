@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakePlaywright, outcomes, runScript, scratch, writeJson } from './helpers.ts';
+import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 type Recorded = { id: string; device: string; status: string; observed: string; test: string };
 
@@ -31,7 +31,7 @@ function checkout() {
   const qaSettings = { qa_apps: '', qa_start_command: server, qa_ready_path: '/', qa_seed_command: '', base };
   /** Runs a script of the check; `nodes` is what the run's node-outcome listing holds. */
   const run = (script: string, inputs: Record<string, string> = {}, nodes: unknown[] = [], env: Record<string, string> = {}) =>
-    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes), ARCHON_NODE_EXECUTION: JSON.stringify({ path: `check__${script}` }), ...env } });
+    runScript(`engineer-check/scripts/${script}.ts`, { base, ...inputs }, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes), ARCHON_NODE_EXECUTION: JSON.stringify({ path: `check__${script}` }), ...env } });
   const read = (path: string) => readFileSync(join(artifacts, path), 'utf8');
   const remarks = () => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(read('remarks.json')) as { scope: string; text: string }[]).map(r => r.text) : []);
   return { dir, artifacts, qa, git, base, commit, recordTest, qaSettings, run, read, remarks };
@@ -45,6 +45,16 @@ function buildState(c: Checkout, moves: unknown[] = []) {
   writeJson(join(c.artifacts, 'build', 'state.json'), { units: [], loops: [], token: '', applied: [], moves });
   mkdirSync(join(c.artifacts, 'check'), { recursive: true });
 }
+
+test('validation counts the open remarks from before it once, and has browser scenarios only when the plan lists some', () => {
+  const c = checkout();
+  writeJson(join(c.artifacts, 'remarks.json'), [{ scope: 'whole change', text: 'a review loop remark' }]);
+  expect(c.run('context').output).toEqual({ ui: false });
+  writeJson(join(c.artifacts, 'remarks.json'), [{ scope: 'whole change', text: 'a' }, { scope: 'whole change', text: 'b' }]);
+  writeJson(join(c.qa, 'scenarios.json'), [{ id: 'AE1' }]);
+  expect(c.run('context').output).toEqual({ ui: true });
+  expect(c.read('check/remarks-before')).toBe('1');
+});
 
 describe('what validation found', () => {
   const met = (id: string) => ({ id, status: 'met', evidence: 'src/a.ts:1' });
@@ -400,6 +410,56 @@ describe('what a delivery ended with', () => {
     expect(first.output).toMatchObject({ done: false, outcome: 'failed' });
     expect(readFileSync(String(first.output?.fix), 'utf8')).toContain('gate output 2');
     expect(delivered(c, null, 'true')).toMatchObject({ output: { done: true, outcome: 'not-published' }, state: { reason: expect.stringContaining('What the gate found: gate output 2') } });
+  });
+  test('a fix of what a gate refused is a new push when it changes a commit message or a lower commit, not when it only adds an empty commit', () => {
+    const c = checkout();
+    c.commit('a', 'one');
+    c.commit('b', 'two');
+    // As delivery records a refusal of the code checked out.
+    const recorder = join(scratch(), 'record.ts');
+    writeFileSync(recorder, `import { recordRefusal } from '${join(PACK, '.shared', 'refusals.ts')}';\nrecordRefusal('gate output', '${c.base}');\n`);
+    execFileSync('bun', [recorder], { cwd: c.dir, env: { ...process.env, ARTIFACTS_DIR: c.artifacts } });
+    expect(c.run('head').output).toMatchObject({ refused: true });
+    c.git('commit', '-q', '--allow-empty', '-m', 'nothing');
+    expect(c.run('head').output).toMatchObject({ refused: true });
+    c.git('reset', '-q', '--hard', 'HEAD~1');
+    c.git('commit', '-q', '--amend', '-m', 'feat: b');
+    expect(c.run('head').output).toMatchObject({ refused: false });
+    // The top tree stays, a lower commit changes (a fix moved into a lower pull request).
+    const top = c.git('rev-parse', 'HEAD^{tree}');
+    c.git('reset', '-q', '--hard', 'HEAD~2');
+    c.commit('a', 'one');
+    c.commit('fix', 'fix');
+    c.git('rm', '-q', 'fix.txt');
+    writeFileSync(join(c.dir, 'b.txt'), 'two');
+    c.git('add', 'b.txt');
+    c.git('commit', '-q', '-m', 'feat: b');
+    expect(c.git('rev-parse', 'HEAD^{tree}')).toBe(top);
+    expect(c.run('head').output).toMatchObject({ refused: false });
+    // A refusal a pack before 0.12.1 recorded is matched by the top tree alone.
+    writeJson(join(c.artifacts, 'ship', 'refused.json'), [{ tree: top, refusal: 'old' }]);
+    expect(c.run('head').output).toMatchObject({ refused: true });
+  });
+  test('what a gate refused is keyed by the commits after the run\'s start, however long the history before it and whether commits are signed', () => {
+    const c = checkout();
+    // 300 commits before the run's start, written at once.
+    const branch = c.git('symbolic-ref', 'HEAD');
+    const stream = Array.from({ length: 300 }, (_, i) => `commit ${branch}\ncommitter t <t@t> 0 +0000\ndata 2\nh\n${i === 0 ? `from ${c.base}\n` : ''}M 644 inline history.txt\ndata ${String(i).length}\n${i}\n`).join('');
+    execFileSync('git', ['fast-import', '--quiet'], { cwd: c.dir, input: stream });
+    c.git('reset', '-q', '--hard');
+    const start = c.git('rev-parse', 'HEAD');
+    // Signed commits, with git log set to print each signature check, which differs per key.
+    const keys = ['one', 'two'].map(name => join(scratch(), name));
+    for (const key of keys) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const allowed = join(scratch(), 'allowed');
+    writeFileSync(allowed, keys.map(key => `t@t ${readFileSync(`${key}.pub`, 'utf8')}`).join(''));
+    for (const [name, value] of [['gpg.format', 'ssh'], ['user.signingkey', `${keys[0]}.pub`], ['commit.gpgsign', 'true'], ['log.showSignature', 'true'], ['gpg.ssh.allowedSignersFile', allowed]]) c.git('config', name, value);
+    c.commit('a', 'one');
+    const recorder = join(scratch(), 'record.ts');
+    writeFileSync(recorder, `import { recordRefusal } from '${join(PACK, '.shared', 'refusals.ts')}';\nrecordRefusal('gate output', '${start}');\n`);
+    execFileSync('bun', [recorder], { cwd: c.dir, env: { ...process.env, ARTIFACTS_DIR: c.artifacts } });
+    c.git('-c', `user.signingkey=${keys[1]}.pub`, 'commit', '-q', '--allow-empty', '-m', 'nothing');
+    expect(c.run('head', { base: start }).output).toMatchObject({ refused: true });
   });
   test('the pull requests an earlier attempt opened stay on record when a later one publishes nothing', () => {
     const c = checkout();

@@ -155,6 +155,7 @@ export function redactor(login: string): (text: string) => string {
 /** The private folder of the saved sign-in: in the system's temporary folder, only this user can read it. */
 const PRIVATE_DIR_FILE = () => join(RUNTIME_DIR(), 'private-dir');
 const PRIVATE_PREFIX = 'ew-qa-';
+const PRIVATE_TIMER_FILE = () => join(RUNTIME_DIR(), 'private-timer');
 
 /**
  * Signs in once with qa_login_test, without a model and with its secrets, and saves the browser's
@@ -169,9 +170,10 @@ export function signIn(login: string): { auth: string; error: string } {
   const dir = mkdtempSync(join(tmpdir(), PRIVATE_PREFIX));
   writeFileSync(PRIVATE_DIR_FILE(), dir);
   // Gone after two hours, as the apps are, even when the run is cancelled before the stop.
+  // Not with the apps' processes: the stop ends it only once the folder is gone.
   const timer = spawn('sh', ['-c', 'sleep 7200; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' });
   timer.unref();
-  appendFileSync(PIDS_FILE(), `${timer.pid}\n`);
+  writeFileSync(PRIVATE_TIMER_FILE(), String(timer.pid));
   const auth = join(dir, 'auth.json');
   const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
     cwd: QA_DIR(),
@@ -195,15 +197,26 @@ export function testEnv(login: string, auth: string, extra: Record<string, strin
   return env;
 }
 
+/**
+ * Removes the saved sign-in's folder, then its two-hour timer. A folder this step cannot vouch
+ * for (its record lost or pointing elsewhere) is left, and so is the timer, which removes it.
+ */
 function removePrivate() {
   if (!existsSync(PRIVATE_DIR_FILE())) return;
   const dir = readFileSync(PRIVATE_DIR_FILE(), 'utf8').trim();
-  rmSync(PRIVATE_DIR_FILE(), { force: true });
   // Only a folder this step made: in the temporary folder, with its prefix, owned by this user, not a link.
   if (dirname(dir) !== tmpdir() || !basename(dir).startsWith(PRIVATE_PREFIX)) return;
   const folder = (() => { try { return lstatSync(dir); } catch { return undefined; } })();
-  if (!folder?.isDirectory() || folder.uid !== process.getuid?.()) return;
+  if (folder && (!folder.isDirectory() || folder.uid !== process.getuid?.())) return;
   rmSync(dir, { recursive: true, force: true });
+  rmSync(PRIVATE_DIR_FILE(), { force: true });
+  if (!existsSync(PRIVATE_TIMER_FILE())) return;
+  try {
+    process.kill(-Number(readFileSync(PRIVATE_TIMER_FILE(), 'utf8')), 'SIGTERM');
+  } catch {
+    // already gone
+  }
+  rmSync(PRIVATE_TIMER_FILE(), { force: true });
 }
 
 /** Stops the apps and removes the QA node's MCP config and the saved sign-in, whatever happened. */

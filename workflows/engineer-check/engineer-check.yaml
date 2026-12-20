@@ -25,10 +25,7 @@ nodes:
   - id: context
     display: { label: "Browser scenarios?" }
     runtime: bun
-    script: |
-      import { existsSync, readFileSync } from 'node:fs';
-      const file = `${process.env.ARTIFACTS_DIR}/qa/scenarios.json`;
-      console.log(JSON.stringify({ ui: existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).length > 0 }));
+    script: context
     output_format:
       type: object
       additionalProperties: false
@@ -409,6 +406,8 @@ nodes:
           trigger_rule: all_done
           script: head
           runtime: bun
+          with:
+            base: $INPUTS.base
           output_format:
             type: object
             additionalProperties: false
@@ -435,6 +434,7 @@ nodes:
           runtime: bun
           with:
             refused: $head.output.refused
+            base: $INPUTS.base
           output_format:
             type: object
             additionalProperties: false

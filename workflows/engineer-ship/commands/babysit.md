@@ -78,7 +78,9 @@ off and no second push of the same commits. Do not fix what it found here. Write
 as it gave it, to `$ARTIFACTS_DIR/ship/refusal.md`, leave the commits local, push nothing more and
 return `failed`: the run fixes what the gate found and publishes it again. When the
 refused commit is on a lower pull request's branch, first rebuild the branches above it locally
-(`gh stack rebase`, no push), so the top branch holds every commit.
+(`gh stack rebase --no-trunk`, no push), so the top branch holds every commit. If that rebuild
+conflicts, abort it (`gh stack rebase --abort`) and add to the end of `refusal.md` that the commit
+stays only on its own branch: the fix starts from the top branch.
 
 Run tests by file only, here and in every fix: never a whole test suite (the repository's, a
 package's or an app's, a browser or end-to-end one). CI runs those.

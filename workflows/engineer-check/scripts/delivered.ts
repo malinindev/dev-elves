@@ -7,11 +7,10 @@
 // Anything else that kept the pull requests from GitHub failed the delivery. The pull requests an
 // earlier attempt, or an adopted run, opened stay on record when a later one publishes nothing.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { latestOutput } from '../../.shared/outcomes.ts';
-import { gateFindings, refusalOf } from '../../.shared/refusals.ts';
+import { gateFindings, refusalOfHead } from '../../.shared/refusals.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 
 const MAX_GATE_FIXES = 2;
@@ -36,7 +35,7 @@ const finish = (outcome: 'published' | 'not-published' | 'failed', reason: strin
 
 const fixing = 'A gate of the repository refused the push; the fix of what it found did not complete.';
 if (input('refused') === 'true') {
-  const found = refusalOf(execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim());
+  const found = refusalOfHead(input('base'));
   if (fixesSoFar === 0) finish('failed', fixing, gateFindings(found));
   else finish('not-published', `The fix of what a gate of the repository refused left the code as a gate refused it, so it is not pushed again. What the gate found: ${found}`);
 } else if (!shipped) finish('failed', 'Delivery did not report.');
