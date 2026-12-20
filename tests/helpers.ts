@@ -86,6 +86,35 @@ export function fakePlaywright(bin: string) {
   writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
   writeFileSync(join(bin, 'node_modules', 'playwright', 'cli.js'), `const fs = require('fs');
 const path = require('path');
+if (process.argv[2] === 'run-test-mcp-server') {
+  // The test MCP server: it asks its client for the workspace and, as the real one does, takes a
+  // file only from inside it.
+  let root = '';
+  let uploaded = 0;
+  const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
+  const text = (id, value, isError = false) => send({ id, result: { content: [{ type: 'text', text: value }], isError } });
+  const inside = file => { const real = fs.realpathSync(file); return real === root || real.startsWith(root + path.sep); };
+  let buffer = '';
+  process.stdin.on('data', chunk => {
+    buffer += chunk;
+    for (let end = buffer.indexOf('\\n'); end >= 0; end = buffer.indexOf('\\n')) {
+      const message = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      if (message.id === 'roots') root = fs.realpathSync(new URL(message.result.roots[0].uri).pathname);
+      else if (message.method === 'initialize') { send({ id: message.id, result: { capabilities: {} } }); send({ id: 'roots', method: 'roots/list' }); }
+      else if (message.method === 'tools/call') {
+        const { name, arguments: args } = message.params;
+        if (name === 'browser_file_upload') {
+          const denied = process.env.EW_FAKE_DENY_UPLOAD ? args.paths[0] : args.paths.find(file => !inside(file));
+          if (denied) text(message.id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root + '/.playwright-mcp, ' + root, true);
+          else { uploaded = args.paths.length; text(message.id, 'uploaded'); }
+        } else if (name === 'browser_evaluate') text(message.id, '### Result\\n' + uploaded);
+        else text(message.id, 'done');
+      }
+    }
+  });
+  return;
+}
 const out = path.resolve(process.env.EW_QA_OUT);
 fs.mkdirSync(out, { recursive: true });
 if (process.argv[4] === 'sign-in.config.mjs') {

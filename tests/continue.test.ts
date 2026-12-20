@@ -436,6 +436,14 @@ describe('the preflight of a run', () => {
     expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, qa).stderr).toContain('qa_fixtures: fixtures has no files.');
     writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');
     expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, qa).output).toEqual({ ready: true });
+    // The tester's browser tool took the first fixture, from inside the checkout.
+    expect(readFileSync(join(preflight.dir, '.ew-qa-files', 'repo', 'fixtures', 'one.pdf'), 'utf8')).toBe('pdf');
+    const denied = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1' }, qa);
+    expect(denied.stderr).toContain("The tester's browser tool could not add");
+    expect(denied.stderr).toContain('outside allowed roots');
+    expect(denied.stderr).toContain('Blind QA would be blocked on every scenario that adds a file');
+    // With no fixtures, a file of the check's own.
+    expect(preflight('true', {}, { qa_start_command: 'node server.js' }).output).toEqual({ ready: true });
     expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });
     // Only the run's tools, bun, git and the system's own: no playwright-mcp.
     const bare = join(preflight.dir, 'bare');

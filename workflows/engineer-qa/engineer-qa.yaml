@@ -127,4 +127,5 @@ nodes:
         passed: { type: boolean }
         report: { type: string }
         problem: { type: string }
-      required: [ran, passed, report, problem]
+        reason: { type: string }
+      required: [ran, passed, report, problem, reason]

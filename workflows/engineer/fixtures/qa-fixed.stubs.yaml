@@ -22,7 +22,7 @@ check__requirements: { items: [{ id: R1, status: met, evidence: "x" }, { id: R2,
 check__qa__start: { apps: "web: http://localhost:3000", projects: desktop, scenarios: "## AE1", login: "await page.goto('/');", fixtures: "", problem: "", error: "" }
 check__qa__qa: { results: [{ id: AE1, device: desktop, status: fail, observed: "the report is empty", test: tests/AE1.spec.ts }], summary: "one failed" }
 check__qa__stop: { stopped: true }
-check__qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed }
+check__qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed, reason: "" }
 check__findings: { any: true, findings: "/a/check/findings.md", start: abc555 }
 check__fix: { status: complete, summary: "AE1: the report reads the table", unfixed: [], moves: [] }
 check__replay-failed: { done: true, failing: 0, attempt: 1 }

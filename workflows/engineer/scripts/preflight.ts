@@ -7,11 +7,12 @@
 // can sign in and has its files, and refuses settings that still lean on a key 0.12.0 retired.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { loginProblem, playwrightDir } from '../../.shared/qa-app.ts';
-import { fixtureFiles } from '../../.shared/qa-env.ts';
+import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
+import { uploadProblem } from '../../.shared/qa-upload.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
 // started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
@@ -154,6 +155,21 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   return problems;
 }
 
+/**
+ * Whether the tester can add a file, tried once through its own browser tool: the first file of
+ * qa_fixtures, or a file of the check's own when there is none, copied where QA puts its files.
+ * Only on a machine where QA is otherwise ready.
+ */
+export async function qaUploadProblems(): Promise<string[]> {
+  if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
+  const files = resetQaFiles();
+  const [first] = fixtureFiles(input('qa_fixtures').trim()).files;
+  const file = first ? stageFixtures([first], files)[0] : join(files, 'upload-check.txt');
+  if (!first) writeFileSync(file, 'upload check\n');
+  const problem = await uploadProblem(file, playwrightDir(), join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'upload-check'));
+  return problem ? [`${problem}\nBlind QA would be blocked on every scenario that adds a file: update the pack (install.sh) and toolchain/setup.sh.`] : [];
+}
+
 // Keys 0.12.0 retired, each with the one that replaced it.
 const RETIRED = [
   ['verify_command', 'commit_checks'],
@@ -177,6 +193,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
   const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems()];
+  if (!problems.length) problems.push(...(await qaUploadProblems()));
   const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {

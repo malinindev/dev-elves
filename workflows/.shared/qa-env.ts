@@ -1,7 +1,34 @@
 // The files blind QA may add (qa_fixtures). Shared by the QA start step and the preflight, which
 // checks the same before a run starts.
-import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+
+/**
+ * Where the tester's files are: inside the run's checkout, the only place the tester's browser
+ * tool (Playwright's test MCP server) reads files from, and hidden from git by a `.gitignore` of
+ * its own, as Playwright hides its output folder.
+ */
+export const QA_FILES_DIR = () => join(process.cwd(), '.ew-qa-files');
+
+/** Empties the folder of the tester's files, keeping it out of git. */
+export function resetQaFiles(): string {
+  const files = QA_FILES_DIR();
+  rmSync(files, { recursive: true, force: true });
+  mkdirSync(files, { recursive: true });
+  writeFileSync(join(files, '.gitignore'), '*\n');
+  return files;
+}
+
+/** Copies the fixture files into `<files>/repo/`, under their paths in the repository; returns the copies. */
+export function stageFixtures(fixtures: string[], files: string): string[] {
+  return fixtures.map(file => {
+    if (!lstatSync(file).isFile()) throw new Error(`${file} is no longer a plain file`);
+    const copy = join(files, 'repo', relative(process.cwd(), file));
+    mkdirSync(dirname(copy), { recursive: true });
+    copyFileSync(file, copy);
+    return copy;
+  });
+}
 
 const MAX_FIXTURES = 200;
 

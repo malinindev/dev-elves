@@ -3,30 +3,19 @@
 // writes each scenario down as a test that replays without a model. The tester cannot read the
 // code it is testing. The pack signs in once with qa_login_test, without a model, and every page
 // and test of the tester starts from the saved session: the server never gets the secrets. The
-// tester adds only the files of qa_fixtures and those the plan's scenarios name. A start that fails is a QA result, not a node failure: what is missing
-// on this machine or in its environment is said, never blamed on the change.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+// tester adds only the files of qa_fixtures and those the plan's scenarios name, copied into the
+// checkout (QA_FILES_DIR), the only place its browser tool reads files from. A start that fails is
+// a QA result, not a node failure: what is missing on this machine or in its environment is said,
+// never blamed on the change.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { loginProblem, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, secretNames, signIn, startApps, stopApp, writeTestProject } from '../../.shared/qa-app.ts';
-import { fixtureFiles } from '../../.shared/qa-env.ts';
+import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
 // The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
 const DEADLINE = Date.now() + 25 * 60_000;
 const dir = QA_DIR();
-
-/** Copies the fixture files into `<files>/repo/`, under their paths in the repository; returns the copies. */
-function stageFixtures(fixtures: string[], files: string): string[] {
-  rmSync(files, { recursive: true, force: true });
-  mkdirSync(files, { recursive: true });
-  return fixtures.map(file => {
-    if (!lstatSync(file).isFile()) throw new Error(`${file} is no longer a plain file`);
-    const copy = join(files, 'repo', relative(process.cwd(), file));
-    mkdirSync(dirname(copy), { recursive: true });
-    copyFileSync(file, copy);
-    return copy;
-  });
-}
 
 /**
  * Writes the text files the scenarios add, exactly as the plan gives them, to
@@ -78,7 +67,8 @@ async function start() {
   // Copied now, before the seed and the apps run and could change them.
   let staged: string[];
   try {
-    staged = [...stageFixtures(fixtures.files, join(dir, 'files')), ...stageScenarioFiles(join(dir, 'files'))];
+    const files = resetQaFiles();
+    staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files)];
   } catch (error) {
     return fail('environment', `The files for QA could not be copied: ${error instanceof Error ? error.message : String(error)}`);
   }

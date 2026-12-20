@@ -14,7 +14,7 @@ import { FAILING_FILE, REPAIR_FILE } from '../../.shared/qa-replay.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 
 type Requirements = { items: { id: string; status: string; evidence: string }[]; unrequested?: string[]; deviations?: string[] } | null;
-type QA = { ran: boolean; passed: boolean; report: string; problem: string } | null;
+type QA = { ran: boolean; passed: boolean; report: string; problem: string; reason?: string } | null;
 type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
@@ -47,7 +47,7 @@ if (ui) {
     incomplete: 'The blind QA tester returned no answer, so QA judged nothing.',
   };
   if (!qa) open.push('Blind QA did not report.');
-  else if (problems[qa.problem]) open.push(`${problems[qa.problem]} See ${qa.report}.`);
+  else if (problems[qa.problem]) open.push(`${problems[qa.problem]}${qa.reason ? ` Why: ${qa.reason}` : ''} See ${qa.report}.`);
   else if (!qa.passed) {
     const results = JSON.parse(readFileSync(join(QA_DIR(), 'results.json'), 'utf8')) as Result[];
     for (const r of results.filter(r => r.status !== 'pass')) {

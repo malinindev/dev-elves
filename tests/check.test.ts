@@ -86,6 +86,9 @@ describe('what validation found', () => {
     const c = checkout();
     expect(findings(c, { qa: { ran: false, passed: false, report: '/qa/report.md', problem: 'environment' } }).output).toMatchObject({ any: false });
     expect(c.remarks()).toEqual(['Blind QA could not carry out any scenario in this environment (sign-in, files or data), so it judged nothing. Check qa_login_test, qa_fixtures and qa_seed_command with /setup-repo. See /qa/report.md.']);
+    const why = checkout();
+    findings(why, { qa: { ran: false, passed: false, report: '/qa/report.md', problem: 'environment', reason: 'browser_file_upload refuses every file: outside allowed roots.' } });
+    expect(why.remarks()).toEqual([expect.stringContaining('so it judged nothing. Check qa_login_test, qa_fixtures and qa_seed_command with /setup-repo. Why: browser_file_upload refuses every file: outside allowed roots. See /qa/report.md.')]);
     const silent = checkout();
     findings(silent);
     expect(silent.remarks()).toEqual(['Blind QA did not report.']);
