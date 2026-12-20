@@ -34,7 +34,8 @@ const failed = replayed.filter(r => !r.passed);
 // A scenario with no recorded test, blocked ones included, was never checked on the final code.
 const unrecorded = recorded.filter(r => !r.test);
 addRemarks(WHOLE, [
-  ...(error ? [`The replay of blind QA's recorded tests did not complete: ${error.slice(0, 1500)}`] : []),
+  // What went wrong ends with the app's or the seed's log: it stays in the report, out of the pull requests.
+  ...(error ? [`The replay of blind QA's recorded tests did not complete; why is in ${join(dir, 'replay.md')}.`] : []),
   ...failed.map(r => `Blind QA: the recorded test of scenario ${r.id} (${r.device}) fails on the final code: ${r.error.split('\n')[0]}${existsSync(join(dir, name(r, 'png'))) ? ` (screenshot qa/${name(r, 'png')})` : ''}`),
   ...unrecorded.map(r => `Blind QA: scenario ${r.id} (${r.device}) has no recorded test${r.status === 'blocked' ? ` (the tester could not carry it out: ${r.observed})` : ''}, so the final code was not checked against it.`),
 ]);

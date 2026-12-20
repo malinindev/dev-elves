@@ -296,7 +296,9 @@ describe('the replay of every recorded scenario on the final code', () => {
     c.recordTest('tests/AE1.spec.ts');
     writeJson(join(c.qa, 'results.json'), [result('AE1', 'pass')]);
     expect(c.run('replay', { ...c.qaSettings, qa_start_command: '' }).output).toEqual({ ran: false, passed: false, failed: 0 });
-    expect(c.remarks()[0]).toStartWith("The replay of blind QA's recorded tests did not complete: The apps did not start for the replay (not-configured)");
+    // Why, with the app's or the seed's log, stays in the report, out of the pull requests.
+    expect(c.remarks()).toEqual([`The replay of blind QA's recorded tests did not complete; why is in ${join(c.qa, 'replay.md')}.`]);
+    expect(c.read('qa/replay.md')).toContain('The apps did not start for the replay (not-configured)');
   });
 });
 
