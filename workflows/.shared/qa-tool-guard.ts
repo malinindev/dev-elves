@@ -194,7 +194,7 @@ lines(process.stdin, received => {
       toTester(refused);
       return;
     }
-    if (code) line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, name: 'browser_run_code_unsafe', arguments: { intent: args.intent, code } } });
+    if (code) line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, name: 'browser_run_code_unsafe', arguments: { intent: typeof args.intent === 'string' && args.intent ? args.intent : name, code } } });
     else if (name === 'browser_wait_for' && !args.text && !args.textGone && Number(args.time) > MAX_PAUSE_S) {
       cut.set(id, Number(args.time));
       line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, arguments: { ...args, time: MAX_PAUSE_S } } });

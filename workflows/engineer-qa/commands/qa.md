@@ -63,6 +63,10 @@ soon as the page shows it, with `time` as its limit. A bare pause is cut to 5 s.
 `waitFor` keeps no limit of its own and fails after 10 s, so when your wait gave `time` over 10,
 add `timeout: <time × 1000>` to the options of that `waitFor` in the test.
 
+An action waits up to 5 s for the data requests it starts before it answers, so a loading state
+it brings (a spinner, "Loading…") may be gone by the time you look. Check it in the test: an
+`expect(...).toBeVisible()` right after the action, and its run is your answer.
+
 ## For each of your checks
 
 1. `generator_setup_page` with `plan` set to the scenario's ID, title and steps, `project` set to

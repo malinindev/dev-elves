@@ -721,6 +721,25 @@ describe('blind QA lanes', () => {
     expect(lane(dir, 1, 'results.json')).toEqual([expect.objectContaining({ status: 'fail', observed: 'crash (Seen while the app (shop) stopped during this session.)' })]);
   });
 
+  test('a later block, with the app down or up, hides no fail seen while it was down; a fail whose test was not written is kept too', () => {
+    const dir = qa();
+    const refused = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'net::ERR_CONNECTION_REFUSED at http://localhost:3000/' });
+    const logRefusal = () => writeFileSync(join(dir, 'lanes', '1', 'tool-errors.jsonl'), `${JSON.stringify({ at: Date.now(), tool: 'browser_navigate', text: 'Error: net::ERR_CONNECTION_REFUSED at http://localhost:3000/' })}\n`);
+    planLanes(['AE1'], ['desktop'], 1, dir);
+    // The test is not written: still kept, without a test.
+    pickGroup(1, dir);
+    recordLane(1, { results: [answer('AE1', 'fail', { observed: 'Error 502' })], summary: '' }, false, dir, 'shop');
+    expect(lane(dir, 1, 'queue.json')[0].seen).toEqual({ id: 'AE1', device: 'desktop', status: 'fail', observed: 'Error 502', test: '' });
+    pickGroup(1, dir, 0);
+    logRefusal();
+    recordLane(1, { results: [refused], summary: '' }, false, dir, 'shop');
+    expect(lane(dir, 1, 'queue.json')[0]).toMatchObject({ attempt: 3, seen: { status: 'fail', observed: 'Error 502' } });
+    pickGroup(1, dir, 0);
+    logRefusal();
+    recordLane(1, { results: [refused], summary: '' }, false, dir);
+    expect(lane(dir, 1, 'results.json')).toEqual([expect.objectContaining({ status: 'fail', observed: expect.stringContaining('Error 502 (Seen while the app stopped during that session; a later one was blocked: ') })]);
+  });
+
   test("the steps give each lane's tester its group, and take what it answered from the run's record", () => {
     const artifacts = join(scratch(), 'artifacts');
     const dir = join(artifacts, 'qa');
@@ -1026,7 +1045,7 @@ describe("the tester's browser tool has a limit per call", () => {
     const client = mcpClient([process.execPath, guard, '60000', dir, log, 'node', join(bin, 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server'], scratch());
     await client.open();
     expect(await client.list()).toEqual(['browser_click', 'browser_reload', 'browser_mouse_down', 'browser_wait_for', 'browser_run_code_unsafe']);
-    expect(await client.call('browser_reload', {})).toEqual({ error: false, text: 'ran async (page) => { await page.reload(); }' });
+    expect(await client.call('browser_reload', { intent: undefined })).toEqual({ error: false, text: 'ran async (page) => { await page.reload(); }' });
     expect(await client.call('browser_mouse_down', { button: 'right' })).toEqual({ error: false, text: "ran async (page) => { await page.mouse.down({ button: 'right' }); }" });
     // Only numbers and names go into the code; anything else is the tool's own error.
     const refused = await client.call('browser_mouse_move_xy', { x: '1); process.exit(', y: 2 });
@@ -1079,7 +1098,8 @@ describe("the tester's browser tool has a limit per call", () => {
       expect(listed).toEqual(expect.arrayContaining(['browser_reload', 'browser_navigate_forward', 'browser_mouse_drag_xy', 'browser_keydown']));
       expect(listed).not.toContain('browser_check');
       expect((await client.call('generator_setup_page', { plan: 'Pad.' })).error).toBe(false);
-      for (const [name, args] of [['browser_reload', {}], ['browser_navigate_forward', {}], ['browser_mouse_move_xy', { x: 50, y: 50 }], ['browser_mouse_down', {}], ['browser_mouse_up', {}], ['browser_keydown', { key: 'Shift' }], ['browser_keyup', { key: 'Shift' }]] as const) {
+      // The tools' own schemas do not ask for the intent the server's code tool needs.
+      for (const [name, args] of [['browser_reload', { intent: undefined }], ['browser_navigate_forward', { intent: undefined }], ['browser_mouse_move_xy', { x: 50, y: 50 }], ['browser_mouse_down', {}], ['browser_mouse_up', {}], ['browser_keydown', { key: 'Shift' }], ['browser_keyup', { key: 'Shift' }]] as const) {
         expect({ name, ...(await client.call(name, args)) }).toMatchObject({ name, error: false });
       }
       expect((await client.call('browser_evaluate', { function: '() => document.title' })).text).toContain('down up Shift');

@@ -87,7 +87,13 @@ const appAnswer = (tool: string) => /^browser_verify_|^browser_wait_for$|^test_r
  * `errors` are the error answers the tester's tool gave in its session; `second` whether the lane
  * has a second user; `written` whether a test file exists.
  */
-export function judge(check: Check, answers: Answer[], errors: ToolError[], second: boolean, written: (test: string) => boolean): { result: Omit<Result, 'lane'> } | { retry: string } {
+export function judge(
+  check: Check,
+  answers: Answer[],
+  errors: ToolError[],
+  second: boolean,
+  written: (test: string) => boolean,
+): { result: Omit<Result, 'lane'> } | { retry: string; unrecorded?: Omit<Result, 'lane'> } {
   const found = answers.filter(a => a.id === check.id && a.device === check.device);
   if (!found.length) return { retry: 'The tester did not check it.' };
   if (found.length > 1) return { retry: 'The tester reported it more than once.' };
@@ -113,7 +119,7 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
   if (!observed) return { retry: `It was marked ${answer.status} without what the tester saw.` };
   const test = ownFile(check);
   const result = { id: check.id, device: check.device, status: answer.status, observed, test: answer.test === test && written(test) ? test : '' };
-  if (!result.test && check.attempt < MAX_ATTEMPTS) return { retry: `It was marked ${answer.status}, but its test ${test} was not written: write it with generator_write_test.` };
+  if (!result.test && check.attempt < MAX_ATTEMPTS) return { retry: `It was marked ${answer.status}, but its test ${test} was not written: write it with generator_write_test.`, unrecorded: result };
   return { result };
 }
 
@@ -138,9 +144,11 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
   for (const check of current.checks) {
     const judged = answer ? judge(check, answer.results, errors, second, test => existsSync(join(dir, test))) : { retry: 'The tester stopped without an answer.' };
     // What a tester saw while an app was down may be the outage, or the change that brought it down.
-    const seen = stopped && 'result' in judged && judged.result.status !== 'pass' ? judged.result : undefined;
+    const now = !stopped ? undefined : 'result' in judged ? judged.result : judged.unrecorded;
+    const seen = now && now.status !== 'pass' ? (outranked(now, check) ? check.seen : now) : undefined;
     if (seen && check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: `The app (${stopped}) stopped during that session and was started again: check it again.`, seen });
     else if (seen) results.push(withStop(seen, lane, `the app (${stopped}) stopped during this session`));
+    else if ('result' in judged && check.seen && outranked(judged.result, check)) results.push(withStop(check.seen, lane, `the app stopped during that session; a later one was blocked: ${judged.result.observed}`));
     else if ('result' in judged) results.push({ ...judged.result, lane });
     else if (check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: judged.retry });
     else if (check.seen) results.push(withStop(check.seen, lane, `the app stopped during that session, and no later one gave a result: ${judged.retry}`));
@@ -151,6 +159,9 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
   write(join(folder, 'current.json'), { checks: [], started: 0 });
   if (answer?.summary.trim()) appendFileSync(join(folder, 'summary.md'), `${answer.summary.trim()}\n\n`);
 }
+
+/** A later block hides no fail seen while an app was down: it only says the check could not be done again. */
+const outranked = (later: Omit<Result, 'lane'>, check: Check) => later.status === 'blocked' && check.seen?.status === 'fail';
 
 /** A tester's result from a session during which an app stopped, kept with that said. */
 const withStop = (seen: Omit<Result, 'lane'>, lane: number, why: string): Result => ({ ...seen, observed: `${seen.observed} (Seen while ${why.replace(/\.$/, '')}.)`, lane });

@@ -106,7 +106,8 @@ if (process.argv[2] === 'run-test-mcp-server') {
       else if (message.method === 'tools/list') send({ id: message.id, result: { tools: ['browser_click', 'browser_reload', 'browser_check', 'browser_mouse_down', 'browser_wait_for', 'browser_run_code_unsafe'].map(name => ({ name, inputSchema: { type: 'object' } })) } });
       else if (message.method === 'tools/call') {
         const { name, arguments: args } = message.params;
-        if (name === 'browser_run_code_unsafe') text(message.id, 'ran ' + args.code);
+        // As the real one, its code tool needs the intent other tools' schemas may leave out.
+        if (name === 'browser_run_code_unsafe') text(message.id, typeof args.intent === 'string' ? 'ran ' + args.code : 'Error: intent: Invalid input: expected string', typeof args.intent !== 'string');
         else if (name === 'browser_wait_for') text(message.id, 'waited ' + JSON.stringify(args));
         else if (name === 'browser_reload' || name === 'browser_check') text(message.id, 'Error: Tool "' + name + '" not found', true);
         else if (name === 'browser_file_upload') {
