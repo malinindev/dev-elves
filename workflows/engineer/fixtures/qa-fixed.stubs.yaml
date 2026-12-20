@@ -8,6 +8,7 @@ preflight: { ready: true }
 start: { base: abc123, task: "Add a usage report", has_spec: false, spec_approved: false, task_key: "", adopted: false }
 plan__plan: { status: planned, reason: "" }
 revise: { status: fixed, summary: "grounding-1 fixed", code: 1, repeated: [], excluded: [] }
+plan__review-ended: { failed: false }
 plan__extract: { units: [{ id: U1, title: table, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", steps: "Open the report.", files: [] }], mobile: false, slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, ui: true, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
@@ -31,7 +32,7 @@ fixed: { done: true }
 check__replay: { ran: true, passed: true, failed: 0 }
 place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999, refused: false }
+head: { sha: abc999, validated: abc999, refused: false }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 1, error: "" }
 ship__once: { first: true }
@@ -40,6 +41,10 @@ ship__refused: { refused: false }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 2, critical: false }
 ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
 delivered: { done: true, fix: "", outcome: published }
+check__retries-ended: { failed: false }
+check__review-ended: { failed: false }
+check__final-ended: { failed: false }
+check__deliver-ended: { failed: false }
 check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered with one open remark." }
 check__on-qa-completed: { status: skipped }

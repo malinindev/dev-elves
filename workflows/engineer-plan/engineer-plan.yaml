@@ -83,7 +83,6 @@ nodes:
             key: plan
             label: Plan review
             reviewed: $round.output
-            review_rounds: "5"
           output_format:
             type: object
             additionalProperties: false
@@ -137,9 +136,29 @@ nodes:
               done: { type: boolean }
             required: [done]
 
+  # A step that failed inside the review loop fails the loop: the plan goes on as it is, with
+  # what the loop had not settled as open remarks.
+  - id: review-ended
+    display: { label: "Plan review: did it stop on a failed step?" }
+    depends_on: [review]
+    when: "$plan.output.status == 'planned'"
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: review
+      label: Plan review
+      key: plan
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
   - id: extract
     display: { label: "Execution data" }
-    depends_on: [review]
+    depends_on: [review-ended]
     command: extract
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
@@ -193,7 +212,7 @@ nodes:
 
   - id: result
     display: { label: "Result" }
-    depends_on: [plan, review, extract]
+    depends_on: [plan, review-ended, extract]
     trigger_rule: none_failed_min_one_success
     script: result
     runtime: bun

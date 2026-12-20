@@ -14,8 +14,8 @@ import { QA_DIR } from '../../.shared/qa-app.ts';
 const MAX_ATTEMPTS = 5;
 type Fixed = { status: 'complete' | 'blocked' | 'failed'; summary: string; unfixed: string[]; moves: Move[] } | null;
 
-// Read from the node-outcome listing (`fixer`, the step path): a fixer that failed outright is a
-// failed attempt, not the end of the loop.
+// Read from the node-outcome listing (`fixer`, the step path). Inside the loop a fixer that fails
+// outright fails the whole group, and retries-ended keeps what stays open.
 const fixed = latestOutput(input('fixer')) as Fixed;
 const counter = join(process.env.ARTIFACTS_DIR ?? '', 'check', 'fix-attempts');
 const attempt = (existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0) + 1;

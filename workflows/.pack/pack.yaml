@@ -165,8 +165,8 @@ inputs:
     default: "2"
     section: Limits
     description: >-
-      Fixes the final checks get when they fail; past them the pull requests are published with
-      what still fails in their open remarks.
+      Fixes the final checks get when they fail, at most 5; past them the pull requests are
+      published with what still fails in their open remarks.
   max_returns:
     default: "2"
     section: Limits

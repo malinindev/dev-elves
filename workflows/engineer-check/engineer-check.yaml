@@ -4,12 +4,13 @@ description: |
   change in one pass, never going back a step. Blind QA records each scenario it checks as a
   Playwright test while Codex checks the requirements against the code. What they find goes to
   one fixer, up to 5 attempts, each followed by a replay of the failed scenarios' tests without a
-  model; the fixes' commits go through revmux's "fix until clean" loop once. Then every recorded
-  test is replayed once, with video of the acceptance criteria's scenarios, the fixes move to
-  their pull requests, and the project's final checks run, with up to check_rounds fixes. The
-  pull requests are published in any case: what stays open is an open remark of the pull
-  requests, and nothing waits for a person. A push a gate of the repository refuses is fixed and
-  published again; the pack never gets around a gate. Ends with the report.
+  model; the fixes' commits go through revmux's "fix until clean" loop once. Then the project's
+  final checks run, with up to check_rounds fixes, and every recorded test is replayed once on
+  that code, with video of the acceptance criteria's scenarios. Before each publish the fixes move
+  to their pull requests. The pull requests are published in any case: what stays open is an open
+  remark of the pull requests, and nothing waits for a person. A push a gate of the repository
+  refuses is fixed and published again; the pack never gets around a gate. A loop a failed step
+  stopped leaves what it had not settled as open remarks. Ends with the report.
 
 provider: claude
 
@@ -233,7 +234,6 @@ nodes:
             key: check-fixes
             label: Review of the validation fixes
             reviewed: $round.output
-            review_rounds: "5"
           output_format:
             type: object
             additionalProperties: false
@@ -414,15 +414,16 @@ nodes:
             additionalProperties: false
             properties:
               sha: { type: string }
+              validated: { type: string }
               refused: { type: boolean }
-            required: [sha, refused]
+            required: [sha, validated, refused]
 
         - id: ship
           depends_on: [head]
           when: "$head.output.refused == 'false'"
           include: engineer-ship
           with:
-            checked: $head.output.sha
+            checked: $head.output.validated
             base: $INPUTS.base
             task_key: $INPUTS.task_key
 
@@ -468,9 +469,79 @@ nodes:
             fixer: deliver.gate-fix
 
   # Remarks keep coming after publishing (bots, CI): the descriptions get them all.
+  # A step that failed inside a loop fails the whole loop, which then writes nothing it writes
+  # when it ends: each of these says so as an open remark, before the remarks reach the PRs.
+  - id: retries-ended
+    display: { label: "The fixes of what validation found: did it stop on a failed step?" }
+    depends_on: [retries]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: retries
+      label: The fixes of what validation found
+      key: ""
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
+  - id: review-ended
+    display: { label: "Review of the validation fixes: did it stop on a failed step?" }
+    depends_on: [review]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: review
+      label: Review of the validation fixes
+      key: check-fixes
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
+  - id: final-ended
+    display: { label: "The final checks: did it stop on a failed step?" }
+    depends_on: [final]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: final
+      label: The final checks
+      key: ""
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
+  - id: deliver-ended
+    display: { label: "Delivery: did it stop on a failed step?" }
+    depends_on: [deliver]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: deliver
+      label: Delivery
+      key: ""
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
   - id: open-remarks
     display: { label: "Open remarks into the pull requests" }
-    depends_on: [deliver]
+    depends_on: [deliver, retries-ended, review-ended, final-ended, deliver-ended]
     trigger_rule: all_done
     script: sync-remarks
     runtime: bun

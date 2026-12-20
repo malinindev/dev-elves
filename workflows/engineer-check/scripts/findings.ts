@@ -2,7 +2,8 @@
 // recorded, which the fixes' replays run) and the requirements Codex found not met. They go to one
 // file the fixer works from. What no fix of the code can settle (QA that could not run here, a
 // requirement the check could not judge, what the change does that nobody asked for) is an open
-// remark at once. Also records where the fixes start, for the review of their commits.
+// remark at once. A note a person continued a finished build with is a finding too. Also records
+// where the fixes start, for the review of their commits.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -72,6 +73,11 @@ else {
   for (const text of requirements.unrequested ?? []) open.push(`The change does what no requirement asks: ${text}`);
   for (const text of requirements.deviations ?? []) open.push(`The change departs from the plan: ${text}`);
 }
+
+// A person who continued a finished build asked for something: validation's fix does it, even
+// when nothing else was found.
+const note = join(artifacts, 'note.md');
+if (existsSync(note)) fix.push(`A person continued the run after it stopped and asked for this; do it: ${readFileSync(note, 'utf8').replace(/^[^\n]*\n+/, '').trim()}`);
 
 addRemarks(WHOLE, open);
 mkdirSync(join(artifacts, 'check'), { recursive: true });

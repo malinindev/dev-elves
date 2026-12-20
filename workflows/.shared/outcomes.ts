@@ -5,6 +5,7 @@ export type NodeEntry = {
   node_id: string;
   state: string;
   output?: Record<string, unknown>;
+  error?: string;
   loop_group_path?: { groupId: string; iteration: number }[];
 };
 
@@ -49,4 +50,14 @@ export function ran(suffix: string): boolean {
 export function latestOutput(path: string): Record<string, unknown> | null {
   const run = nodes().filter(n => n.node_id === path || n.node_id.endsWith(`__${path}`)).sort((a, b) => iteration(a) - iteration(b)).at(-1);
   return run?.state === 'completed' && run.output ? run.output : null;
+}
+
+/**
+ * The latest run of the loop group at this step path, also under an including workflow's prefix,
+ * with the body steps that failed in it: a failed body step fails the whole group.
+ */
+export function groupRun(path: string): { state: string; failed: NodeEntry[] } | null {
+  const run = nodes().filter(n => n.node_id === path || n.node_id.endsWith(`__${path}`)).sort((a, b) => iteration(a) - iteration(b)).at(-1);
+  if (!run) return null;
+  return { state: run.state, failed: nodes().filter(n => n.state === 'failed' && n.node_id.startsWith(`${run.node_id}.`)) };
 }

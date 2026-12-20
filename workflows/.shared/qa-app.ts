@@ -289,10 +289,23 @@ ${loginTest.trim().split('\n').map(line => `    ${line}`).join('\n')}
 `);
 }
 
-/** The variables `process.env.NAME` the sign-in test reads, and those the environment does not set. */
-export function loginVariables(test: string, env: NodeJS.ProcessEnv = process.env): { names: string[]; missing: string[] } {
-  const names = [...new Set([...test.matchAll(/process\.env\.([A-Z_][A-Z0-9_]*)/g)].map(match => match[1]))];
-  return { names, missing: names.filter(name => !env[name]) };
+/**
+ * The variables `process.env.NAME` the sign-in test reads, and those the environment does not set.
+ * They are the secrets kept from the tester, so any other read of the environment (a bracket, a
+ * destructuring, a lowercase name) is `unread`: its secret would not be kept out.
+ */
+export function loginVariables(test: string, env: NodeJS.ProcessEnv = process.env): { names: string[]; missing: string[]; unread: boolean } {
+  const names = [...new Set([...test.matchAll(/process\.env\.([A-Z_][A-Z0-9_]*)\b/g)].map(match => match[1]))];
+  const reads = [...test.matchAll(/process\.env\b/g)].length;
+  return { names, missing: names.filter(name => !env[name]), unread: reads > [...test.matchAll(/process\.env\.[A-Z_][A-Z0-9_]*\b/g)].length };
+}
+
+/** What is wrong with how the sign-in test reads its secrets, or '' when nothing is. */
+export function loginProblem(test: string, env: NodeJS.ProcessEnv = process.env): string {
+  const { missing, unread } = loginVariables(test, env);
+  if (unread) return 'qa_login_test reads the environment in a form other than process.env.NAME with an uppercase NAME, so its secrets could not be kept from the QA tester: write each one as process.env.NAME.';
+  if (missing.length) return `qa_login_test reads ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`;
+  return '';
 }
 
 export type TestResult = { file: string; project: string; status: 'passed' | 'failed'; error: string; video: string; screenshot: string };

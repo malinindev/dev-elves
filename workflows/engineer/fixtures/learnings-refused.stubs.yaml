@@ -7,6 +7,7 @@ plan__plan: { status: planned, reason: "" }
 round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: "[]", round: 1, last: false }
 decide: { fix: false, done: true }
 revised: { done: true }
+plan__review-ended: { failed: false }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], mobile: false, slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, ui: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
@@ -20,7 +21,7 @@ check__requirements: { items: [{ id: R1, status: met, evidence: "test/split.test
 check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
 place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999, refused: false }
+head: { sha: abc999, validated: abc999, refused: false }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 0, error: "" }
 ship__once: { first: true }
@@ -28,6 +29,10 @@ ship__compound: { changed: true, files: [docs/solutions/rounding.md] }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 2, critical: false }
 gate-fix: { status: complete, summary: "The learnings file passes the hook", unfixed: [], moves: [] }
 gate-moves: { kept: 0 }
+check__retries-ended: { failed: false }
+check__review-ended: { failed: false }
+check__final-ended: { failed: false }
+check__deliver-ended: { failed: false }
 check__open-remarks: { updated: 0, failed: [] }
 check__report: { summary: "Delivered after a fix of what the pre-push hook refused." }
 check__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered after a fix of what the pre-push hook refused." }

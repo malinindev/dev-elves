@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
-import { loginVariables, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, secretNames, signIn, startApps, stopApp, writeTestProject } from '../../.shared/qa-app.ts';
+import { loginProblem, MCP_FILE, playwrightDir, QA_DIR, SCENARIO_FILES, secretNames, signIn, startApps, stopApp, writeTestProject } from '../../.shared/qa-app.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 
 // The step's own limit, under Archon's 30 minutes for it: room to stop the apps and say why.
@@ -59,6 +59,10 @@ function projects(): string[] | string {
 }
 
 async function start() {
+  // Each tester round records its tests anew; a round that fails before the tester runs leaves
+  // none, so no replay runs a continued run's tests against apps it did not start.
+  rmSync(join(dir, 'tests'), { recursive: true, force: true });
+  rmSync(join(dir, 'results.json'), { force: true });
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
   const fail = (problem: string, error: string) => emit({ apps: '', projects: '', scenarios, login: '', fixtures: '', problem, error });
   if (!scenarios) return fail('no-scenarios', '');
@@ -67,8 +71,8 @@ async function start() {
   const devices = projects();
   if (typeof devices === 'string') return fail('not-configured', devices);
   const loginTest = input('login_test');
-  const { missing } = loginVariables(loginTest);
-  if (missing.length) return fail('environment', `qa_login_test reads ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
+  const login = loginProblem(loginTest);
+  if (login) return fail('environment', login);
   const fixtures = fixtureFiles(input('fixtures'));
   if (fixtures.problems.length) return fail('environment', `qa_fixtures: ${fixtures.problems.join(' ')}`);
   // Copied now, before the seed and the apps run and could change them.
@@ -78,8 +82,6 @@ async function start() {
   } catch (error) {
     return fail('environment', `The files for QA could not be copied: ${error instanceof Error ? error.message : String(error)}`);
   }
-  // Each tester round records its tests anew.
-  rmSync(join(dir, 'tests'), { recursive: true, force: true });
   const started = await startApps(
     { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login: loginTest },
     DEADLINE,

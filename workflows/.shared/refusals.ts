@@ -5,6 +5,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { dirname, join } from 'node:path';
 
 type Refusal = { tree: string; refusal: string };
+/** The commit the final checks accepted, which delivery compares the published code with. */
+export const VALIDATED_FILE = () => join(process.env.ARTIFACTS_DIR ?? '', 'check', 'validated');
 const refusalsFile = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'refused.json');
 
 /**

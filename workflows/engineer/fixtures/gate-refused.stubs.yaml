@@ -6,6 +6,7 @@ plan__plan: { status: planned, reason: "" }
 round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: "[]", round: 1, last: false }
 decide: { fix: false, done: true }
 revised: { done: true }
+plan__review-ended: { failed: false }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], mobile: false, slices: [], summary: "stub" }
 plan__result: { status: approved, reason: "", units: 1, stack: false, ui: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
@@ -19,10 +20,14 @@ check__requirements: { items: [{ id: R1, status: met, evidence: "test/split.test
 check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
 place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999, refused: false }
+head: { sha: abc999, validated: abc999, refused: false }
 ship__publish: { status: refused, pr_urls: [], single_fallback: false, note: "The pre-push hook refused the push." }
 ship__result: { status: refused, pr_urls: [], moved: false, problem: "/a/ship/refusal-1.md", note: "The pre-push hook refused the push.", residuals: "" }
 delivered: { done: true, fix: "", outcome: not-published }
+check__retries-ended: { failed: false }
+check__review-ended: { failed: false }
+check__final-ended: { failed: false }
+check__deliver-ended: { failed: false }
 check__open-remarks: { updated: 0, failed: [] }
 check__report: { summary: "Not published: the pre-push hook still refused." }
 check__result: { status: not-published, pr_urls: [], remarks: 0, reason: "A gate of the repository refused the push again after 2 fixes.", summary: "Not published: the pre-push hook still refused." }

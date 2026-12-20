@@ -1,9 +1,11 @@
-// After the fixer of a stage's "fix until clean" loop, by ../review-loop.ts's afterFix: a failed fix
-// is undone and gets one more try, a stalled one (the same finding back with no fewer gating
+// After the fixer of a stage's "fix until clean" loop, by ../review-loop.ts's afterFix: a fix that
+// reports it failed is undone, and the next round's findings get one more fix (within the round
+// cap); a stalled one (the same finding back with no fewer gating
 // findings) ends the loop, and so does a round whose every gating finding the goal puts out of
 // scope. A fix that holds keeps its moves for placing. The fixer's answer is read from the
-// node-outcome listing (`fixer`, its step path), so a fixer that failed outright counts as a
-// failed fix rather than failing this step. `revert` is false where the fixer changes no commit.
+// node-outcome listing (`fixer`, its step path). A fixer that fails outright fails the whole loop
+// group instead, and the step after the group (loop-ended) leaves what stays open. `revert` is
+// false where the fixer changes no commit.
 // It runs every round; after a round that ended the loop (`ended`) it only says the loop is done.
 import { emit, input } from 'archon:script';
 import { addMoves, discardTo, read, write } from '../build-state.ts';

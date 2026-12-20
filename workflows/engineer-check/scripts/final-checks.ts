@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { VALIDATED_FILE } from '../../.shared/refusals.ts';
 import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { checkCommands, runChecks } from '../../.shared/run-checks.ts';
 
@@ -15,7 +16,8 @@ mkdirSync(dir, { recursive: true });
 const counter = join(dir, 'final-attempts');
 const attempt = (existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0) + 1;
 writeFileSync(counter, String(attempt));
-const fixes = Number(input('check_rounds')) || 2;
+// The final loop runs at most six checks, so five fixes, each checked after it.
+const fixes = Math.min(Number(input('check_rounds')) || 2, 5);
 
 const dirty = git('status', '--porcelain').split('\n').filter(Boolean);
 // `-z` keeps non-ASCII paths unquoted.
@@ -31,4 +33,6 @@ const findings = join(dir, `final-${attempt}.md`);
 const log = checked.passed ? '' : `The project's final checks failed. Their log, ${checked.log}, ends with:\n\n${readFileSync(checked.log, 'utf8').slice(-6000)}`;
 writeFileSync(findings, [...problems, log].filter(Boolean).join('\n\n') || 'None.');
 if (done && !passed) addRemarks(WHOLE, [`The final checks still fail after ${fixes} fixes, so the change is published with them red: ${[...problems, checked.passed ? '' : `see ${checked.log}`].filter(Boolean).join(' ')}`]);
-emit({ passed, done, findings, sha: git('rev-parse', 'HEAD') });
+const sha = git('rev-parse', 'HEAD');
+if (done) writeFileSync(VALIDATED_FILE(), sha);
+emit({ passed, done, findings, sha });

@@ -1,8 +1,11 @@
 // What a delivery ended with. Published (ready, or with what babysitting left open as remarks)
 // ends the check. A push a gate of the repository refused goes to a fix and is published again,
-// up to MAX_GATE_FIXES fixes in this run; past that, or when the fix left the code as a gate
-// refused it (`head` found it, so nothing was pushed), the change is not published: the pack never
-// gets around a gate. Anything else that kept the pull requests from GitHub failed the delivery.
+// up to MAX_GATE_FIXES fixes in this run. Code a gate already refused is not pushed again (`head`
+// found it): before any fix of this run, as after a continued run's refusal, it goes straight to
+// a fix of what the gate found; after one, the fix left the code as the gate refused it, and the
+// change is not published, as it is past the fixes too: the pack never gets around a gate.
+// Anything else that kept the pull requests from GitHub failed the delivery. The pull requests an
+// earlier attempt opened stay on record when a later one publishes nothing.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -19,23 +22,28 @@ mkdirSync(dir, { recursive: true });
 // This run's fixes: the refusals on record include an adopted run's, which spent their own.
 const counter = join(dir, 'gate-fixes');
 const fixesSoFar = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0;
+const stateFile = join(dir, 'state.json');
+const earlier = existsSync(stateFile) ? ((JSON.parse(readFileSync(stateFile, 'utf8')) as { pr_urls?: string[] }).pr_urls ?? []) : [];
 const finish = (outcome: 'published' | 'not-published' | 'failed', reason: string, fix = '') => {
-  writeFileSync(join(dir, 'state.json'), JSON.stringify({ outcome, reason, pr_urls: shipped?.pr_urls ?? [] }, null, 2));
+  const prUrls = shipped?.pr_urls.length ? shipped.pr_urls : earlier;
+  writeFileSync(stateFile, JSON.stringify({ outcome, reason, pr_urls: prUrls }, null, 2));
   if (fix) writeFileSync(counter, String(fixesSoFar + 1));
   emit({ done: fix === '', fix, outcome });
 };
 
+const fixing = 'A gate of the repository refused the push; the fix of what it found did not complete.';
 if (input('refused') === 'true') {
-  const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
-  finish('not-published', `The fix of what a gate of the repository refused left the code as a gate refused it, so it is not pushed again. What the gate found: ${refusalOf(tree)}`);
+  const found = refusalOf(execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim());
+  if (fixesSoFar === 0) finish('failed', fixing, gateFindings(found));
+  else finish('not-published', `The fix of what a gate of the repository refused left the code as a gate refused it, so it is not pushed again. What the gate found: ${found}`);
 } else if (!shipped) finish('failed', 'Delivery did not report.');
 else {
   addRemarks(WHOLE, shipped.residuals.split('\n'));
   if (shipped.status === 'ready' || shipped.status === 'remarks') {
     if (shipped.problem) addRemarks(WHOLE, [shipped.problem]);
-    if (shipped.moved) addRemarks(WHOLE, [`Delivery changed the code after validation (fixes for CI or the bots' comments): ${shipped.note}`]);
+    if (shipped.moved) addRemarks(WHOLE, [`Delivery changed the code after validation (fixes for a gate of the repository, CI or the bots' comments): ${shipped.note}`]);
     finish('published', shipped.note);
   } else if (shipped.status === 'failed') finish('failed', ['Delivery failed.', shipped.problem, shipped.note].filter(Boolean).join(' '));
   else if (fixesSoFar >= MAX_GATE_FIXES) finish('not-published', `A gate of the repository refused the push again after ${MAX_GATE_FIXES} fixes of what it found, so the change is not published. Its last output: ${shipped.problem}. ${shipped.note}`.trim());
-  else finish('failed', 'A gate refused the push; its fix is under way.', gateFindings(shipped.problem));
+  else finish('failed', fixing, gateFindings(shipped.problem));
 }

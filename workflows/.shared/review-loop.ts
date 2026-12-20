@@ -94,6 +94,13 @@ const end = (loop: Loop, outcome: string) => {
   loop.outcome = outcome;
 };
 
+/** Ends a loop a failed step stopped; returns what it leaves open, unless it had already ended. */
+export function abandon(loop: Loop, why: string): string[] {
+  if (loop.phase === 'done') return [];
+  end(loop, why);
+  return [...findingLines(loop.list, gating), ...minorLines(loop)];
+}
+
 /** Applies a review round; returns the remarks the loop leaves when it ends here. */
 export function afterReview(loop: Loop, reviewed: Reviewed | null, cap: number): string[] {
   const failing = loop.checks ? [`The project's checks still fail after the last change: ${loop.checks}`] : [];

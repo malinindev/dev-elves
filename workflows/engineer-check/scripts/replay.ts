@@ -1,5 +1,5 @@
-// Replays every test the blind QA tester recorded, once, without a model, on the code the fixes and
-// their review left: the proof the pull requests carry. Scenarios marked as an acceptance
+// Replays every test the blind QA tester recorded, once, without a model, on the code the final
+// checks and their fixes left: the proof the pull requests carry. Scenarios marked as an acceptance
 // criterion's main path are recorded on video (`qa/<ID>.webm`, `qa/<ID>-mobile.webm` on the
 // phone), which delivery attaches; any test that fails leaves a screenshot (`qa/<ID>.png`) and
 // becomes an open remark.

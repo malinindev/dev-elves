@@ -396,6 +396,10 @@ describe('the preflight of a run', () => {
     const refused = preflight('true', { QA_EMAIL: 'qa@example.com' }, qa);
     expect(refused.stderr).toContain("qa_login_test reads QA_PASSWORD, which the run's environment does not set");
     expect(refused.stderr).toContain('qa_fixtures: fixtures has no files.');
+    // A secret read in another form could not be kept from the tester.
+    for (const form of ["process.env['QA_EMAIL']", 'process.env.qaEmail', 'const { QA_EMAIL } = process.env']) {
+      expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_login_test: `${login}\n${form};` }).stderr).toContain('qa_login_test reads the environment in a form other than process.env.NAME');
+    }
     const outside = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_fixtures: '../elsewhere, /etc, absent' });
     expect(outside.stderr).toContain('qa_fixtures: ../elsewhere is outside the repository.');
     expect(outside.stderr).toContain('qa_fixtures: /etc is outside the repository.');

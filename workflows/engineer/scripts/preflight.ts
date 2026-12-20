@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import { loginVariables, playwrightDir } from '../../.shared/qa-app.ts';
+import { loginProblem, playwrightDir } from '../../.shared/qa-app.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
@@ -147,8 +147,8 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
   const problems: string[] = [];
   if (!playwrightDir()) problems.push('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh.');
-  const { missing } = loginVariables(input('qa_login_test'), env);
-  if (missing.length) problems.push(`qa_login_test reads ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
+  const login = loginProblem(input('qa_login_test'), env);
+  if (login) problems.push(login);
   const folders = input('qa_fixtures').trim();
   problems.push(...fixtureFiles(folders, root).problems.map(problem => `qa_fixtures: ${problem}`));
   return problems;

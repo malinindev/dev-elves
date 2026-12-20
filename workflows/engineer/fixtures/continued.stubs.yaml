@@ -14,7 +14,7 @@ check__requirements: { items: [{ id: R1, status: met, evidence: "x" }], unreques
 check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
 place: { moved: false, status: nothing, findings: "" }
 checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999, refused: false }
+head: { sha: abc999, validated: abc999, refused: false }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 0, error: "" }
 ship__once: { first: false }
@@ -22,6 +22,10 @@ ship__refused: { refused: false }
 ship__babysit: { status: remarks, residuals: "copilot did not answer", bot_rounds: 2, critical: false }
 ship__result: { status: remarks, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "copilot did not answer" }
 delivered: { done: true, fix: "", outcome: published }
+check__retries-ended: { failed: false }
+check__review-ended: { failed: false }
+check__final-ended: { failed: false }
+check__deliver-ended: { failed: false }
 check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered with one open remark." }
 check__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }

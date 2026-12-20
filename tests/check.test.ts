@@ -30,8 +30,8 @@ function checkout() {
   const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
   const qaSettings = { qa_apps: '', qa_start_command: server, qa_ready_path: '/', qa_seed_command: '', base };
   /** Runs a script of the check; `nodes` is what the run's node-outcome listing holds. */
-  const run = (script: string, inputs: Record<string, string> = {}, nodes: unknown[] = []) =>
-    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes) } });
+  const run = (script: string, inputs: Record<string, string> = {}, nodes: unknown[] = [], env: Record<string, string> = {}) =>
+    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes), ...env } });
   const read = (path: string) => readFileSync(join(artifacts, path), 'utf8');
   const remarks = () => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(read('remarks.json')) as { scope: string; text: string }[]).map(r => r.text) : []);
   return { dir, artifacts, qa, git, base, commit, recordTest, qaSettings, run, read, remarks };
@@ -96,6 +96,13 @@ describe('what validation found', () => {
     const silent = checkout();
     expect(findings(silent, { ui: false, requirements: null }).output).toMatchObject({ any: false });
     expect(silent.remarks()).toEqual(['The requirements check (Codex) did not report, so no requirement was checked against the code.']);
+  });
+  test('the note a person continued a finished build with is a fix, even when nothing else was found', () => {
+    const c = checkout();
+    writeFileSync(join(c.artifacts, 'note.md'), '# A note from a person\n\nRound the totals to cents.\n');
+    const found = findings(c, { ui: false });
+    expect(found.output).toMatchObject({ any: true });
+    expect(found.findings).toBe('- A person continued the run after it stopped and asked for this; do it: Round the totals to cents.\n');
   });
   test('a condition of approval an earlier pack wrote must be shown met; an AC line elsewhere is none', () => {
     const c = checkout();
@@ -193,17 +200,28 @@ describe('the fixes of what validation found', () => {
     c.commit('fix');
     expect(c.run('settle', { start }).output).toEqual({ changed: true, start });
   });
-  test("the review loop's fixes keep their moves for the placement", () => {
+  test("the fixes of the final checks and of a gate keep their moves for the placement", () => {
     const c = checkout();
     buildState(c, [{ commit: 'a', into: 'b' }]);
     const fix = c.commit('fix');
-    expect(c.run('keep-moves', { fixer: 'review.review-fix' }, [node('check__review.review-fix', { moves: [{ commit: fix, into: c.base }] })]).output).toEqual({ kept: 1 });
-    expect(c.run('keep-moves', { fixer: 'review.review-fix' }, [node('check__review.review-fix', null)]).output).toEqual({ kept: 0 });
+    expect(c.run('keep-moves', { fixer: 'final.fix-checks' }, [node('check__final.fix-checks', { moves: [{ commit: fix, into: c.base }] })]).output).toEqual({ kept: 1 });
+    expect(c.run('keep-moves', { fixer: 'deliver.gate-fix' }, [node('check__deliver.gate-fix', null)]).output).toEqual({ kept: 0 });
     expect(JSON.parse(c.read('build/state.json')).moves).toEqual([{ commit: 'a', into: 'b' }, { commit: fix, into: c.base }]);
   });
 });
 
 describe('the replay of every recorded scenario on the final code', () => {
+  test('the replay signs in first, without a model, and the tests get the saved session and no secret', () => {
+    const c = checkout();
+    writeJson(join(c.qa, 'scenarios.json'), [{ id: 'AE1', criterion: 'R1', main: false, title: 'a' }]);
+    c.recordTest('tests/AE1.spec.ts');
+    writeJson(join(c.qa, 'results.json'), [result('AE1', 'pass')]);
+    const login = "await page.fill('#email', process.env.QA_EMAIL);";
+    expect(c.run('replay', { ...c.qaSettings, qa_login_test: login }, [], { QA_EMAIL: 'qa@example.com' }).output).toEqual({ ran: true, passed: true, failed: 0 });
+    expect(c.read('qa/runs.log')).toBe('sign-in\ntests/AE1.spec.ts\n');
+    const seen = JSON.parse(c.read('qa/test-env.json'));
+    expect(seen).toEqual({ auth: expect.stringMatching(/\S/), email: null });
+  });
   test("main scenarios are recorded on video; a failing test leaves a screenshot and a remark; one with no test is said", () => {
     const c = checkout();
     writeJson(join(c.qa, 'scenarios.json'), [{ id: 'AE1', criterion: 'R1', main: true, title: 'a' }, { id: 'AE2', criterion: 'R1', main: false, title: 'b' }, { id: 'AE3', criterion: 'R2', main: true, title: 'c' }]);
@@ -271,6 +289,18 @@ describe('the final checks', () => {
     expect(found).toContain('Uncommitted changes in the checkout: ?? loose.txt.');
     expect(found).toContain('Planning documents are committed and must not be: docs/plans/план.md.');
   });
+  test('passing checks record the commit they accepted', () => {
+    const c = checkout();
+    const head = c.commit('work');
+    finalChecks(c, { final_checks: 'true' });
+    expect(c.read('check/validated')).toBe(head);
+  });
+  test('check_rounds allows at most five fixes', () => {
+    const c = checkout();
+    for (let i = 0; i < 5; i++) expect(finalChecks(c, { check_rounds: '9', commit_checks: 'exit 1' })).toMatchObject({ done: false });
+    expect(finalChecks(c, { check_rounds: '9', commit_checks: 'exit 1' })).toMatchObject({ done: true });
+    expect(c.remarks()[0]).toContain('after 5 fixes');
+  });
   test('past the fixes check_rounds allows, the change is published with them red, as a remark', () => {
     const c = checkout();
     expect(finalChecks(c, { check_rounds: '1', commit_checks: 'exit 1' })).toMatchObject({ done: false });
@@ -297,7 +327,7 @@ describe('what a delivery ended with', () => {
       'a bot comment is unanswered',
       'CI is red on a',
       'Delivery check: a is a draft.',
-      "Delivery changed the code after validation (fixes for CI or the bots' comments): moved to 1234",
+      "Delivery changed the code after validation (fixes for a gate of the repository, CI or the bots' comments): moved to 1234",
     ]);
   });
   test('a delivery that could not publish, or that failed outright, fails', () => {
@@ -317,13 +347,31 @@ describe('what a delivery ended with', () => {
       state: { reason: expect.stringContaining('refused the push again after 2 fixes of what it found') },
     });
   });
-  test('code a gate already refused is found before the push and never pushed again', () => {
+  test('code a gate already refused is never pushed again: first it goes to a fix, after one it is not published', () => {
     const c = checkout();
     const tree = c.git('rev-parse', 'HEAD^{tree}');
     expect(c.run('head').output).toMatchObject({ refused: false });
     refused(c, ['t1', tree]);
-    expect(c.run('head').output).toEqual({ sha: c.git('rev-parse', 'HEAD'), refused: true });
+    const sha = c.git('rev-parse', 'HEAD');
+    expect(c.run('head').output).toEqual({ sha, validated: sha, refused: true });
+    // As after a continued run whose last push was refused: the gate's output goes to a fix.
+    const first = delivered(c, null, 'true');
+    expect(first.output).toMatchObject({ done: false, outcome: 'failed' });
+    expect(readFileSync(String(first.output?.fix), 'utf8')).toContain('gate output 2');
     expect(delivered(c, null, 'true')).toMatchObject({ output: { done: true, outcome: 'not-published' }, state: { reason: expect.stringContaining('What the gate found: gate output 2') } });
+  });
+  test('the pull requests an earlier attempt opened stay on record when a later one publishes nothing', () => {
+    const c = checkout();
+    delivered(c, shipped('refused', { problem: 'no changelog' }));
+    expect(delivered(c, null).state).toMatchObject({ outcome: 'failed', pr_urls: ['https://github.com/o/r/pull/1'] });
+  });
+  test('the head names the commit the final checks accepted, which a later fix moves away from', () => {
+    const c = checkout();
+    const validated = c.git('rev-parse', 'HEAD');
+    mkdirSync(join(c.artifacts, 'check'), { recursive: true });
+    writeFileSync(join(c.artifacts, 'check', 'validated'), validated);
+    const sha = c.commit('a fix after validation');
+    expect(c.run('head').output).toEqual({ sha, validated, refused: false });
   });
 });
 

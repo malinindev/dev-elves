@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakePlaywright, outcomes, PACK, runScript, scratch } from './helpers.ts';
+import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 describe('approval decision', () => {
   const answer = (iteration: number, decision: string) => ({
@@ -340,12 +340,12 @@ describe('the decision after a round of a plan or validation review loop, by rev
     }
     expect(high.review([major])).toEqual({ fix: false, done: true });
   });
-  test('a fixer that failed is undone and tried once more; a second failure ends the loop, open', () => {
+  test('a fix that reports it failed is undone and the next round gets another; a second failure ends the loop, open', () => {
     const l = stageLoop();
     l.review([major]);
     const before = l.git('rev-parse', 'HEAD');
     l.git('commit', '-q', '--allow-empty', '-m', 'half a fix');
-    expect(l.fix(null)).toEqual({ done: false });
+    expect(l.fix({ status: 'failed', summary: 'ran out of time' })).toEqual({ done: false });
     expect(l.git('rev-parse', 'HEAD')).toBe(before);
     expect(l.fix({ status: 'failed', summary: 'the plan would not parse' })).toEqual({ done: true });
     expect(l.remarks()[0]).toBe('whole change: Plan review: Fixing the review findings failed twice, so they stay open: the plan would not parse');
@@ -357,6 +357,35 @@ describe('the decision after a round of a plan or validation review loop, by rev
     const head = l.git('rev-parse', 'HEAD');
     l.fix(null, 'false');
     expect(l.git('rev-parse', 'HEAD')).toBe(head);
+  });
+  test('a fix that holds keeps its moves for placing; a fix that is undone keeps none', () => {
+    const l = stageLoop('5');
+    writeJson(join(l.dir, 'artifacts', 'build', 'state.json'), { units: [], loops: [], token: '', applied: [], moves: [] });
+    const base = l.git('rev-parse', 'HEAD');
+    l.review([major]);
+    l.git('commit', '-q', '--allow-empty', '-m', 'a fix of the base');
+    const kept = l.git('rev-parse', 'HEAD');
+    l.fix({ ...fixed(1), moves: [{ commit: kept, into: base }] });
+    l.review([major]);
+    l.git('commit', '-q', '--allow-empty', '-m', 'a fix that does not land');
+    const undone = l.git('rev-parse', 'HEAD');
+    expect(l.fix({ ...fixed(1, ['g-1']), moves: [{ commit: undone, into: base }] })).toEqual({ done: true });
+    expect(JSON.parse(readFileSync(join(l.dir, 'artifacts', 'build', 'state.json'), 'utf8')).moves).toEqual([{ commit: kept, into: base }]);
+  });
+  test('a loop a failed step stopped leaves its open findings and the failure as remarks; one that completed, nothing', () => {
+    const l = stageLoop();
+    l.review([major, minor]);
+    const ended = (nodes: unknown[]) =>
+      runScript('.shared/scripts/loop-ended.ts', { group: 'review', label: 'Plan review', key: 'plan' }, { artifacts: join(l.dir, 'artifacts'), cwd: l.dir, env: { NODE_OUTCOMES_FILE: outcomes(l.dir, nodes) } }).output;
+    expect(ended([{ node_id: 'plan__review', state: 'completed' }])).toEqual({ failed: false });
+    expect(l.remarks()).toEqual([]);
+    expect(ended([{ node_id: 'plan__review', state: 'failed' }, { node_id: 'plan__review.revise', state: 'failed', error: 'timed out' }])).toEqual({ failed: true });
+    expect(l.remarks()).toEqual([
+      'whole change: Plan review stopped: revise (timed out) failed, so what it had not settled stays as it was.',
+      'whole change: Plan review: [major] U3 reads a missing table (plan.md)',
+      'whole change: Plan review: [minor] Name the hook (a.ts:3)',
+    ]);
+    expect(JSON.parse(readFileSync(join(l.dir, 'artifacts', 'loops', 'plan.json'), 'utf8')).phase).toBe('done');
   });
   test('a review that could not complete ends the loop with a remark, not a stop', () => {
     const l = stageLoop();
@@ -655,7 +684,7 @@ describe('blind QA start', () => {
     const result = start({});
     const elsewhere = scratch();
     writeFileSync(join(elsewhere, 'keep'), 'x');
-    writeFileSync(join(result.artifacts, 'qa-runtime', 'secrets-dir'), elsewhere);
+    writeFileSync(join(result.artifacts, 'qa-runtime', 'private-dir'), elsewhere);
     result.stop();
     expect(existsSync(join(elsewhere, 'keep'))).toBe(true);
   });
@@ -676,13 +705,24 @@ describe('blind QA start', () => {
     result.stop();
   });
   test('no scenario, or no Playwright on this machine, is said and starts nothing', () => {
-    expect(start({}, { scenarios: '' }).output).toMatchObject({ problem: 'no-scenarios' });
+    const none = start({}, { scenarios: '' });
+    expect(none.output).toMatchObject({ problem: 'no-scenarios' });
+    // What an adopted earlier run's tester left is not read as this run's.
+    const earlier = start({});
+    earlier.stop();
+    mkdirSync(join(earlier.artifacts, 'qa', 'tests'), { recursive: true });
+    writeFileSync(join(earlier.artifacts, 'qa', 'results.json'), '[]');
+    rmSync(join(earlier.artifacts, 'qa', 'scenarios.md'));
+    expect(runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: '', devices: 'desktop', login_test: '', fixtures: '', seed: '', base: 'HEAD' }, { artifacts: earlier.artifacts, cwd: earlier.dir }).output).toMatchObject({ problem: 'no-scenarios' });
+    expect(existsSync(join(earlier.artifacts, 'qa', 'results.json'))).toBe(false);
+    expect(existsSync(join(earlier.artifacts, 'qa', 'tests'))).toBe(false);
     const missing = start({}, { playwright: false });
     expect(missing.output).toMatchObject({ problem: 'tool-missing', error: expect.stringContaining('playwright-mcp') });
     expect(existsSync(join(missing.artifacts, 'qa-runtime'))).toBe(false);
   });
   test("a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment's fault", () => {
     expect(start({ login_test: login }, { env: { QA_PASSWORD: 'x' } }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('reads QA_EMAIL,') });
+    expect(start({ login_test: `${login}\nprocess.env['QA_TOKEN'];` }, { env: { QA_EMAIL: 'q', QA_PASSWORD: 'p' } }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('in a form other than process.env.NAME') });
     expect(start({ fixtures: 'nowhere' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('nowhere') });
     expect(start({ seed: 'echo no database >&2; exit 3' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('no database') });
   });
