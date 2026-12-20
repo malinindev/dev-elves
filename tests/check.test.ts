@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakePlaywright, outcomes, runScript, scratch, writeJson } from './helpers.ts';
+import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 type Recorded = { id: string; device: string; status: string; observed: string; test: string };
 
@@ -45,6 +45,16 @@ function buildState(c: Checkout, moves: unknown[] = []) {
   writeJson(join(c.artifacts, 'build', 'state.json'), { units: [], loops: [], token: '', applied: [], moves });
   mkdirSync(join(c.artifacts, 'check'), { recursive: true });
 }
+
+test('validation counts the open remarks from before it once, and has browser scenarios only when the plan lists some', () => {
+  const c = checkout();
+  writeJson(join(c.artifacts, 'remarks.json'), [{ scope: 'whole change', text: 'a review loop remark' }]);
+  expect(c.run('context').output).toEqual({ ui: false });
+  writeJson(join(c.artifacts, 'remarks.json'), [{ scope: 'whole change', text: 'a' }, { scope: 'whole change', text: 'b' }]);
+  writeJson(join(c.qa, 'scenarios.json'), [{ id: 'AE1' }]);
+  expect(c.run('context').output).toEqual({ ui: true });
+  expect(c.read('check/remarks-before')).toBe('1');
+});
 
 describe('what validation found', () => {
   const met = (id: string) => ({ id, status: 'met', evidence: 'src/a.ts:1' });
@@ -400,6 +410,35 @@ describe('what a delivery ended with', () => {
     expect(first.output).toMatchObject({ done: false, outcome: 'failed' });
     expect(readFileSync(String(first.output?.fix), 'utf8')).toContain('gate output 2');
     expect(delivered(c, null, 'true')).toMatchObject({ output: { done: true, outcome: 'not-published' }, state: { reason: expect.stringContaining('What the gate found: gate output 2') } });
+  });
+  test('a fix of what a gate refused is a new push when it changes a commit message or a lower commit, not when it only adds an empty commit', () => {
+    const c = checkout();
+    c.commit('a', 'one');
+    c.commit('b', 'two');
+    // As delivery records a refusal of the code checked out.
+    const recorder = join(scratch(), 'record.ts');
+    writeFileSync(recorder, `import { recordRefusal } from '${join(PACK, '.shared', 'refusals.ts')}';\nrecordRefusal('gate output');\n`);
+    execFileSync('bun', [recorder], { cwd: c.dir, env: { ...process.env, ARTIFACTS_DIR: c.artifacts } });
+    expect(c.run('head').output).toMatchObject({ refused: true });
+    c.git('commit', '-q', '--allow-empty', '-m', 'nothing');
+    expect(c.run('head').output).toMatchObject({ refused: true });
+    c.git('reset', '-q', '--hard', 'HEAD~1');
+    c.git('commit', '-q', '--amend', '-m', 'feat: b');
+    expect(c.run('head').output).toMatchObject({ refused: false });
+    // The top tree stays, a lower commit changes (a fix moved into a lower pull request).
+    const top = c.git('rev-parse', 'HEAD^{tree}');
+    c.git('reset', '-q', '--hard', 'HEAD~2');
+    c.commit('a', 'one');
+    c.commit('fix', 'fix');
+    c.git('rm', '-q', 'fix.txt');
+    writeFileSync(join(c.dir, 'b.txt'), 'two');
+    c.git('add', 'b.txt');
+    c.git('commit', '-q', '-m', 'feat: b');
+    expect(c.git('rev-parse', 'HEAD^{tree}')).toBe(top);
+    expect(c.run('head').output).toMatchObject({ refused: false });
+    // A refusal a pack before 0.12.1 recorded is matched by the top tree alone.
+    writeJson(join(c.artifacts, 'ship', 'refused.json'), [{ tree: top, refusal: 'old' }]);
+    expect(c.run('head').output).toMatchObject({ refused: true });
   });
   test('the pull requests an earlier attempt opened stay on record when a later one publishes nothing', () => {
     const c = checkout();

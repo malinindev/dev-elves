@@ -1,16 +1,32 @@
 // Every push a gate of the repository refused, kept so code a gate refused is never pushed again:
 // a gate may let a second push of the same commits through.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-type Refusal = { tree: string; refusal: string };
+/** `state`: the pushed history (pushedState); `tree` alone in a refusal a pack before 0.12.1 recorded. */
+type Refusal = { tree: string; state?: string; refusal: string };
 /** The commit the final checks accepted, which delivery compares the published code with. */
 export const VALIDATED_FILE = () => join(process.env.ARTIFACTS_DIR ?? '', 'check', 'validated');
 const refusalsFile = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'refused.json');
 
 /**
- * Every push a gate of the repository refused, oldest first: the code tree it refused and the
+ * What a push carries, as far as a gate can tell: the tree and message of each commit of the
+ * branch (first parents, newest 300), leaving out commits that change no file. A fix of a commit
+ * message or a move of a fix into a lower pull request of the stack is a new state though the top
+ * tree stays; an empty commit on top of refused code is not.
+ */
+export function pushedState(): string {
+  const log = execFileSync('git', ['log', '--first-parent', '-n', '300', '--reverse', '--format=%T%x1f%B%x1e', 'HEAD'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const commits = log.split('\x1e').map(c => c.trim()).filter(Boolean).map(c => c.split('\x1f'));
+  const changing = commits.filter(([tree], i) => i === 0 || tree !== commits[i - 1][0]);
+  return createHash('sha256').update(JSON.stringify(changing)).digest('hex');
+}
+const headTree = () => execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+
+/**
+ * Every push a gate of the repository refused, oldest first: the state it refused and the
  * gate's output. Delivery writes it when the gate refuses, before anything else can stop the run,
  * and code a gate refused is never pushed again: a gate may let a second push of the same commits
  * through.
@@ -32,12 +48,16 @@ export function recordRefusal(note: string): string {
   const kept = join(ship, `refusal-${Date.now()}.md`);
   if (existsSync(saved)) copyFileSync(saved, kept);
   const output = existsSync(kept) ? kept : note;
-  addRefusal({ tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(), refusal: output });
+  addRefusal({ tree: headTree(), state: pushedState(), refusal: output });
   rmSync(saved, { force: true });
   return output;
 }
-/** The gate's output for the code tree it refused, or an empty string when it refused none. */
-export const refusalOf = (tree: string) => refusals().filter(r => r.tree === tree).at(-1)?.refusal ?? '';
+/** The gate's output for the state checked out now, when a gate refused it, else an empty string. */
+export function refusalOfHead(): string {
+  const state = pushedState();
+  const tree = headTree();
+  return refusals().filter(r => (r.state ? r.state === state : r.tree === tree)).at(-1)?.refusal ?? '';
+}
 
 /** The findings a fix gets for a push a gate of the repository refused: the gate's output. */
 export function gateFindings(refusal: string): string {

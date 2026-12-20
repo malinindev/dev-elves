@@ -157,6 +157,23 @@ describe('a run that goes on from an earlier one', () => {
     expect(existsSync(join(run.artifacts, 'note.md'))).toBe(false);
     expect(JSON.parse(readFileSync(join(run.artifacts, 'ship', 'refused.json'), 'utf8'))).toEqual(refused);
   });
+  test("the gate's output and the remarks from before validation are kept, naming the copies; validation's remarks go", () => {
+    const run = earlierRun();
+    newBuild(run, 'done');
+    writeJson(join(run.old, 'ship', 'refused.json'), [{ tree: 't', state: 's', refusal: join(run.old, 'ship', 'refusal-1.md') }]);
+    writeFileSync(join(run.old, 'ship', 'refusal-1.md'), 'CHANGELOG.md is not updated');
+    writeJson(join(run.old, 'remarks.json'), [
+      { scope: 'whole change', text: `Review loop: see ${join(run.old, 'revmux', 'r1.md')}` },
+      { scope: 'whole change', text: 'Blind QA could not carry out any scenario in this environment' },
+    ]);
+    writeFileSync(join(run.old, 'remarks.md'), 'stale');
+    mkdirSync(join(run.old, 'check'), { recursive: true });
+    writeFileSync(join(run.old, 'check', 'remarks-before'), '1');
+    run.start('');
+    expect(JSON.parse(readFileSync(join(run.artifacts, 'ship', 'refused.json'), 'utf8'))[0].refusal).toBe(join(run.artifacts, 'ship', 'refusal-1.md'));
+    expect(JSON.parse(readFileSync(join(run.artifacts, 'remarks.json'), 'utf8'))).toEqual([{ scope: 'whole change', text: `Review loop: see ${join(run.artifacts, 'revmux', 'r1.md')}` }]);
+    expect(readFileSync(join(run.artifacts, 'remarks.md'), 'utf8')).toBe(`## whole change\n\n- Review loop: see ${join(run.artifacts, 'revmux', 'r1.md')}\n`);
+  });
 
   test('a build under way gives the note to the pull request it is building', () => {
     const run = earlierRun();
@@ -369,18 +386,23 @@ describe('the preflight of a run', () => {
     const refused = preflight('true');
     expect(refused.output).toBeNull();
     const id = `claude-pretooluse:${createHash('sha256').update('scripts/gate.sh').digest('hex').slice(0, 8)}`;
-    expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, PreToolUse: scripts/gate.sh)`);
+    expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, a PreToolUse command hook)`);
     expect(refused.stderr).toContain('does not name as git-pre-push');
     expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).output).toEqual({ ready: true });
     // A second hook of a kind already named is a gate of its own.
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
-    expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).stderr).toContain('PreToolUse: scripts/other.sh');
+    const other = `claude-pretooluse:${createHash('sha256').update('GATE_TOKEN=x scripts/other.sh').digest('hex').slice(0, 8)}`;
+    writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'GATE_TOKEN=x scripts/other.sh' }] }] } });
+    const second = preflight('true', {}, { publish_gates: `${id},git-pre-push` }).stderr;
+    expect(second).toContain(`as ${other} (.claude/settings.json, a PreToolUse command hook)`);
+    // A command may hold a token: it is never shown.
+    expect(second).not.toContain('GATE_TOKEN');
     // A hook with no command is named by its settings, which the message does not show: they may hold a token.
     const http = { type: 'http', url: 'https://gate.example/check', headers: { Authorization: 'Bearer s3cret' } };
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [http] }] } });
     const httpId = `claude-pretooluse:${createHash('sha256').update(JSON.stringify(http)).digest('hex').slice(0, 8)}`;
     const unnamed = preflight('true', {}, { publish_gates: 'git-pre-push' }).stderr;
-    expect(unnamed).toContain(`as ${httpId} (.claude/settings.json, PreToolUse: a http hook)`);
+    expect(unnamed).toContain(`as ${httpId} (.claude/settings.json, a PreToolUse http hook)`);
     expect(unnamed).not.toContain('s3cret');
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }] } });
     const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' });

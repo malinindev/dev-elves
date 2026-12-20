@@ -25,10 +25,7 @@ nodes:
   - id: context
     display: { label: "Browser scenarios?" }
     runtime: bun
-    script: |
-      import { existsSync, readFileSync } from 'node:fs';
-      const file = `${process.env.ARTIFACTS_DIR}/qa/scenarios.json`;
-      console.log(JSON.stringify({ ui: existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).length > 0 }));
+    script: context
     output_format:
       type: object
       additionalProperties: false

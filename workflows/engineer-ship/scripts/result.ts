@@ -121,6 +121,9 @@ function refusal(): string {
   // The checkout goes back to the top of the stack, which holds all the commits: babysitting may
   // have left it on a lower pull request's branch. The fix starts from there.
   const top = prs.at(-1)?.head;
+  // A rebuild of the stack that stopped on a conflict is undone first, or no branch can be checked out.
+  const rebasing = ['rebase-merge', 'rebase-apply'].some(dir => existsSync(git('rev-parse', '--git-path', dir).stdout.trim()));
+  if (rebasing && spawnSync('gh', ['stack', 'rebase', '--abort'], { stdio: 'ignore' }).status !== 0) git('rebase', '--abort');
   if (top && git('checkout', '--quiet', top).status !== 0) throw new Error(`A gate refused the push, and the checkout cannot go back to the top branch ${top}: ${git('status', '--short').stdout}`);
   return recordRefusal(`A gate of the repository refused the push: ${published.note}`);
 }

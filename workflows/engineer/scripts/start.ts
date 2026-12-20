@@ -9,11 +9,12 @@
 // delivery run again. The person's note goes to the work still ahead: the pull request being built,
 // the review loop under way, or validation's fixes.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
 import { recordRefusal } from '../../.shared/refusals.ts';
+import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { recordRunBranch } from '../../.shared/run-branch.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 
@@ -124,11 +125,22 @@ function adopt(note: string) {
   // A refusal the earlier run saved but did not record (it stopped in between) is recorded now:
   // left as it is, it would stop this run's first delivery as a refusal of its own.
   if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate refused a push of the earlier run.');
-  // The state names files by path: they point at the copies, which stay when the earlier run's files go.
-  for (const name of ['build/state.json']) {
+  // Validation and delivery run again, so only the remarks from before the earlier run's
+  // validation stay (a run of a pack before 0.12.1 did not count them: all stay).
+  const before = join(adopted, 'check', 'remarks-before');
+  const remarksFile = join(artifacts, 'remarks.json');
+  if (existsSync(before) && existsSync(remarksFile)) {
+    const kept = (JSON.parse(readFileSync(remarksFile, 'utf8')) as unknown[]).slice(0, Number(readFileSync(before, 'utf8')));
+    writeFileSync(remarksFile, JSON.stringify(kept, null, 2));
+  }
+  // These name files by path: they point at the copies, which stay when the earlier run's files go.
+  for (const name of ['build/state.json', 'ship/refused.json', 'remarks.json']) {
     const file = join(artifacts, name);
     if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(adopted, artifacts));
   }
+  // remarks.md is written again from the JSON.
+  rmSync(join(artifacts, 'remarks.md'), { force: true });
+  addRemarks(WHOLE, []);
   // A plan extracted before 0.12.0 has its scenarios only as text: each becomes a browser scenario
   // whose video goes to the pull request, and the desktop alone is checked.
   const scenarios = join(artifacts, 'qa', 'scenarios.md');

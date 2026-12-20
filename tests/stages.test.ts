@@ -700,13 +700,20 @@ describe('blind QA start', () => {
     }
     expect(start({ devices: 'tablet' }).output).toMatchObject({ problem: 'not-configured', error: expect.stringContaining('tablet') });
   });
-  test('the stop step removes only a secrets folder of its own', () => {
+  test('the stop step removes only a secrets folder of its own', async () => {
     const result = start({});
     const elsewhere = scratch();
     writeFileSync(join(elsewhere, 'keep'), 'x');
     writeFileSync(join(result.artifacts, 'qa-runtime', 'private-dir'), elsewhere);
+    // The timer that removes the saved sign-in is left running when the stop cannot remove it itself.
+    const timer = Number(execFileSync('sh', ['-c', 'setsid sleep 30 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).trim());
+    writeFileSync(join(result.artifacts, 'qa-runtime', 'private-timer'), String(timer));
     result.stop();
+    await Bun.sleep(300);
     expect(existsSync(join(elsewhere, 'keep'))).toBe(true);
+    const alive = () => { try { process.kill(timer, 0); return true; } catch { return false; } };
+    expect(alive()).toBe(true);
+    process.kill(timer, 'SIGTERM');
   });
   test('the files the scenarios add are files the tester may add, exactly as given, a name never a path', () => {
     const contents = ['item,amount\nPizza;24', '', '## Notes: not a scenario\n```\n'];
@@ -921,8 +928,31 @@ describe('delivery verified against GitHub', () => {
     expect(existsSync(join(s.artifacts, 'ship', 'refusal.md'))).toBe(false);
     // The refused code is on record before anything else can stop the run.
     const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: s.work, encoding: 'utf8' }).trim();
-    expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'refused.json'), 'utf8'))).toEqual([{ tree, refusal: problem }]);
+    expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'refused.json'), 'utf8'))).toEqual([{ tree, state: expect.stringMatching(/^[0-9a-f]{64}$/), refusal: problem }]);
     expect(execFileSync('git', ['branch', '--show-current'], { cwd: s.work, encoding: 'utf8' }).trim()).toBe('main');
+  });
+  test('a rebuild of the stack that stopped on a conflict is undone, and the refusal still reaches the fix', () => {
+    const s = stack([{ branch: 'a', commits: 1 }]);
+    writeFileSync(join(s.artifacts, 'plan', 'slices.json'), '[]');
+    writeFileSync(join(s.artifacts, 'ship', 'refusal.md'), 'gate output');
+    writeFileSync(join(s.artifacts, 'run-branch'), 'main');
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: s.work, encoding: 'utf8' });
+    git('switch', '-q', '-c', 'side');
+    writeFileSync(join(s.work, 'clash.txt'), 'side');
+    git('add', 'clash.txt');
+    git('commit', '-q', '-m', 'side');
+    git('switch', '-q', 'a');
+    writeFileSync(join(s.work, 'clash.txt'), 'a');
+    git('add', 'clash.txt');
+    git('commit', '-q', '-m', 'a clash');
+    expect(git('rebase', 'side').status).not.toBe(0);
+    const output = runScript(
+      'engineer-ship/scripts/result.ts',
+      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
+      { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
+    ).output;
+    expect(output?.status).toBe('refused');
+    expect(existsSync(join(s.work, '.git', 'rebase-merge'))).toBe(false);
   });
   test('a push a gate refused after the pull requests were published is refused too, with the pull requests kept', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
