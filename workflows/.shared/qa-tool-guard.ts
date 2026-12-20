@@ -45,14 +45,14 @@ const parse = (line: string): Message => {
   }
 };
 const toTester = (message: Message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-/** Notes an answer to a tool call: an error one goes to the log. */
-const noteAnswer = (id: string | number, message: Message) => {
+/** Notes an answer to a tool call: an error one goes to the log, marked when the guard gave it. */
+const noteAnswer = (id: string | number, message: Message, byGuard = false) => {
   const tool = tools.get(id);
   tools.delete(id);
   if (!tool || !log || !(message.error || message.result?.isError)) return;
   const text = message.error?.message ?? (message.result?.content ?? []).map(part => part.text ?? '').join('\n');
   try {
-    appendFileSync(log, `${JSON.stringify({ at: Date.now(), tool, text })}\n`);
+    appendFileSync(log, `${JSON.stringify({ at: Date.now(), tool, text, ...(byGuard ? { by: 'guard' } : {}) })}\n`);
   } catch (error) {
     // The tester still gets its answer; only the pack's check of a blocked scenario loses it.
     process.stderr.write(`qa-tool-guard: could not log an error answer: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -63,7 +63,7 @@ const failCall = (id: string | number, text: string) => {
   open.delete(id);
   answered.add(id);
   const message = { id, result: { content: [{ type: 'text', text }], isError: true } };
-  noteAnswer(id, message);
+  noteAnswer(id, message, true);
   toTester(message);
 };
 

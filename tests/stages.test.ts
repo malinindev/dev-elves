@@ -651,6 +651,9 @@ describe('blind QA lanes', () => {
       const missing = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Text not found: Shared with me' });
       expect(judge(check, [missing], [{ at: 1, tool, text: 'Error: Text not found: Shared with me' }], true, written)).toMatchObject({ retry: expect.stringContaining('that is what the app showed') });
     }
+    // The guard's own answer during such a call (a hung tool, a server that stopped) is a block.
+    const hung = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'the browser tool did not answer within 300 s' });
+    expect(judge(check, [hung], [{ at: 1, tool: 'browser_wait_for', text: 'Error: the browser tool did not answer within 300 s, so this step failed', by: 'guard' }], true, written)).toMatchObject({ result: { status: 'blocked' } });
     // What the tool answered, even reflowed, confirms it; so does a second user the lane lacks, or a kind of file.
     const quoted = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'page.goto: net::ERR_CONNECTION_REFUSED   at http://localhost:3000/' });
     expect(judge(check, [quoted], error, true, written)).toMatchObject({ result: { status: 'blocked', test: '' } });
@@ -876,7 +879,7 @@ describe("the tester's browser tool has a limit per call", () => {
     expect(hung).toMatchObject({ error: true, text: expect.stringContaining('did not answer within 1 s') });
     // Every error answer the tester got is logged, with its tool; an answer that is no error is not.
     const logged = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
-    expect(logged()).toEqual([{ at: expect.any(Number), tool: 'browser_click', text: hung.text }]);
+    expect(logged()).toEqual([{ at: expect.any(Number), tool: 'browser_click', text: hung.text, by: 'guard' }]);
     // Another server, given the tester's handshake: it asks for the workspace and takes files from it.
     const again = await client.call('browser_click', { target: 'button' });
     expect(again.error).toBe(false);

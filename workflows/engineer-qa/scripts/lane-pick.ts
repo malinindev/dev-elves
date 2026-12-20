@@ -1,7 +1,7 @@
 // Gives each lane's tester its next group of checks, with the scenarios' steps, the lane's
 // accounts and why an earlier answer for a check was not taken. A lane with nothing left gets
-// nothing, and its tester does not run. A group still in hand was never taken: the first loop
-// ended on a failed tester before its record step. Its answers are taken first, as that step would.
+// nothing, and its tester does not run. A group still in hand was never recorded: the first loop's
+// record step did not finish. Its answers are taken first, as that step would.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';

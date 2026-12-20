@@ -92,7 +92,8 @@ scenarios ask for, and never make a password visible (no "show password" button)
 - `tool`: a tool answered with an error and trying again did not help, such as a seed that fails
   or a page that does not load; `evidence` is a line of that error answer, copied exactly. A
   check, a wait or a test run that fails (`browser_verify_*`, `browser_wait_for`, `test_run`) is
-  the app's answer, not a block: that scenario is `fail`;
+  the app's answer, not a block: that scenario is `fail`. The guard's own errors, that the
+  browser tool did not answer or stopped, are blocks whatever the call;
 - `no-second-user`: the scenario needs a second user and you have none;
 - `no-such-file`: the scenario needs a kind of file none of yours is; `evidence` names it.
 

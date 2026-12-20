@@ -26,7 +26,8 @@ export type Answer = {
   evidence: string;
 };
 export type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string; lane: number };
-type ToolError = { at: number; tool: string; text: string };
+/** An error answer the guard logged; `by: 'guard'` when the guard gave it (a call it ended, a server that stopped). */
+type ToolError = { at: number; tool: string; text: string; by?: 'guard' };
 
 const laneDir = (lane: number, dir: string) => join(dir, 'lanes', String(lane));
 const read = <T>(file: string, empty: T): T => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as T) : empty);
@@ -74,7 +75,7 @@ export function pickGroup(lane: number, dir = QA_DIR(), now = Date.now()): Check
 }
 
 const normal = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-/** Tools whose error answer is what the app showed (a check, a wait, a test that failed): a fail, not a block. */
+/** Tools whose own error answer is what the app showed (a check, a wait, a test that failed): a fail, not a block. */
 const appAnswer = (tool: string) => /^browser_verify_|^browser_wait_for$|^test_run$/.test(tool);
 
 /**
@@ -92,7 +93,7 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
     const evidence = normal(answer.evidence);
     const quoted = evidence.length >= 12 ? errors.filter(e => normal(e.text).includes(evidence)) : [];
     const confirmed =
-      (answer.blocked_by === 'tool' && quoted.some(e => !appAnswer(e.tool))) ||
+      (answer.blocked_by === 'tool' && quoted.some(e => e.by === 'guard' || !appAnswer(e.tool))) ||
       (answer.blocked_by === 'no-second-user' && !second) ||
       (answer.blocked_by === 'no-such-file' && evidence.length > 0);
     if (confirmed) return { result: { id: check.id, device: check.device, status: 'blocked', observed: observed || answer.evidence, test: '' } };
