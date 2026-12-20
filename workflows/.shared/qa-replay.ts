@@ -4,7 +4,8 @@
 // for all of them, with video of the scenarios that prove an acceptance criterion.
 import { QA_DIR, runTests, type Settings, signIn, startApps, stopApp, type TestResult } from './qa-app.ts';
 
-export type Recorded = { id: string; device: string; status: string; observed: string; test: string };
+/** A recorded test; `lane` is the lane whose accounts it was recorded with (1 when not said). */
+export type Recorded = { id: string; device: string; status: string; observed: string; test: string; lane?: number };
 export type Replayed = Recorded & { passed: boolean; error: string; video: string; screenshot: string };
 
 /** The tests the tester recorded, one per scenario and project (`qa/results.json`). */
@@ -25,12 +26,17 @@ export async function replay(settings: Settings, recorded: Recorded[], withVideo
   const started = await startApps(settings, Date.now() + 25 * 60_000);
   if ('problem' in started) return { replayed: [], error: `The apps did not start for the replay (${started.problem}): ${started.error}` };
   try {
-    const { error: signInError, ...sessions } = signIn(settings.login, settings.users);
+    const { error: signInError, lanes } = signIn(settings.login, settings.users);
     if (signInError) return { replayed: [], error: signInError };
-    const runs = [
-      runTests(runnable.filter(r => withVideo.has(r.id)).map(r => r.test), true, 'results-video', settings.login, sessions),
-      runTests(runnable.filter(r => !withVideo.has(r.id)).map(r => r.test), false, 'results', settings.login, sessions),
-    ];
+    // Each test with the accounts of the lane it was recorded in: what it did is in their data.
+    const runs = lanes.flatMap((sessions, index) => {
+      const lane = index + 1;
+      const own = runnable.filter(r => (r.lane ?? 1) === lane || (lane === 1 && (r.lane ?? 1) > lanes.length));
+      return [
+        runTests(own.filter(r => withVideo.has(r.id)).map(r => r.test), true, `results-video-lane-${lane}`, settings.login, sessions),
+        runTests(own.filter(r => !withVideo.has(r.id)).map(r => r.test), false, `results-lane-${lane}`, settings.login, sessions),
+      ];
+    });
     const error = runs.map(r => r.error).filter(Boolean).join('\n');
     const results: TestResult[] = runs.flatMap(r => r.results);
     const replayed = runnable.map(r => {

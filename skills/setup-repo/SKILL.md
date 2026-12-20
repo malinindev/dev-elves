@@ -148,10 +148,13 @@ is caught by CI: delivery waits for CI on every pull request and fixes a red one
     start while one is unset. When the project shows no way to sign in but the app has one, ask
     the user which variables hold a tester's account (names only, never the values). Leave it
     out for an app with no sign-in.
-  - `qa_users`: when the app has sharing, roles or anything one user sees of another, two test
-    accounts, comma-separated (`qa-owner@example.com, qa-second@example.com`). `qa_login_test`
-    then signs in the account `process.env.EW_QA_USER` names, and runs once for each: the first
-    is the tester's user, the second the other user of a scenario. Fixed accounts, not one made
+  - `qa_users`: the test accounts, a line per tester working at once, at most three lines. Each
+    line has the tester's user and, when the app has sharing, roles or anything one user sees of
+    another, a second account, comma-separated (`qa-owner-1@example.com, qa-second-1@example.com`,
+    then the same with 2 and 3). Every line names the same number of accounts, and no account is
+    on two lines, so testers working at once do not touch each other's data. Three lines when the
+    test environment has the accounts: QA then checks three groups at once. `qa_login_test` signs
+    in the account `process.env.EW_QA_USER` names, and runs once for each. Fixed accounts, not one made
     up at each sign-in, so a recorded test can name them. Only test accounts of a test
     environment: the tester sees them.
   - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such

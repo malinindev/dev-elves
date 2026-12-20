@@ -5,10 +5,10 @@
 // break anywhere on that path would leave every scenario unchecked, so it stops the run before
 // it starts instead.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { qaUsers, runTests, type Settings, type Sessions, signIn, startApps, stopApp, testerServer, writeTestProject } from './qa-app.ts';
+import { qaUsers, runTests, type Settings, signIn, startApps, stopApp, testerServer, toolErrorsFile, writeTestProject } from './qa-app.ts';
 import { resetQaFiles, stageFixtures } from './qa-env.ts';
 
 const LABEL = 'ew tester check';
@@ -93,10 +93,13 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     const started = await startApps(settings, Date.now() + 15 * 60_000, false);
     // The apps or the seed failing may be the checkout's code; a missing tool or wrong settings are not.
     if ('problem' in started) return { problem: `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`, inApp: started.problem === 'app-failed' || started.problem === 'environment' };
-    const second = Boolean(settings.login.trim()) && users.length === 2;
+    const second = Boolean(settings.login.trim()) && users[0]?.length === 2;
     writeTestProject(started.apps, false, settings.login, playwright, second, project);
-    const { error: signInError, ...sessions }: Sessions & { error: string } = signIn(settings.login, settings.users, project);
+    // Every lane's accounts sign in; the path is walked in the first lane, as the others are the same.
+    const { error: signInError, lanes } = signIn(settings.login, settings.users, project);
     if (signInError) return { problem: signInError, inApp: true };
+    const [sessions] = lanes;
+    mkdirSync(dirname(toolErrorsFile(1, project)), { recursive: true });
     const { command, args } = testerServer(project, sessions, settings.login, playwright, guard);
     server = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'] });
     const tool = client(server);

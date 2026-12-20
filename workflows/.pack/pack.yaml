@@ -121,12 +121,15 @@ inputs:
     default: ""
     section: QA
     description: >-
-      The test accounts QA signs in, comma-separated, at most two, such as
-      `qa-owner@example.com, qa-second@example.com`. qa_login_test runs once per account, with
-      process.env.EW_QA_USER set to it: the first is the user of every page and test, the second
-      is the other user of a scenario (sharing, roles, a second device). Only test accounts of a
-      test environment: the tester sees and types them. Empty: qa_login_test signs in one user,
-      with EW_QA_USER empty.
+      The test accounts QA signs in: a line per tester working at once, at most three lines,
+      each with the first user and, optionally, the second, comma-separated, such as
+      `qa-owner-1@example.com, qa-second-1@example.com` on the first line and the same with 2 and
+      3 on the next. Each line's testers work with its accounts alone, so their data does not mix.
+      qa_login_test runs once per account, with process.env.EW_QA_USER set to it: the first is
+      the user of every page and test, the second the other user of a scenario (sharing, roles, a
+      second device). Every line names as many accounts. Only test accounts of a test
+      environment: the tester sees and types them. Empty: one tester, and qa_login_test signs in
+      one user with EW_QA_USER empty. With no qa_login_test, one tester works as a guest: testers without accounts of their own would share the app's data.
   qa_login:
     default: ""
     section: QA

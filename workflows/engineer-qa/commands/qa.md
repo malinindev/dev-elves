@@ -11,23 +11,21 @@ $start.output.apps
 
 When there are several apps, test each scenario in the app it names, or the one it describes.
 
-The acceptance scenarios, written before the code:
+Your checks: a few acceptance scenarios, written before the code, each on the project named
+first. Other testers check the other scenarios at the same time, each with accounts of their own;
+the pipeline gives you these alone so you carry every one to a result.
 
-$start.output.scenarios
+$INPUTS.work
 
-Projects to check every scenario on: $start.output.projects. `desktop` is a desktop browser,
-`mobile` an emulated phone with touch: there, use the app as a phone user would (tap, scroll, open
-menus that collapse on small screens).
+`desktop` is a desktop browser, `mobile` an emulated phone with touch: there, use the app as a
+phone user would (tap, scroll, open menus that collapse on small screens).
 
 Signed in (`yes`) or a guest (`no`): $start.output.login. The pipeline signed in before you
 started, without you: every page you get and every test you write starts from that session, so
 neither ever signs in itself and you never see or type a password.
 
-The accounts it signed in (empty for a guest):
-
-$start.output.users
-
-When there is a second user, a scenario with two users (sharing, roles, what another user sees)
+The pipeline signed in $start.output.users (none for a guest); their addresses are under your
+checks. When there is a second user, a scenario with two users (sharing, roles, what another user sees)
 is one you can carry out: see below.
 
 Files you may add, one path per line (empty: none). A file under `scenarios/<ID>/` is one that
@@ -37,7 +35,8 @@ $start.output.fixtures
 
 Add a file the way a user does: open the app's file chooser (click its upload or attach control),
 then pass one of these paths to `browser_file_upload`. Never drop file data onto the page and
-never use any other file. A scenario that needs a kind of file none of these is: `blocked`.
+never use any other file. A scenario that needs a kind of file none of these is: `blocked` with
+`blocked_by` `no-such-file` and that kind of file in `evidence`.
 
 ## Pages to start from
 
@@ -52,22 +51,21 @@ never use any other file. A scenario that needs a kind of file none of these is:
 Each `generator_setup_page` gives a new page and starts a new recording; what you did before
 stays in the app. A second tab of the same user is `browser_tabs` (new).
 
-## For each scenario, on each project
+## For each of your checks
 
 1. `generator_setup_page` with `plan` set to the scenario's ID, title and steps, `project` set to
-   the project and `seedFile` the page the scenario starts from. When `tests/seed.spec.ts` fails
-   before any scenario has opened, the environment is broken, not the app under test: do not try
-   the scenarios, mark every one `blocked`, and say in `summary` exactly what failed. When another
-   seed fails, only the scenarios that start from it are `blocked`, with the tool's answer in
-   `observed`; go on with the rest.
+   the project and `seedFile` the page the scenario starts from. When it fails, try it once more;
+   a seed that still fails blocks the scenarios that start from it (see below), and you go on
+   with the rest.
 2. Follow the steps as a user would, with the browser tools. Check every result the scenario
    expects with a verify tool (`browser_verify_text_visible`, `browser_verify_element_visible`,
    `browser_verify_list_visible`, `browser_verify_value`): each becomes an assertion of the test.
    With two users: do the first user's part, `generator_read_log`, then `generator_setup_page`
    with `tests/seed-second-user.spec.ts` for the second user's part, and `generator_read_log`
    again; back to the first user is `tests/seed.spec.ts` again.
-3. `generator_read_log` for the code it recorded, then `generator_write_test` with `fileName`
-   `tests/<ID>.spec.ts` on the desktop or `tests/mobile/<ID>.spec.ts` on the phone, and `code`:
+3. `generator_read_log` for the code it recorded, then `generator_write_test` with `fileName` the
+   test named under the scenario (`tests/<ID>.spec.ts` on the desktop, `tests/mobile/<ID>.spec.ts`
+   on the phone), and `code`:
    `import { test, expect } from 'ew-qa';`, one test titled `<ID>: <title>`, whose body is the
    recorded steps and assertions, starting from the app's start page (`await page.goto('/')`).
    On a slow network, `test.use({ slowNetwork: true });` before the test. With two users, the
@@ -81,14 +79,30 @@ stays in the app. A second tab of the same user is `browser_tabs` (new).
    that does not replay what you did (a locator that matched by luck, a step it skipped): fix the
    test and run it again, at most twice; a test that still fails is said in `observed`.
 
-Mark a scenario `pass` only when you saw the expected result, `fail` when you saw something else
-(say exactly what), and `blocked` when you could not carry it out in the browser, such as a page
-that does not load. The status is what you saw in the browser; the test is its record. When
+Mark a scenario `pass` only when you saw the expected result and `fail` when you saw something
+else (say exactly what). The status is what you saw in the browser; the test is its record. When
 `generator_write_test` or `test_run` fails, the scenario is still `pass` or `fail` by what you
 saw: give `test` empty when no file was written, and say in `observed` what the tool answered.
-Never leave a scenario unchecked, or `blocked`, because its test could not be written. Do not guess and do not pass a scenario on partial evidence. Change no data beyond what the
+Do not guess and do not pass a scenario on partial evidence. Change no data beyond what the
 scenarios ask for, and never make a password visible (no "show password" button).
 
-Return `results`, one per scenario and project: `id`, `device` (the project), `status`,
-`observed` (what you saw) and `test` (the file you wrote, empty for `blocked`). Then a `summary`
-of two or three lines.
+`blocked` is only for what stopped you in the environment, said in `blocked_by` with its proof in
+`evidence`:
+
+- `tool`: a tool answered with an error and trying again did not help, such as a seed that fails
+  or a page that does not load; `evidence` is a line of that error answer, copied exactly. A
+  check, a wait or a test run that fails (`browser_verify_*`, `browser_wait_for`, `test_run`) is
+  the app's answer, not a block: that scenario is `fail`. The guard's own errors, that the
+  browser tool did not answer or stopped, are blocks whatever the call;
+- `no-second-user`: the scenario needs a second user and you have none;
+- `no-such-file`: the scenario needs a kind of file none of yours is; `evidence` names it.
+
+The pipeline checks each one against what your tools answered and gives any other back to a
+tester to check, so a scenario is never `blocked` for time, for steps it seems to need, or for a
+second user or a slow network you have pages for. There is no time limit: check every scenario
+above to the end, one after another. For `pass` and `fail`, give `blocked_by` and `evidence`
+empty.
+
+Return `results`, one per check above: `id`, `device` (its project), `status`, `observed` (what
+you saw), `test` (the file you wrote, empty for `blocked`), `blocked_by` and `evidence`. Then a
+`summary` of two or three lines.

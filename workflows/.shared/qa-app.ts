@@ -12,14 +12,19 @@ export type App = { name: string; paths: string[]; start: string; ready: string 
 export type Running = { name: string; url: string };
 /**
  * The QA settings a start needs; `login` is qa_login_test, whose secrets never reach a log or a
- * test, and `users` is qa_users, the accounts it signs in.
+ * test, and `users` is qa_users, the accounts it signs in, a line per tester working at once.
  */
 export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string; login: string; users: string };
 /** The saved browser sessions: the first user's, and the second user's ('' when there is none). */
 export type Sessions = { auth: string; second: string };
 
-/** The QA node's MCP config, written into the checkout because Archon reads `mcp:` from there. */
-export const MCP_FILE = '.ew-qa-mcp.json';
+/**
+ * Testers working at once, each in a lane of its own: its accounts (a line of qa_users), its
+ * browser and its tool's MCP config.
+ */
+export const MAX_LANES = 3;
+/** A lane's tester MCP config, written into the checkout because Archon reads `mcp:` from there. */
+export const mcpFile = (lane: number) => `.ew-qa-mcp-${lane}.json`;
 /** The tester's recorded tests, their config and results: `qa/` of the run's artifacts. */
 export const QA_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa');
 /** The text files the scenarios add, `[{ scenario, name, content }]`, as the plan gives them. */
@@ -169,11 +174,28 @@ export async function startApps(settings: Settings, deadline: number, remember =
 /** The secrets qa_login_test reads, by name: they reach no log, no report and no test but the sign-in. */
 export const secretNames = (login: string) => loginVariables(login).names;
 
-/** The accounts of qa_users, first and second, or what is wrong with the list. */
-export function qaUsers(users: string): string[] | string {
-  const listed = users.split(/[,\n]/).map(user => user.trim()).filter(Boolean);
-  if (listed.length > 2) return `qa_users names ${listed.length} accounts; QA signs in two at most, the first and the second user.`;
-  return listed;
+/**
+ * The accounts of qa_users, a line per lane with its first and second user, or what is wrong
+ * with the list. Every lane has the same users, so a scenario of two users runs in any of them.
+ */
+export function qaUsers(users: string): string[][] | string {
+  const lines = users.split('\n').map(line => line.split(',').map(user => user.trim()).filter(Boolean)).filter(line => line.length);
+  if (lines.length > MAX_LANES) return `qa_users has ${lines.length} lines; QA runs ${MAX_LANES} testers at most, a line of accounts each.`;
+  const wide = lines.find(line => line.length > 2);
+  if (wide) return `qa_users names ${wide.length} accounts on a line; a line has the first user and, optionally, the second.`;
+  if (new Set(lines.map(line => line.length)).size > 1) return 'Every line of qa_users must name the same number of accounts: the first user, or the first and the second.';
+  const all = lines.flat();
+  if (new Set(all).size < all.length) return 'qa_users names an account twice; each tester needs accounts of its own.';
+  return lines;
+}
+
+/**
+ * The lanes QA runs: a line of qa_users each; one, sharing the account, when qa_login_test signs
+ * in without them, and for a guest: testers without accounts of their own would share the app's data.
+ */
+export function laneCount(login: string, users: string[][]): number {
+  if (!login.trim()) return 1;
+  return Math.max(1, users.length);
 }
 /** Replaces the values of the sign-in secrets in a text that may reach a log or a report. */
 export function redactor(login: string): (text: string) => string {
@@ -189,17 +211,17 @@ const PRIVATE_TIMER_FILE = () => join(RUNTIME_DIR(), 'private-timer');
 /**
  * Signs in with qa_login_test, without a model and with its secrets, once per account of
  * qa_users (`process.env.EW_QA_USER` names it; once with none when qa_users is empty), and saves
- * each browser session (cookies, local storage, IndexedDB) to a private file: every page and
- * test starts from the first one, `secondPage` from the second. The tester's server and every
- * replay of a recorded test get those files, never the secrets. Returns the files ('' with no
- * qa_login_test), or why a sign-in failed. Run after each start of the apps: a restarted app
- * (an emulator) may not know the earlier session.
+ * each browser session (cookies, local storage, IndexedDB) to a private file. A lane's pages and
+ * tests start from its first user's, `secondPage` from its second's. The testers' servers and
+ * every replay of a recorded test get those files, never the secrets. Returns each lane's files
+ * ('' with no qa_login_test), or why a sign-in failed. Run after each start of the apps: a
+ * restarted app (an emulator) may not know the earlier session.
  */
-export function signIn(login: string, users: string, project = QA_DIR()): Sessions & { error: string } {
-  const none = { auth: '', second: '' };
-  if (!login.trim()) return { ...none, error: '' };
+export function signIn(login: string, users: string, project = QA_DIR()): { lanes: Sessions[]; error: string } {
   const accounts = qaUsers(users);
-  if (typeof accounts === 'string') return { ...none, error: accounts };
+  if (typeof accounts === 'string') return { lanes: [], error: accounts };
+  const none = { auth: '', second: '' };
+  if (!login.trim()) return { lanes: Array.from({ length: laneCount(login, accounts) }, () => none), error: '' };
   removePrivate();
   const dir = mkdtempSync(join(tmpdir(), PRIVATE_PREFIX));
   mkdirSync(RUNTIME_DIR(), { recursive: true });
@@ -209,23 +231,27 @@ export function signIn(login: string, users: string, project = QA_DIR()): Sessio
   const timer = spawn('sh', ['-c', 'sleep 7200; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' });
   timer.unref();
   writeFileSync(PRIVATE_TIMER_FILE(), String(timer.pid));
-  const sessions: string[] = [];
-  for (const [index, user] of (accounts.length ? accounts : ['']).entries()) {
-    const auth = join(dir, index === 0 ? 'auth.json' : 'auth-second.json');
-    const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
-      cwd: project,
-      encoding: 'utf8',
-      timeout: 10 * 60_000,
-      maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, EW_QA_AUTH: auth, EW_QA_OUT: './sign-in-results', EW_QA_USER: user },
-    });
-    if (run.status !== 0 || !existsSync(auth)) {
-      const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
-      return { ...none, error: `qa_login_test did not sign in${user ? ` ${user}` : ''} (exit ${run.status ?? run.signal}): ${output.slice(-3000)}` };
+  const lanes: Sessions[] = [];
+  for (const [lane, users] of (accounts.length ? accounts : [['']]).entries()) {
+    const sessions: string[] = [];
+    for (const [index, user] of users.entries()) {
+      const auth = join(dir, `lane-${lane + 1}${index === 0 ? '' : '-second'}.json`);
+      const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
+        cwd: project,
+        encoding: 'utf8',
+        timeout: 10 * 60_000,
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, EW_QA_AUTH: auth, EW_QA_OUT: './sign-in-results', EW_QA_USER: user },
+      });
+      if (run.status !== 0 || !existsSync(auth)) {
+        const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
+        return { lanes: [], error: `qa_login_test did not sign in${user ? ` ${user}` : ''} (exit ${run.status ?? run.signal}): ${output.slice(-3000)}` };
+      }
+      sessions.push(auth);
     }
-    sessions.push(auth);
+    lanes.push({ auth: sessions[0], second: sessions[1] ?? '' });
   }
-  return { auth: sessions[0], second: sessions[1] ?? '', error: '' };
+  return { lanes, error: '' };
 }
 
 /**
@@ -303,7 +329,7 @@ function waitForGroups(groups: number[], ms: number): number[] {
  * process started at another time is not ours and is left alone.
  */
 export function stopApp() {
-  rmSync(MCP_FILE, { force: true });
+  for (let lane = 1; lane <= MAX_LANES; lane += 1) rmSync(mcpFile(lane), { force: true });
   removePrivate();
   if (!existsSync(PIDS_FILE())) return;
   const groups = readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean).flatMap(line => {
@@ -330,14 +356,19 @@ const TOOL_CALL_MS = 5 * 60_000;
  * the tester writes run inside the server: it gets the saved sessions and none of the sign-in
  * secrets, which `env -u` takes out of whatever environment it inherits.
  */
-export function testerServer(dir: string, sessions: Sessions, login: string, playwright: string, guard: string): { command: string; args: string[] } {
+export function testerServer(dir: string, sessions: Sessions, login: string, playwright: string, guard: string, lane = 1): { command: string; args: string[] } {
   const unset = secretNames(login).flatMap(name => ['-u', name]);
+  // Each lane's runs write to a folder of their own: Playwright empties the output folder a run starts with.
   return {
     command: process.execPath,
-    args: [guard, String(TOOL_CALL_MS), dir, 'sh', '-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset,
-      `EW_QA_AUTH=${sessions.auth}`, `EW_QA_AUTH_SECOND=${sessions.second}`, 'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
+    args: [guard, String(TOOL_CALL_MS), dir, toolErrorsFile(lane, dir), 'sh', '-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset,
+      `EW_QA_AUTH=${sessions.auth}`, `EW_QA_AUTH_SECOND=${sessions.second}`, `EW_QA_OUT=./tester-results/lane-${lane}`,
+      'node', join(playwright, 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'],
   };
 }
+
+/** The error answers a lane's tester got from its browser tool, a JSON line each (qa-tool-guard writes them). */
+export const toolErrorsFile = (lane: number, dir = QA_DIR()) => join(dir, 'lanes', String(lane), 'tool-errors.jsonl');
 
 /**
  * The test module the tester's tests import (`ew-qa`): Playwright's `test` and `expect`, with

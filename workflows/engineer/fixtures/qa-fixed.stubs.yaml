@@ -1,6 +1,6 @@
 # A UI feature. The plan review finds a problem the planner fixes in its own session, and the
 # second round is clean. The build builds the pull request, then simplifies it in a fork of that
-# session. In the check, blind QA records a failing scenario and Codex finds a
+# session. In the check, blind QA's one lane records a failing scenario and Codex finds a
 # requirement unclear; the fixer fixes the scenario, the replay of its recorded test passes, revmux
 # reviews the fix, and the replay of every recorded test passes. The pull request carries an open
 # remark.
@@ -19,8 +19,10 @@ verify: { ran: true, passed: true, log: "/v.log" }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: true }
 check__requirements: { items: [{ id: R1, status: met, evidence: "x" }, { id: R2, status: unclear, evidence: "no test" }], unrequested: [], deviations: [] }
-check__qa__start: { apps: "web: http://localhost:3000", projects: desktop, scenarios: "## AE1", login: "await page.goto('/');", users: "", fixtures: "", problem: "", error: "" }
-check__qa__qa: { results: [{ id: AE1, device: desktop, status: fail, observed: "the report is empty", test: tests/AE1.spec.ts }], summary: "one failed" }
+check__qa__start: { apps: "web: http://localhost:3000", projects: desktop, scenarios: "## AE1", login: "yes", users: "", fixtures: "", lanes: 1, problem: "", error: "" }
+lane-pick: { finished: false, has1: true, has2: false, has3: false, work1: "Project: desktop\n\n## AE1: report shows", work2: "", work3: "" }
+tester-1: { results: [{ id: AE1, device: desktop, status: fail, observed: "the report is empty", test: tests/AE1.spec.ts, blocked_by: "", evidence: "" }], summary: "one failed" }
+lane-record: { finished: true }
 check__qa__stop: { stopped: true }
 check__qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed, reason: "" }
 check__findings: { any: true, findings: "/a/check/findings.md", start: abc555 }
@@ -72,6 +74,6 @@ fixture:
       - { finished: false, done: 0, total: 1 }
       - { finished: true, done: 1, total: 1 }
   authored: pr-with-remarks
-  reached: [round, decide, revise, revised, plan__extract, work, simplify, verify, review-fix, fixed, check__qa__qa, check__fix, check__replay-failed, check__settle, check__replay, checks, ship__publish, delivered, check__on-qa-completed, finish]
+  reached: [round, decide, revise, revised, plan__extract, work, simplify, verify, review-fix, fixed, check__qa__testers, check__fix, check__replay-failed, check__settle, check__replay, checks, ship__publish, delivered, check__on-qa-completed, finish]
   inputs:
     task: Add a usage report for admins
