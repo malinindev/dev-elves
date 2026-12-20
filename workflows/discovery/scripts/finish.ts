@@ -8,7 +8,7 @@ import { lastOutput } from '../../.shared/outcomes.ts';
 // The run's time and cost go with its result; by step in timing.md.
 const timing = JSON.parse(input('timing') || 'null') as { total: string } | null;
 const finish = <T extends { summary: string }>(result: T) =>
-  emit({ ...result, summary: timing?.total ? `${result.summary}\nTime and cost: ${timing.total}; by step in timing.md.`.trim() : result.summary });
+  emit({ ...result, summary: timing?.total ? `${result.summary}\nTime, tokens and cost: ${timing.total}; by step in timing.md.`.trim() : result.summary });
 
 const briefPath = join(process.env.ARTIFACTS_DIR ?? '', 'brief.md');
 const brief = existsSync(briefPath) ? readFileSync(briefPath, 'utf8') : '';

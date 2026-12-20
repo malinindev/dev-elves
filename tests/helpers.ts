@@ -72,3 +72,39 @@ export function fakeTools(bin: string, broken: string[] = []) {
     writeFileSync(join(bin, name), `#!/bin/sh\n${broken.includes(name) ? 'echo "not logged in" >&2; exit 1' : body}\n`, { mode: 0o755 });
   }
 }
+
+/**
+ * Puts a stand-in for `playwright-mcp` into `bin`, with the Playwright package beside it that QA
+ * looks for. Its test runner runs no browser: each test file passes unless it contains `FAIL`,
+ * writes a video when video is on and a screenshot when it fails, reports as Playwright's JSON
+ * reporter does, and appends the files it ran to `qa/runs.log`.
+ */
+export function fakePlaywright(bin: string) {
+  mkdirSync(join(bin, 'node_modules', 'playwright'), { recursive: true });
+  writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'node_modules', 'playwright', 'cli.js'), `const fs = require('fs');
+const path = require('path');
+const out = path.resolve(process.env.EW_QA_OUT);
+fs.mkdirSync(out, { recursive: true });
+const files = process.argv.slice(5);
+const specs = files.map(file => {
+  const failed = fs.readFileSync(file, 'utf8').includes('FAIL');
+  // A folder per test, as Playwright's own output has.
+  const name = file.replace(/\W/g, '-') + '/' + path.basename(file, '.spec.ts');
+  fs.mkdirSync(path.join(out, path.dirname(name)), { recursive: true });
+  const attachments = [];
+  if (process.env.EW_QA_VIDEO === 'on') {
+    fs.writeFileSync(path.join(out, name + '.webm'), 'video of ' + file);
+    attachments.push({ name: 'video', path: path.join(out, name + '.webm') });
+  }
+  if (failed) {
+    fs.writeFileSync(path.join(out, name + '.png'), 'screenshot of ' + file);
+    attachments.push({ name: 'screenshot', path: path.join(out, name + '.png') });
+  }
+  const result = { status: failed ? 'failed' : 'passed', error: failed ? { message: 'Expected "36.67"\\nReceived "36.6"' } : undefined, attachments };
+  return { file: file.replace(/^tests\\//, ''), tests: [{ projectName: file.startsWith('tests/mobile/') ? 'mobile' : 'desktop', results: [result] }] };
+});
+fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ suites: [{ specs }] }));
+fs.appendFileSync('runs.log', (process.env.EW_QA_VIDEO === 'on' ? 'video: ' : '') + files.join(' ') + '\\n');
+`);
+}

@@ -7,8 +7,10 @@ when behaviour changes.
 ## Principles
 
 - Ready-made tools first. Compound Engineering skills do the writing, planning, coding and
-  shipping; revmux does reviews and decides when a review loop ends; Playwright MCP is QA's browser; Archon runs, pauses, retries and
-  stores. Own code only where none of them covers a need, and say which need.
+  shipping; revmux does reviews and decides when a review loop ends; Playwright's test MCP server
+  is QA's browser and records what the tester does as tests, which Playwright's runner replays
+  without a model; Archon runs, pauses, retries and stores. Own code only where none of them
+  covers a need, and say which need.
 - YAML coordinates, scripts compute, agents judge (Archon's rule). A decision a later node
   branches on comes from a structured output or a script, never from parsing prose.
 - Nothing from a run is committed to the product repository except the change itself: documents
@@ -17,9 +19,15 @@ when behaviour changes.
   commit.
 - Engineering never waits for a person. What a run cannot settle within its limits becomes an open
   remark of its pull requests (`workflows/.shared/remarks.ts`); a run fails only when it has
-  nothing to publish. A gate of the repository that refuses the push is fixed like any finding;
-  a run that it still refuses ends `not-published`, never by getting around the gate. Reviews
-  follow revmux's own loop rules (`review-loop.ts`), not ours.
+  nothing to publish: red checks or failing scenarios are published with the pull requests, which
+  say so. A gate of the repository that refuses the push is fixed like any finding and published
+  again; a run that it still refuses ends `not-published`, never by getting around the gate.
+  Reviews follow revmux's own loop rules (`review-loop.ts`), not ours.
+- A step never sends work back to an earlier one. Inside a retry loop only cheap checks run (the
+  commit checks, a replay of the failed scenarios' tests); the expensive ones (a review, a replay
+  of every scenario) run once, after it, and the final checks again only after a fix of theirs.
+- A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing
+  checks. A change that adds a model call or a loop says what it costs.
 
 ## Layout rules
 

@@ -10,7 +10,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import { fixtureFiles, loginSecrets } from '../../.shared/qa-env.ts';
+import { loginVariables, playwrightDir } from '../../.shared/qa-app.ts';
+import { fixtureFiles } from '../../.shared/qa-env.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
 // started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
@@ -138,15 +139,16 @@ export function unlistedGates(listed: string, root = '.'): string[] {
   const named = listed.split(/[,\s]+/).filter(Boolean);
   return publishGates(root)
     .filter(gate => !named.includes(gate.id))
-    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into integration_command, so the final check catches what it would refuse at the push.`);
+    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`);
 }
 
-/** What blind QA lacks to sign in and add files, one line each; nothing when QA is not set up. */
+/** What blind QA lacks to run, sign in and add files, one line each; nothing when QA is not set up. */
 export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): string[] {
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
   const problems: string[] = [];
-  const { missing } = loginSecrets(input('qa_login'), env);
-  if (missing.length) problems.push(`qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
+  if (!playwrightDir()) problems.push('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh.');
+  const { missing } = loginVariables(input('qa_login_test'), env);
+  if (missing.length) problems.push(`qa_login_test reads ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
   const folders = input('qa_fixtures').trim();
   problems.push(...fixtureFiles(folders, root).problems.map(problem => `qa_fixtures: ${problem}`));
   return problems;
@@ -159,7 +161,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 }
 
 if (import.meta.main) {
-  const commands = [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
+  const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
   const problems = [...(await machineProblems()), ...qaProblems()];
   const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.

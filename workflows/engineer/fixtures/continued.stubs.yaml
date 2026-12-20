@@ -1,23 +1,29 @@
 # A run started with `--adopt` on one stopped while a pull request's review loop was under way: it
-# takes over the plan and the build state, so research and planning are skipped and the build goes
-# on from that loop's fix. The final check goes on with the revmux loop over its own fixes.
+# takes over the plan and the build state, so planning is skipped and the build goes on with that
+# loop's fix, in the loop's session. The check finds nothing to fix and delivers.
 preflight: { ready: true }
 start: { base: abc123, task: "Fix the sidebar", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: true }
-research__saved: { adopted: true, reuse: true, research: '{"kind":"feature","size":"large","ui":true,"enough":true,"missing":"","summary":"saved"}' }
-research__result: { adopted: true, kind: feature, size: large, ui: true, enough: true, missing: "", summary: "saved" }
 build__init: { units: 2 }
-pick: { finished: false, phase: fix, unit: "", title: "", mode: implement, attempt: 0, start: abc123, findings: "", guidance: "", can_consult: false, integration: "pnpm knip", task: pr-1, profile: comprehensive, scope: "Review the changes", goal: "g", report: "/r/02/findings.md", previous: "/r/01/findings.json", code: "2", checks: "", note: "Keep the old API" }
+pick: { finished: false, phase: fix, units: "", mode: implement, attempt: 0, start: abc123, guidance: "", can_consult: false, task: pr-1, profile: comprehensive, scope: "Review the changes", goal: "g", report: "/r/02/findings.md", previous: "/r/01/findings.json", code: "2", checks: "", note: "Keep the old API" }
 fix: { status: fixed, summary: "Null check added", code: 1, repeated: [], excluded: [], prose_only: false, widened: false, moves: [] }
 verify: { ran: true, passed: true, log: "/v.log" }
 record: { finished: true, done: 2, total: 2 }
 build__result: { status: done, summary: "2 units built. Review loops: whole change: clean after 3 rounds." }
-check__context: { ui: true }
-next: { finished: false, phase: review, findings: "/a/check/findings-1.md", fix_moves: "[]", fixes_left: true, retried: "", integration: "", task: check-fixes-1, profile: comprehensive, start: abc555, scope: "Review the fixes", goal: "g", report: "", previous: "", code: "", checks: "", note: "" }
-review-round: { complete: true, clean: true, blocking: 0, minor: 1, report: "/r/03/findings.md", list: "/r/03/findings.json", serious: "[]", round: 1, last: false }
-apply: { finished: true }
+check__context: { ui: false }
+check__requirements: { items: [{ id: R1, status: met, evidence: "x" }], unrequested: [], deviations: [] }
+check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
+check__place: { moved: false, status: nothing, findings: "" }
+checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
+head: { sha: abc999 }
+ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
+ship__evidence: { attached: 0, error: "" }
+ship__once: { first: false }
+ship__refused: { refused: false }
+ship__babysit: { status: remarks, residuals: "copilot did not answer", bot_rounds: 2, critical: false }
+ship__result: { status: remarks, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "copilot did not answer" }
+delivered: { done: true, fix: "", outcome: published }
 check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered with one open remark." }
-check__qa-ran: { ran: false }
 check__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }
 timing: { total: "1 h over 20 steps, $5.00 + not reported", file: "/a/timing.md" }
 finish: { outcome: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered with one open remark." }
@@ -25,6 +31,6 @@ on-workflow-completed: { status: skipped }
 fixture:
   expect: completed
   authored: pr-with-remarks
-  reached: [research__saved, build__init, fix, verify, record, review-round, apply, finish]
+  reached: [build__init, fix, verify, record, check__findings, ship__babysit, delivered, finish]
   inputs:
     task: Keep the old API

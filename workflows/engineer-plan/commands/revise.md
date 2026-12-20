@@ -1,14 +1,10 @@
-You revise a technical plan in an automated engineering pipeline. Nobody answers questions
-during this step.
+You wrote the plan at `$ARTIFACTS_DIR/doc.md`, and an independent review (revmux, Claude and
+Codex) read it against the code. Nobody answers questions during this step.
 
-The plan: `$ARTIFACTS_DIR/doc.md`. Task: $INPUTS.task
-
-What to address ($INPUTS.source):
-
-$INPUTS.findings
-
-When that is a file path, read the file. Fix the plan for every critical and major point, and for
-minor ones when cheap. A fix that brings in a new mistake costs another round, so:
+The review's report: `$INPUTS.findings`. Fix the plan for every critical and major finding, and for
+minor ones when cheap. A finding that asks for what the document puts out of scope is no finding:
+answer it with the boundary and change nothing. Add no new requirement the specification does not
+make. A fix that brings in a new mistake costs another round, so:
 
 - Fix the class, not the instance: find every other place in the plan with the same problem
   (other units, folders, routes, screens) and fix them too.

@@ -35,13 +35,17 @@ When the settings file exists, show its `settings:` and the `worktree:` part of
 line each; an existing setting keeps working as it is until the user takes the offer:
 
 - `doc_language` or `title_language` missing: ask for them as in step 4.
-- `verify_command` or `integration_command` runs a test suite, or a check over the whole
-  repository that the tool could scope to the change: offer the targeted version.
+- `verify_command` or `integration_command`: since 0.12.0 they do nothing. Offer `commit_checks`
+  and `final_checks` in their place, as in step 3.
+- `commit_checks` or `final_checks` runs a test suite, or a check over the whole repository that
+  the tool could scope to the change: offer the targeted version.
 - A check command whose tool exits 0 on findings (see "Checks fail on what they find"): offer
   the wrapped version.
-- A gate on the push that `publish_gates` does not name, or whose check `integration_command`
-  does not run (see "Gates on the push"): offer both.
-- A web UI whose QA settings lack `qa_login`, `qa_fixtures` or `qa_seed_command` though the
+- A gate on the push that `publish_gates` does not name, or whose check neither check command
+  runs (see "Gates on the push"): offer both.
+- `qa_login`: since 0.12.0 it does nothing. Offer `qa_login_test` in its place (see "What blind
+  QA needs").
+- A web UI whose QA settings lack `qa_login_test`, `qa_fixtures` or `qa_seed_command` though the
   project's e2e suite has accounts, files or seed data: offer them (see "What blind QA needs").
 - `review_bots` missing: find the bots as in step 3 and offer the line.
 - `approve_plan`: since 0.10.0 the plan has no approval and it does nothing; remove the line.
@@ -59,30 +63,27 @@ started.
 Settings. Both check commands run only lint, types, other static checks and the tests of the
 files the task changed. Never a test suite: not the repository's, not a package's or an app's
 (such as `turbo run test --affected`), and never a browser or end-to-end suite. CI runs those,
-split across machines. On one machine they take hours, and the checks run again at the end of
-every pull request of a stack and on every validation round. A test the task breaks without
-changing it is caught by CI: delivery waits for CI on every pull request and fixes a red one in
-the pull request whose commit broke it.
+split across machines. On one machine they take hours. A test the task breaks without changing it
+is caught by CI: delivery waits for CI on every pull request and fixes a red one there.
 
-- `verify_command`: the fast checks after each subtask, the way the project runs them. Lint and
-  types over what the change reaches (in a monorepo, the affected packages, as CI does: for
-  example `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`),
-  and only the test files the task itself changed: the files from
-  `git diff --name-only --diff-filter=d origin/$BASE_BRANCH...HEAD` (three dots: since the branch
-  forked, so a test changed only on the base branch is not picked up) that are tests, passed to
-  the test runner NUL-separated (`git diff -z` into `xargs -0 -r`); with none, skip the run. A
-  failing `git diff` must fail the command (`set -o pipefail`), not run nothing. Never a test
-  run that pulls in every test importing a changed file (Vitest `--changed` or `related`): on a
-  shared module that is hundreds of slow tests, which time out under load and block the task
-  for code it did not touch.
-- `integration_command`: the checks of the whole task, which run at the end of each pull request
-  of a stack, before independent validation and after every fix: the static checks CI runs
-  beyond `verify_command`, such as dead-code or project rule checks, scoped to what the change
-  reaches the same way (the affected packages, or the files of
-  `git diff origin/$BASE_BRANCH...HEAD`) wherever the tool takes a scope. A check that only runs
-  over the whole repository (a dead-code check of exports, say) stays as it is only when it takes
-  a few minutes at most. No tests beyond those of `verify_command`. Leave it out when there is
-  nothing more; `verify_command` then runs instead.
+- `commit_checks`: the fast checks before every commit the run makes, seconds to a minute: lint of
+  the changed files and types of the package they are in, the way the project runs them, plus a
+  gate's check that is scoped to a diff and quick (see "Gates on the push"). The changed files are
+  those of `git diff --name-only --diff-filter=d HEAD` and the untracked ones, passed NUL-separated
+  (`-z` into `xargs -0 -r`); with none, skip the tool. A failing `git diff` must fail the command
+  (`set -o pipefail`), not run nothing. No tests: the implementer runs the tests of the files it
+  touched itself.
+- `final_checks`: the checks of the whole change, once before it is published, with up to
+  `check_rounds` fixes: what CI runs beyond the tests, scoped to what the change reaches (in a
+  monorepo, the affected packages and those that depend on them, as CI does: for example
+  `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`): lint,
+  format, types, dead code, project rule checks, and the test files the branch changed: the files
+  of `git diff --name-only --diff-filter=d origin/$BASE_BRANCH...HEAD` (three dots: since the
+  branch forked) that are tests, passed to the test runner NUL-separated. Never a test run that
+  pulls in every test importing a changed file (Vitest `--changed` or `related`): on a shared
+  module that is hundreds of slow tests. A check that only runs over the whole repository (a
+  dead-code check of exports, say) stays as it is only when it takes a few minutes at most. Leave
+  it out when there is nothing beyond `commit_checks`; `commit_checks` then runs instead.
 - **Checks fail on what they find.** For each tool a check command runs, find out from its
   documentation (`--help`, its README, the project's docs about it) whether it exits non-zero
   when it finds something. A tool that exits 0 either way counts as passed whatever it found, so
@@ -96,7 +97,8 @@ the pull request whose commit broke it.
   them: husky, lefthook, pre-commit), and `PreToolUse` hooks on the shell tool in
   `.claude/settings.json`, `.claude/settings.local.json` and `.codex/hooks.json`. A gate the run
   first meets at the push refuses it after hours of work, so put each gate's check into
-  `integration_command`, scoped to the change as the gate scopes it (wrapped as above when its
+  `commit_checks` when it is quick and scoped to a diff (so every commit already passes it), or
+  else into `final_checks`, scoped to the change as the gate scopes it (wrapped as above when its
   tool exits 0 on findings), and name every hook in `publish_gates`, comma-separated, also one
   whose script turned out to stop nothing: `git-pre-commit`, `git-pre-push`, and for each hook
   command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
@@ -111,7 +113,10 @@ the pull request whose commit broke it.
   one. Say what else the app needs to work in a browser, such as a backend or emulators. When the
   project starts that separately (for example with its dev command), do not start it in the QA
   command: tell the user it must be running during a task, and that such tasks then run one at a
-  time, since they share it.
+  time, since they share it. When the QA command starts them itself, they stop with it: QA
+  stops an app with SIGTERM to its process group, so a helper that leaves the group (an
+  emulator's Java process) needs a `trap` on TERM that frees its ports, or the next start finds
+  them taken.
   - One app: `qa_start_command`, and `qa_ready_path` only when it does not answer at `/`.
   - Several apps: `qa_apps` instead, a YAML list in a block string:
 
@@ -129,21 +134,26 @@ the pull request whose commit broke it.
     QA starts the apps whose `paths` the change touches, or all of them when it touches none.
 - **What blind QA needs**, from the project's e2e suite (its config, fixtures, global setup and
   docs) and its docs for testers:
-  - `qa_login`: how a tester signs in, as text the tester reads, with the accounts the e2e suite
-    uses, and a second account when scenarios share data between people. Write each secret as
-    `$NAME` of an environment variable, never its value: `Sign in at /login with $QA_EMAIL and
-    $QA_PASSWORD. Sharing: $QA_EMAIL_2 and $QA_PASSWORD_2.` Tell the user to put the values in
-    `<repo>/.archon/.env` (kept out of git: add it to `.git/info/exclude` unless ignored) or
-    `~/.archon/.env`; a run refuses to start while one is unset. When the project shows no way to
-    sign in but the app has one, ask the user which variables hold a tester's account (names
-    only, never the values). Leave it out for an app with no sign-in.
+  - `qa_login_test`: how a tester signs in, as the body of a Playwright test (`page` is in scope,
+    `expect` imported) that ends signed in, written the way the e2e suite signs in: every scenario
+    the tester records starts with it, and so does every replay. Each secret is
+    `process.env.NAME` of an environment variable, never its value:
+    `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL ?? ''); …`.
+    The recorded steps follow it in the same test, so it never `return`s early: an app with no
+    sign-in among several goes in an `if`/`else`. A sign-in link that changes each time (an emulator's email link) is fetched by the code, as
+    the e2e suite fetches it. Tell the user to put the values in `<repo>/.archon/.env` (kept out
+    of git: add it to `.git/info/exclude` unless ignored) or `~/.archon/.env`; a run refuses to
+    start while one is unset. When the project shows no way to sign in but the app has one, ask
+    the user which variables hold a tester's account (names only, never the values). Leave it
+    out for an app with no sign-in.
   - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such
     as the e2e suite's test PDFs, comma-separated, inside the repository. QA gives the tester
     copies of the first 200 files, without hidden files and symbolic links.
   - `qa_seed_command`: the command that makes the data the scenarios need (accounts, shared
     folders), when the e2e suite has one; it runs before each QA round, for at most 5 minutes.
-- `qa_devices`: `desktop,mobile` when the project's docs require the mobile version to work (an
-  emulated phone checks every scenario too); otherwise leave it out, and QA checks the desktop.
+- `qa_devices`: `desktop,mobile` when the project has a mobile version: QA then checks the phone
+  too, but only for a plan whose specification gives the mobile version requirements of its own.
+  Otherwise leave it out, and QA checks the desktop.
 - `review_bots`: the bots that review pull requests here, which delivery asks to review each
   pull request and every fix it pushes. Find them in the last 20 merged pull requests
   (`gh pr list --state merged --limit 20 --json number`): the logins ending in `[bot]` in each one's
@@ -187,10 +197,10 @@ Leave out what you cannot find. Never invent a script the project does not have.
 
 Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
 files, and the full test suites stay in CI; name each check you wrapped because its tool exits 0
-on findings, and each gate on the push folded into `integration_command`. For each setting left
-out, say what that means: without `verify_command`, only the implementer checks its own work;
-without a way to start the app, blind QA does not run and a UI change's pull requests say so in
-their open remarks; without `qa_login`, QA tests as a guest; without `review_bots`, no bot is
+on findings, and each gate on the push folded into a check command. For each setting left out,
+say what that means: without `commit_checks`, only the implementer checks its own work; without a
+way to start the app, blind QA does not run and a UI change's pull requests say so in their open
+remarks; without `qa_login_test`, QA tests as a guest; without `review_bots`, no bot is
 asked to review.
 
 Ask, in one message, unless the user already said:

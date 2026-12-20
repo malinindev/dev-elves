@@ -34,38 +34,48 @@ inputs:
       Empty: document titles follow doc_language, and pull request titles the language of the
       base branch's history.
 
+  commit_checks:
+    default: ""
+    section: Checks
+    description: >-
+      The checks before every commit the run makes, seconds to a minute: lint of the changed
+      files, types of their package, and a gate's check that is quick and scoped to the diff. No
+      tests: the implementer runs those of the files it touched. ce-work runs them before each
+      commit (the plan's Verification Contract), and the run between the rounds of a review.
+      Runs in the run's checkout. Empty: the implementer's own verification only.
+  final_checks:
+    default: ""
+    section: Checks
+    description: >-
+      The checks of the whole change, once, after QA and its fixes and before publishing: lint,
+      types and the tests the change touched, plus the static checks CI runs on the whole
+      repository, such as dead code. Never a browser or end-to-end suite. Red after the fixes
+      check_rounds allows: the pull requests are published anyway and say what failed. Each
+      command fails on what it finds: a tool that exits 0 with findings is wrapped so it does not
+      (/setup-repo). Empty: commit_checks runs instead.
   verify_command:
     default: ""
     section: Checks
     description: >-
-      The project's fast checks after each subtask: lint, types and the test files the task
-      changed. Never a test suite of the repository, a package or an app: CI runs those, split
-      across machines, and delivery waits for CI. Runs in the run's checkout. Empty: the
-      implementer's own verification is the only one.
+      Not used since 0.12.0: replaced by commit_checks. Kept so settings files of earlier
+      versions still load; /setup-repo moves it.
   integration_command:
     default: ""
     section: Checks
     description: >-
-      The checks of the whole task: after the simplification of each pull request and every fix
-      of its review loop, before independent validation, after every later change and on each
-      pull request a fix moves into. The static checks CI runs beyond verify_command, such as dead-code or rule
-      checks; no tests beyond verify_command's. Never a test suite, a browser one above all: it
-      runs on every pull request of a stack and every round, hours on one machine. A test the
-      task breaks without changing it is CI's to catch. Empty: verify_command runs instead.
-      Each command fails on what it finds: a tool that exits 0 with findings is wrapped so it
-      does not (/setup-repo).
+      Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions
+      still load; /setup-repo moves it.
   publish_gates:
     type: list
     default: ""
     section: Checks
     description: >-
-      The gates on the way to a push that /setup-repo found and folded into integration_command,
-      so the final check catches what they would refuse: git-pre-commit, git-pre-push, and each
-      hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
-      codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's compact JSON for a hook
-      with no command). A run refuses
-      to start when the repository has a gate this list does not name, and names the id. A push a
-      gate refuses anyway is fixed and published again.
+      The gates on the way to a push that /setup-repo found: git-pre-commit, git-pre-push, and
+      each hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
+      codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's
+      compact JSON for a hook with no command). A run refuses to start when the repository has a
+      gate this list does not name, and names the id. A push a gate refuses is fixed and published
+      again; the pack never gets around a gate.
 
   qa_start_command:
     default: ""
@@ -83,8 +93,9 @@ inputs:
     default: desktop
     section: QA
     description: >-
-      Devices blind QA checks every scenario on: desktop, mobile (an emulated phone with touch and
-      a mobile user agent), or both.
+      Devices blind QA may use: desktop, mobile (an emulated phone with touch and a mobile user
+      agent), or both. Desktop always; the phone only for a plan whose specification gives the
+      mobile version requirements of its own.
   qa_apps:
     default: ""
     section: QA
@@ -92,15 +103,25 @@ inputs:
       For a repository with several apps, instead of qa_start_command: a YAML list, one entry per
       app, `{name, paths, start, ready}`. QA starts the apps whose `paths` the change touches, or
       every app when it touches none of them; `start` listens on $PORT, `ready` defaults to `/`.
+      QA stops an app with SIGTERM to its process group: a helper that leaves the group frees
+      its ports in a trap of `start`.
+  qa_login_test:
+    default: ""
+    section: QA
+    description: >-
+      How QA signs in, as the body of a Playwright test that ends signed in, such as
+      `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL);`.
+      It starts every scenario, the tester's and every replay of it, inline before the recorded
+      steps, so it never returns early; a sign-in link that
+      changes each time (an emulator's email link) belongs here, fetched by the code. Secrets are
+      variables of the run's environment (the repository's or ~/.archon/.env), read as
+      process.env.NAME; the tester never sees them. Empty: QA tests as a guest.
   qa_login:
     default: ""
     section: QA
     description: >-
-      How the blind tester signs in, as text it reads: the steps and the accounts, with a second
-      account for sharing scenarios, such as `Sign in at /login with $QA_EMAIL and $QA_PASSWORD.
-      Sharing: $QA_EMAIL_2 and $QA_PASSWORD_2.` Each $NAME is a variable of the run's environment
-      (the repository's or ~/.archon/.env): the tester types its name and never sees its value.
-      Empty: QA tests as a guest.
+      Not used since 0.12.0: replaced by qa_login_test. Kept so settings files of earlier
+      versions still load; /setup-repo moves it.
   qa_fixtures:
     default: ""
     section: QA
@@ -120,8 +141,8 @@ inputs:
     default: auto
     section: Delivery
     description: >-
-      auto: a Large task ships as a stack of pull requests and a Medium one when the plan cuts it
-      into slices; always: every multi-unit plan ships as a stack; never: one pull request.
+      auto: a stack of pull requests when the plan cuts the work into slices, one pull request
+      otherwise; always: every multi-unit plan ships as a stack; never: one pull request.
 
   review_bots:
     default: ""
@@ -137,14 +158,14 @@ inputs:
     default: "5"
     section: Limits
     description: >-
-      Review rounds of revmux's "fix until clean" loop over each pull request and over the final
-      check's fixes, at most 5 as revmux's loop allows; and rounds of the plan's review and fixes.
+      Review rounds of each revmux "fix until clean" loop (the plan, each pull request, the fixes
+      after QA), at most 5 as revmux's loop allows.
   check_rounds:
-    default: "3"
+    default: "2"
     section: Limits
     description: >-
-      Fixes the final check may make for what validation or CI found; past them, what is open
-      becomes an open remark of the pull requests.
+      Fixes the final checks get when they fail; past them the pull requests are published with
+      what still fails in their open remarks.
   max_returns:
     default: "2"
     section: Limits
@@ -194,13 +215,13 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
+      commit_checks: { input: commit_checks }
+      final_checks: { input: final_checks }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
-      qa_login: { input: qa_login }
+      qa_login_test: { input: qa_login_test }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
@@ -223,13 +244,13 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
+      commit_checks: { input: commit_checks }
+      final_checks: { input: final_checks }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
-      qa_login: { input: qa_login }
+      qa_login_test: { input: qa_login_test }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
@@ -254,13 +275,13 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
+      commit_checks: { input: commit_checks }
+      final_checks: { input: final_checks }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
-      qa_login: { input: qa_login }
+      qa_login_test: { input: qa_login_test }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
@@ -285,13 +306,13 @@ bindings:
       review_rounds: { input: review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
+      commit_checks: { input: commit_checks }
+      final_checks: { input: final_checks }
       qa_start_command: { input: qa_start_command }
       qa_ready_path: { input: qa_ready_path }
       qa_apps: { input: qa_apps }
       qa_devices: { input: qa_devices }
-      qa_login: { input: qa_login }
+      qa_login_test: { input: qa_login_test }
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }

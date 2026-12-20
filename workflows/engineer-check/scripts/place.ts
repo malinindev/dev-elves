@@ -1,17 +1,17 @@
-// Moves each fix this run made for an earlier commit (a move: the build's pending ones and this
-// round's fix's) to the end of the stack's pull request that holds that commit, so every pull
+// Moves each fix this run made for an earlier commit (a move the build's and validation's fixers
+// listed) to the end of the stack's pull request that holds that commit, so every pull
 // request passes its checks alone. History is rewritten with git plumbing (merge-tree,
 // commit-tree): the top's code stays byte for byte the same, and each pull request whose code
-// changed runs the project's checks with its commit checked out. All or nothing: a conflict, a
-// different top, an emptied pull request or a failing check changes no branch, and the moves stay
-// pending. Also records each pull request's last commit, where delivery cuts the stack.
+// changed runs the commit checks with its commit checked out. All or nothing: a conflict, a
+// different top, an emptied pull request or a failing check changes no branch, and is an open
+// remark. Also records each pull request's last commit, where delivery cuts the stack.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { addMoves, type Move, read, type Slice, slices, type State, write } from '../../.shared/build-state.ts';
-import type { FixedMoves } from '../../.shared/check-state.ts';
+import { type Move, read, type Slice, slices, type State, write } from '../../.shared/build-state.ts';
 import { placingFile, restoreBranch } from '../../.shared/placing.ts';
+import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { checkCommands, runChecks } from '../../.shared/run-checks.ts';
 
 type Status = 'nothing' | 'placed' | 'failed' | 'blocked';
@@ -80,7 +80,6 @@ function recommit(commit: string, newTree: string, parent: string): string {
 function place(): { status: Status; findings: string } {
   restoreBranch(placingFile(artifacts));
   const state = read();
-  const fixed = JSON.parse(input('fixed') || 'null') as FixedMoves;
   const all = slices();
   const base = input('base');
   const list = git('rev-list', '--reverse', '--first-parent', `${base}..HEAD`).split('\n').filter(Boolean);
@@ -91,14 +90,6 @@ function place(): { status: Status; findings: string } {
     const intoAt = position.get(resolve(m.into));
     return at !== undefined && intoAt !== undefined && intoAt < at;
   };
-  if (fixed) {
-    // The fixer of this round was told why earlier moves could not be placed: those it did not
-    // list again are dropped. Until a fixer has seen them, they stay, across a continued run too.
-    state.moves = (state.moves ?? []).filter(placeable);
-    addMoves(state, fixed.moves);
-    // Kept before anything else: a placement that fails leaves them pending for the next round.
-    write(state);
-  }
   if (existsSync(transactionFile)) {
     const done = JSON.parse(readFileSync(transactionFile, 'utf8')) as { refs: Record<string, string>; moves: Move[] };
     // Every ref where the transaction put it: a boundary-only move leaves HEAD where it was.
@@ -136,7 +127,7 @@ function place(): { status: Status; findings: string } {
 
   const wrong = pending.filter(m => !placeable(m)).map(m => `${m.commit} (fixes ${m.into})`);
   if (wrong.length) {
-    return finish('failed', `These moves name no commit of this branch, or no earlier commit than the fix: ${wrong.join(', ')}. List each fix again with the earlier commit of this run it fixes, by its current hash; a move you do not list again is dropped.`, false);
+    return finish('failed', `These moves name no commit of this branch, or no earlier commit than the fix: ${wrong.join(', ')}.`, true);
   }
 
   // Each move, oldest fix first: its commit goes to the end of the pull request where the commit it
@@ -166,7 +157,7 @@ function place(): { status: Status; findings: string } {
       if (merged.status !== 0 && merged.status !== 1) return finish('failed', `git merge-tree failed (git 2.40 or later is needed): ${merged.stderr.trim()}`, false);
       if (merged.status === 1) {
         const moved = [...target.keys()].map(short).join(', ');
-        return finish('failed', `Moving ${moved} to the pull requests of the commits they fix conflicts at ${short(sha)} (${git('show', '-s', '--format=%s', sha)}):\n${merged.stdout.trim()}\nMake each fix apply at the end of its pull request, or fix it there another way.`, false);
+        return finish('failed', `Moving ${moved} to the pull requests of the commits they fix conflicts at ${short(sha)} (${git('show', '-s', '--format=%s', sha)}):\n${merged.stdout.trim()}\n`, false);
       }
       parent = recommit(sha, merged.stdout.split('\n')[0].trim(), parent);
       fresh.set(sha, parent);
@@ -199,11 +190,11 @@ function place(): { status: Status; findings: string } {
           failure = `Cannot check out pull request ${all[k].name} with the moved fixes: ${out.stderr.trim()}`;
           break;
         }
-        const checked = runChecks(checkCommands(input('verify_command'), input('integration_command') || input('verify_command')), `layer-${k + 1}`);
+        const checked = runChecks(checkCommands('', input('commit_checks')), `layer-${k + 1}`);
         // What the checks rewrote in tracked files does not reach the next pull request's checks.
         tryGit('reset', '--quiet', '--hard');
         if (!checked.passed) {
-          failure = `Pull request ${all[k].name} fails the project's checks once the fixes for it move in (${checked.log}). Make the fixes work there.`;
+          failure = `Pull request ${all[k].name} fails the project's checks once the fixes for it move in (${checked.log}). `;
           break;
         }
       }
@@ -242,11 +233,13 @@ function place(): { status: Status; findings: string } {
   return finish('placed', [`Moved ${lines.join('; ')}.`, changed.length ? `Checked: ${changed.map(k => all[k].name).join(', ')}.` : ''].filter(Boolean).join(' '), true);
 }
 
-// Never throws: a failed step would end the whole validation loop.
+// Never throws: a failed placement is an open remark, not the end of the run.
 let result: { status: Status; findings: string };
 try {
   result = place();
 } catch (error) {
   result = { status: 'failed', findings: `Moving the fixes to their pull requests failed: ${error instanceof Error ? error.message : String(error)}` };
 }
+// Fixes that stay where they are leave each pull request below needing the ones above it.
+if (result.status === 'failed' || result.status === 'blocked') addRemarks(WHOLE, [`The fixes stay where they are, not moved to the pull requests of the commits they fix, so a pull request below may not pass alone: ${result.findings}`]);
 emit({ moved: result.status === 'placed', status: result.status, findings: result.findings });

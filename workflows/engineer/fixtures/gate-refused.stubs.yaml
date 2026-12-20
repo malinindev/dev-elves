@@ -1,41 +1,29 @@
-# A gate of the repository refuses the push, and the run ends not published: the loop's last
-# iteration, after the gate's two fixes, where delivery reports the refusal and the check stops.
+# A gate of the repository refuses the push, and the run ends not published: the delivery loop's
+# last iteration, after the gate's two fixes, where delivery reports the refusal again.
 preflight: { ready: true }
 start: { base: abc123, task: "Fix the rounding", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: false }
-research__saved: { adopted: false, reuse: false, research: "" }
-research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
-research__result: { adopted: false, kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
-plan__context: { size: small }
-plan__plan-small: { status: planned, reason: "" }
-plan__planned: { status: planned, reason: "" }
-plan__review-state: { clean: true, line: "Small plan: no separate review beyond ce-plan's own document review.", notes: [] }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
-plan__result: { status: approved, reason: "", units: 1, stack: false, digest: "d1" }
+plan__plan: { status: planned, reason: "" }
+round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: "[]", round: 1, last: false }
+decide: { fix: false, done: true, blocking: 0 }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], mobile: false, slices: [], summary: "stub" }
+plan__result: { status: approved, reason: "", units: 1, stack: false, ui: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
 build__init: { units: 1 }
-pick: { finished: false, phase: implement, unit: U1, title: rounding, mode: implement, attempt: 1, start: abc123, findings: "", guidance: "", can_consult: true, integration: "", task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
-implement: { status: complete, summary: "U1 done", blocker: "", spec_conflict: "", moves: [] }
-verify: { ran: true, passed: true, log: "/v.log" }
+pick: { finished: false, phase: work, units: "U1 rounding", mode: implement, attempt: 1, start: abc123, guidance: "", can_consult: true, task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+work: { status: complete, summary: "U1 done", blocker: "", spec_conflict: "", moves: [] }
 record: { finished: true, done: 1, total: 1 }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: false }
-next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retried: "", integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
-place: { moved: false, status: nothing, findings: "" }
-integrate: { ran: true, passed: true, log: "/i.log" }
-snapshot: { sha: abc999, clean: true, problems: "" }
-reuse: { hit: false, saved: "", note: "", fingerprint: "f1" }
-requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
-verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated.", fingerprint: "f1" }
+check__requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
+check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
+check__place: { moved: false, status: nothing, findings: "" }
+checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
+head: { sha: abc999 }
 ship__publish: { status: refused, pr_urls: [], single_fallback: false, note: "The pre-push hook refused the push." }
-ship__evidence: { attached: 0, error: "" }
-ship__once: { first: true }
-ship__compound: { changed: false, files: [] }
-ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
 ship__result: { status: refused, pr_urls: [], moved: false, problem: "/a/ship/refusal-1.md", note: "The pre-push hook refused the push.", residuals: "" }
-apply: { finished: true }
+delivered: { done: true, fix: "", outcome: not-published }
 check__open-remarks: { updated: 0, failed: [] }
 check__report: { summary: "Not published: the pre-push hook still refused." }
-check__qa-ran: { ran: false }
 check__result: { status: not-published, pr_urls: [], remarks: 0, reason: "A gate of the repository refused the push again after 2 fixes.", summary: "Not published: the pre-push hook still refused." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
 finish: { outcome: not-published, pr_urls: [], document: "", summary: "A gate of the repository refused the push again after 2 fixes." }
@@ -43,6 +31,6 @@ on-workflow-completed: { status: skipped }
 fixture:
   expect: completed
   authored: not-published
-  reached: [verdict, ship__publish, ship__result, apply, check__report, finish]
+  reached: [checks, ship__publish, ship__result, delivered, check__report, finish]
   inputs:
     task: Fix the rounding of the split total

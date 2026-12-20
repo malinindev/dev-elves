@@ -1,32 +1,25 @@
 # A small bug from scratch to a pull request, with no remark. A dry run plays one iteration of a
-# loop: the build implements its unit, and the final check validates the change, accepts it and
-# delivers it.
+# loop: the plan review is clean at once, the build builds the pull request, and the check finds
+# nothing to fix, passes the final checks and delivers.
 preflight: { ready: true }
 start: { base: abc123, task: "Fix the rounding", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: false }
-research__saved: { adopted: false, reuse: false, research: "" }
-research__research: { kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
-research__result: { adopted: false, kind: bug, size: small, ui: false, enough: true, missing: "", summary: "stub" }
-plan__context: { size: small }
-plan__plan-small: { status: planned, reason: "" }
-plan__planned: { status: planned, reason: "" }
-plan__review-state: { clean: true, line: "Small plan: no separate review beyond ce-plan's own document review.", notes: [] }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [], summary: "stub" }
-plan__result: { status: approved, reason: "", units: 1, stack: false, digest: "d1" }
+plan__plan: { status: planned, reason: "" }
+round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: "[]", round: 1, last: false }
+decide: { fix: false, done: true, blocking: 0 }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], mobile: false, slices: [], summary: "stub" }
+plan__result: { status: approved, reason: "", units: 1, stack: false, ui: false, digest: "d1" }
 plan__on-plan-approved: { status: skipped }
 build__init: { units: 1 }
-pick: { finished: false, phase: implement, unit: U1, title: rounding, mode: implement, attempt: 1, start: abc123, findings: "", guidance: "", can_consult: true, integration: "", task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
-implement: { status: complete, summary: "U1 done", blocker: "", spec_conflict: "", moves: [] }
-verify: { ran: true, passed: true, log: "/v.log" }
+pick: { finished: false, phase: work, units: "U1 rounding", mode: implement, attempt: 1, start: abc123, guidance: "", can_consult: true, task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
+work: { status: complete, summary: "U1 done", blocker: "", spec_conflict: "", moves: [] }
 record: { finished: true, done: 1, total: 1 }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: false }
-next: { finished: false, phase: validate, findings: "", fix_moves: "null", fixes_left: true, retried: "", integration: "", task: "", profile: comprehensive, start: "", scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
-place: { moved: false, status: nothing, findings: "" }
-integrate: { ran: true, passed: true, log: "/i.log" }
-snapshot: { sha: abc999, clean: true, problems: "" }
-reuse: { hit: false, saved: "", note: "", fingerprint: "f1" }
-requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
-verdict: { decision: accept, findings: "/a/check/findings-1.md", summary: "Validated.", fingerprint: "f1" }
+check__requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
+check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
+check__place: { moved: false, status: nothing, findings: "" }
+checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
+head: { sha: abc999 }
 ship__publish: { status: published, pr_urls: ["https://github.com/o/r/pull/1"], single_fallback: false, note: "" }
 ship__evidence: { attached: 0, error: "" }
 ship__once: { first: true }
@@ -34,10 +27,9 @@ ship__compound: { changed: false, files: [] }
 ship__refused: { refused: false }
 ship__babysit: { status: ready, residuals: "", bot_rounds: 1, critical: false }
 ship__result: { status: ready, pr_urls: ["https://github.com/o/r/pull/1"], moved: false, problem: "", note: "", residuals: "" }
-apply: { finished: true }
+delivered: { done: true, fix: "", outcome: published }
 check__open-remarks: { updated: 1, failed: [] }
 check__report: { summary: "Delivered as one pull request." }
-check__qa-ran: { ran: false }
 check__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered as one pull request." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
 finish: { outcome: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered as one pull request." }
@@ -45,6 +37,6 @@ on-workflow-completed: { status: skipped }
 fixture:
   expect: completed
   authored: pr-ready
-  reached: [plan__plan-small, implement, verify, requirements, verdict, ship__publish, ship__babysit, apply, timing, finish]
+  reached: [plan__plan, round, decide, plan__extract, work, check__requirements, check__findings, checks, ship__publish, ship__babysit, delivered, timing, finish]
   inputs:
     task: Fix the rounding of the split total

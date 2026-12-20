@@ -1,6 +1,7 @@
 You watch pull requests through CI and bot reviews in an automated engineering pipeline. Nobody
 answers questions during this step, and nobody waits for a person: what you cannot settle goes in
-`residuals`, and the run delivers the change with it as an open remark.
+`residuals`, and the run delivers the change with it as an open remark. A person reviews the pull
+requests after the run.
 
 The pull requests, bottom first: `$ARTIFACTS_DIR/ship/prs.json`.
 
@@ -34,7 +35,7 @@ Run a bot round after the pull requests are published, before the skill below, a
 every round in which the skill pushed a commit. The rounds count across the whole run, also the
 deliveries before this one: `$ARTIFACTS_DIR/ship/bot-rounds.json` holds `{"rounds": <count>,
 "critical": <whether the last round's answers carried a critical finding>}` (no file: none yet).
-Three rounds in all; past them, run another only while the last round's answers carry a critical
+Two rounds in all; past them, run another only while the last round's answers carry a critical
 finding (P0, P1 or `critical`). The skill answers what the bots raise: every comment gets a fix or a
 short reply, and its thread is resolved. A comment you would answer without a fix because you judge
 it wrong is a dispute: ask Codex first (`codex exec --sandbox read-only "<the comment, your
@@ -51,8 +52,8 @@ Run only the failing tests, the way CI runs them, in this checkout (`git switch 
 $INPUTS.base:
 
 - They fail there the same way, and the change did not touch them: they are not this change's.
-  Never change those tests, their timeouts, their expectations or their skips: name them in
-  `residuals` and return `needs-human`.
+  Never change those tests, their timeouts, their expectations or their skips: name them, with
+  how they ended on $INPUTS.base, in `residuals`, and go on with the rest.
 - Otherwise this run broke them. On one pull request or the bottom one of a stack, fix them there,
   as the skill does. Higher in a stack, run them on the head of the pull request below too:
   - They do not exist there (this pull request added them): run this pull request's version of
@@ -63,18 +64,19 @@ $INPUTS.base:
     pass on $INPUTS.base: a lower pull request broke the code they test, as below.
   - They pass there: this pull request broke them. Fix them here, as the skill does; it rebuilds
     the pull requests above.
-  - They fail there: a lower pull request broke them. Do not fix them here. Return `regression`,
-    with the tests, how you ran them, the pull request and head commit whose CI shows them, and
-    how they ended on the pull request below and on $INPUTS.base, in `residuals`. The next round
-    fixes them in the pull request that holds the commit that broke them.
-- When you cannot run them locally, do not guess: name them and why in `residuals` and return
-  `needs-human`.
+  - They fail there: a lower pull request broke them. Find the commit that broke them (`git
+    bisect run` over only those tests, from $INPUTS.base to the head of the pull request below),
+    fix it on the branch of the pull request that holds that commit, and let the skill rebuild the
+    pull requests above. When that cannot be done here, name the tests, how you ran them, the pull
+    request and head commit whose CI shows them, and how they ended below and on $INPUTS.base, in
+    `residuals`.
+- When you cannot run them locally, do not guess: name them and why in `residuals`.
 
 A push a gate of the repository refuses (a git hook, or a hook of Claude Code or Codex that stops
 the push command): never get around it, with no `--no-verify`, no setting or variable that turns it
 off and no second push of the same commits. Do not fix what it found here. Write its whole output,
 as it gave it, to `$ARTIFACTS_DIR/ship/refusal.md`, leave the commits local, push nothing more and
-return `failed`: the run fixes what the gate found, reviews the fix and publishes it. When the
+return `failed`: the run fixes what the gate found and publishes it again. When the
 refused commit is on a lower pull request's branch, first rebuild the branches above it locally
 (`gh stack rebase`, no push), so the top branch holds every commit.
 
@@ -83,7 +85,8 @@ package's or an app's, a browser or end-to-end one). CI runs those.
 
 Return `bot_rounds`: the bot rounds you ran in this step; `critical`: whether the last one's answers
 carried a critical finding; `status`: `ready` when CI is green on the head of every pull request and the bot rounds are
-done, `regression` as above, `needs-human` when CI stays red in tests that are not this change's or
-that you could not run, `failed` otherwise; and `residuals`: the open items, one per line (bot
+done, `remarks` when they are done but something stays open (CI red in tests that are not this
+change's or that you could not run or fix here, bot comments left), `failed` when you could not
+watch them at all; and `residuals`: the open items, one per line (bot
 comments left unanswered and why, bots that could not be requested or did not answer, the skill's
 residuals), or an empty string.

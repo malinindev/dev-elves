@@ -30,10 +30,9 @@ export type Move = { commit: string; into: string };
 // started. `last_done`: the unit done last. `moves`: those not placed yet.
 export type State = { units: Unit[]; loops: (Loop | null)[]; token: string; applied: string[]; last_done?: string; moves?: Move[] };
 
-// Attempts a unit gets while its checks fail, and decisions it gets when its implementer is stuck.
-// Past them the unit counts as done with an open remark: the pull request's review loop and CI
-// see the rest, and the run goes on.
-export const MAX_ATTEMPTS = 3;
+// Decisions a pull request's build gets when its implementer is stuck. Past them its units count
+// as done with an open remark: the pull request's review loop and CI see the rest, and the run
+// goes on.
 export const MAX_CONSULTS = 2;
 
 const artifacts = () => process.env.ARTIFACTS_DIR ?? '';
@@ -119,20 +118,6 @@ export function pullRequests(state: State): { scope: string; units: Unit[] }[] {
     scope: slice.name,
     units: state.units.filter(u => slice.units.includes(u.id) || (index === all.length - 1 && !named.has(u.id))),
   }));
-}
-
-/**
- * The next unit whose dependencies are done, from the lowest pull request: a unit already started
- * first, so a continued run goes on where it stopped. When dependencies form a cycle, the first
- * pending unit, so the build never waits on itself.
- */
-export function nextUnit(state: State): Unit | undefined {
-  const done = new Set(state.units.filter(u => u.status === 'done').map(u => u.id));
-  const known = new Set(state.units.map(u => u.id));
-  const order = pullRequests(state).flatMap(pr => pr.units);
-  const pending = order.filter(u => u.status === 'pending');
-  const ready = pending.filter(u => u.depends_on.every(d => done.has(d) || !known.has(d)));
-  return ready.find(u => u.start_sha) ?? ready[0] ?? pending[0];
 }
 
 /** Records a requirement change decided during implementation, in the plan and in the report. */

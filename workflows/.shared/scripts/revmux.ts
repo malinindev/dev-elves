@@ -46,10 +46,11 @@ function prepareConfig(): string {
   return dir;
 }
 
-// The review node times out after an hour (`timeout:` in each workflow), which would fail the run.
-// The rounds stop themselves before that and report the review as incomplete instead. A retry
-// starts only with the time a review takes left; the setup of a round is quick and gets a limit.
-const deadline = Date.now() + 55 * 60 * 1000;
+// The review node times out after four hours (`timeout:` in each workflow), a guard against a hang
+// revmux's own stall detection missed, which would fail the run. The rounds stop themselves before
+// that and report the review as incomplete instead. A retry starts only with the time a review
+// takes left; the setup of a round is quick and gets a limit.
+const deadline = Date.now() + 230 * 60 * 1000;
 const RETRY_MS = 10 * 60 * 1000;
 type Attempt = { dir: string; report: Report | null; error: string };
 

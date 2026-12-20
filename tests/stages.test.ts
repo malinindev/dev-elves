@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { outcomes, PACK, runScript, scratch } from './helpers.ts';
+import { fakePlaywright, outcomes, PACK, runScript, scratch } from './helpers.ts';
 
 describe('approval decision', () => {
   const answer = (iteration: number, decision: string) => ({
@@ -28,66 +28,73 @@ describe('approval decision', () => {
 });
 
 describe('plan result', () => {
-  const plan = (slices: unknown[] = [], units: unknown[] = [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U2', title: 'b', depends_on: ['U1'] }], scenarios: unknown[] = [{ id: 'AE1', title: 'shows two decimals', steps: 'Enter 100, 10, 3. See 36.67.' }]) => ({ units, scenarios, slices, summary: 's' });
-  function run(size: string, stack: string, extracted: unknown = plan(), extra: Record<string, string> = {}) {
+  const plan = (slices: unknown[] = [], units: unknown[] = [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U2', title: 'b', depends_on: ['U1'] }], scenarios: unknown[] = [{ id: 'AE1', criterion: 'R1', main: true, title: 'shows two decimals', steps: 'Enter 100, 10, 3. See 36.67.' }], mobile = false) => ({ units, scenarios, slices, mobile, summary: 's' });
+  function run(stack: string, extracted: unknown = plan()) {
     const artifacts = join(scratch(), 'artifacts');
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const inputs = { planned: JSON.stringify({ status: 'planned', reason: '' }), extracted: JSON.stringify(extracted), size, stack, ...extra };
+    const inputs = { planned: JSON.stringify({ status: 'planned', reason: '' }), extracted: JSON.stringify(extracted), stack };
     return { result: runScript('engineer-plan/scripts/result.ts', inputs, { artifacts }).output, artifacts };
   }
 
   test('writes the execution data from the plan, with no approval', () => {
-    const { result, artifacts } = run('small', 'auto');
-    expect(result).toMatchObject({ status: 'approved', units: 2, stack: false });
+    const { result, artifacts } = run('auto');
+    expect(result).toMatchObject({ status: 'approved', units: 2, stack: false, ui: true });
     expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toContain('AE1');
     expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'units.json'), 'utf8'))).toHaveLength(2);
     expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
+    expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'scenario-ids.json'), 'utf8'))).toEqual(['AE1']);
+  });
+  test('each scenario keeps the criterion it proves and whether its video is the criterion\'s; the plan says whether QA needs a phone', () => {
+    const scenarios = [{ id: 'AE1', criterion: 'R1', main: true, title: 'a', steps: 's' }, { id: 'AE2', criterion: 'R1', main: false, title: 'b', steps: 's' }];
+    const { artifacts } = run('auto', plan([], undefined, scenarios, true));
+    expect(JSON.parse(readFileSync(join(artifacts, 'qa', 'scenarios.json'), 'utf8'))).toEqual([{ id: 'AE1', criterion: 'R1', main: true, title: 'a' }, { id: 'AE2', criterion: 'R1', main: false, title: 'b' }]);
+    expect(readFileSync(join(artifacts, 'qa', 'mobile'), 'utf8')).toBe('true');
+  });
+  test('a plan with no acceptance scenario has no UI to check', () => {
+    const { result, artifacts } = run('auto', plan([], undefined, []));
+    expect(result).toMatchObject({ status: 'approved', ui: false });
+    expect(readFileSync(join(artifacts, 'qa', 'mobile'), 'utf8')).toBe('false');
   });
   test('a scenario carries the text files it adds, which QA makes into files', () => {
-    const scenarios = [{ id: 'AE2', title: 'bad line', steps: 'Import bad-line.csv. See an error.', files: [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }] }];
-    const { artifacts } = run('small', 'auto', plan([], undefined, scenarios));
+    const scenarios = [{ id: 'AE2', criterion: 'R2', main: true, title: 'bad line', steps: 'Import bad-line.csv. See an error.', files: [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }] }];
+    const { artifacts } = run('auto', plan([], undefined, scenarios));
     expect(readFileSync(join(artifacts, 'qa', 'scenarios.md'), 'utf8')).toBe('## AE2: bad line\n\nImport bad-line.csv. See an error.\n');
     expect(JSON.parse(readFileSync(join(artifacts, 'qa', 'scenario-files.json'), 'utf8'))).toEqual([{ scenario: 'AE2', name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }]);
   });
-  test('a large plan ships as a stack', () => {
-    expect(run('large', 'auto').result).toMatchObject({ stack: true });
+  test('stack=always ships every multi-unit plan as a stack, stack=never keeps one pull request', () => {
+    expect(run('always').result).toMatchObject({ stack: true });
+    expect(run('never', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }])).result).toMatchObject({ stack: false });
+    expect(run('always', plan([], [{ id: 'U1', title: 'a', depends_on: [] }])).result).toMatchObject({ stack: false });
   });
-  test('stack=never keeps one pull request', () => {
-    expect(run('large', 'never').result).toMatchObject({ stack: false });
-  });
-  test('a medium plan stacks only when the plan cut it into slices', () => {
-    expect(run('medium', 'auto').result).toMatchObject({ stack: false });
-    expect(run('medium', 'auto', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }])).result).toMatchObject({ stack: true });
+  test('with stack=auto a plan stacks only when the plan cut it into slices', () => {
+    expect(run('auto').result).toMatchObject({ stack: false });
+    const { result, artifacts } = run('auto', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]));
+    expect(result).toMatchObject({ stack: true });
+    expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'slices.json'), 'utf8'))).toEqual([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }]);
   });
   test('slices where a unit depends on a later slice give way to one layer per unit, in dependency order', () => {
     const units = [{ id: 'U1', title: 'a', depends_on: ['U2'] }, { id: 'U2', title: 'b', depends_on: [] }];
-    const { result, artifacts } = run('large', 'auto', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }], units, []));
+    const { result, artifacts } = run('auto', plan([{ name: 'a', units: ['U1'] }, { name: 'b', units: ['U2'] }], units, []));
     expect(result).toMatchObject({ stack: true });
     expect(JSON.parse(readFileSync(join(artifacts, 'plan', 'slices.json'), 'utf8'))).toEqual([{ name: 'u2', units: ['U2'] }, { name: 'u1', units: ['U1'] }]);
   });
   test('a plan that names a unit twice is blocked', () => {
-    expect(run('small', 'auto', plan([], [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U1', title: 'b', depends_on: [] }], [])).result).toMatchObject({ status: 'blocked' });
+    expect(run('auto', plan([], [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U1', title: 'b', depends_on: [] }], [])).result).toMatchObject({ status: 'blocked' });
   });
   test('a plan that names an acceptance scenario twice is blocked', () => {
-    const scenario = { id: 'AE1', title: 'a', steps: 's' };
-    expect(run('small', 'auto', plan([], [{ id: 'U1', title: 'a', depends_on: [] }], [scenario, scenario])).result).toMatchObject({ status: 'blocked' });
-  });
-  test('what the review left open is an open remark of the whole change, not a condition of the plan', () => {
-    const review = JSON.stringify({ clean: false, line: 'after round 2 these remain: M1' });
-    const { result, artifacts } = run('large', 'never', plan(), { review });
-    expect(result).toMatchObject({ status: 'approved' });
-    expect(readFileSync(join(artifacts, 'plan', 'approved-doc.md'), 'utf8')).toBe('# plan');
-    expect(readFileSync(join(artifacts, 'remarks.md'), 'utf8')).toBe('## whole change\n\n- after round 2 these remain: M1\n');
-  });
-  test('a clean review leaves no remark', () => {
-    const { artifacts } = run('large', 'never', plan(), { review: JSON.stringify({ clean: true, line: 'nothing serious' }) });
-    expect(existsSync(join(artifacts, 'remarks.md'))).toBe(false);
+    const scenario = { id: 'AE1', criterion: 'R1', main: true, title: 'a', steps: 's' };
+    expect(run('auto', plan([], [{ id: 'U1', title: 'a', depends_on: [] }], [scenario, scenario])).result).toMatchObject({ status: 'blocked' });
   });
   test('a plan the planner could not write is blocked with its reason, without execution data', () => {
     const artifacts = join(scratch(), 'artifacts');
-    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'blocked', reason: 'R3 cannot work' }), extracted: 'null', size: 'small', stack: 'auto' }, { artifacts });
-    expect(result.output).toMatchObject({ status: 'blocked', reason: 'R3 cannot work' });
+    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'blocked', reason: 'R3 cannot work' }), extracted: 'null', stack: 'auto' }, { artifacts });
+    expect(result.output).toMatchObject({ status: 'blocked', reason: 'R3 cannot work', ui: false });
     expect(existsSync(join(artifacts, 'plan', 'units.json'))).toBe(false);
+  });
+  test('a task that needs a specification first says so', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    const result = runScript('engineer-plan/scripts/result.ts', { planned: JSON.stringify({ status: 'needs-spec', reason: 'no direction' }), extracted: 'null', stack: 'auto' }, { artifacts });
+    expect(result.output).toMatchObject({ status: 'needs-spec', reason: 'no direction' });
   });
 });
 
@@ -128,122 +135,6 @@ describe('a revision a person asked for', () => {
     expect(revision).toBe(false);
     expect(line).toBe('');
     expect(existsSync(join(artifacts, 'spec.prev.md'))).toBe(false);
-  });
-});
-
-describe('plan review state', () => {
-  const reviewed = { node_id: 'plan__plan-review', state: 'completed', output: { complete: true, clean: true, blocking: 0, minor: 0, report: '/r/01/findings.md', list: '', serious: '[]', round: 1, last: false } };
-  const flawed = { ...reviewed, output: { ...reviewed.output, clean: false, blocking: 2, serious: '[{"id":"grounding-1","title":"U3 reads a missing table"}]' } };
-  const rated = (output: Record<string, unknown>) => ({ node_id: 'plan__rated', state: 'completed', output: { valid: true, demoted: '[]', findings: '/p/to-fix-1.md', ...output } });
-  const verdict = (iteration: number, output: unknown) => ({ node_id: 'plan__review-fixes.fix-verdict', state: 'completed', output, loop_group_path: [{ groupId: 'plan__review-fixes', iteration }] });
-  function state(nodes: unknown[]) {
-    const dir = scratch();
-    return runScript('engineer-plan/scripts/review-state.ts', {}, { artifacts: join(dir, 'artifacts'), env: { NODE_OUTCOMES_FILE: outcomes(dir, nodes) } }).output;
-  }
-  const serious = '[{"id":"grounding-1","title":"U3 reads a missing table"}]';
-
-  test('a small plan has no separate review', () => {
-    expect(state([])).toMatchObject({ clean: true, notes: [] });
-  });
-  test('a clean review hands its minor findings on as notes', () => {
-    const list = join(scratch(), 'findings.json');
-    writeFileSync(list, JSON.stringify([{ id: 'm-1', severity: 'minor', title: 'Name the hook', file: 'a.ts', line: 3 }]));
-    expect(state([{ ...reviewed, output: { ...reviewed.output, minor: 1, list } }])).toMatchObject({ clean: true, notes: ['Plan review: [minor] Name the hook (a.ts:3)'] });
-  });
-  test('an incomplete review is never clean', () => {
-    expect(state([{ ...reviewed, output: { ...reviewed.output, complete: false } }])).toMatchObject({ clean: false, line: expect.stringContaining('did not complete') });
-  });
-  test('findings Codex rated code-level by the plan\'s bar leave the plan clean, with no fix, and become notes', () => {
-    const demoted = JSON.stringify([{ id: 'grounding-1', title: 'U3 reads a missing table', why: 'a wrong table name' }]);
-    expect(state([flawed, rated({ open: false, fix: false, serious: '[]', demoted })])).toMatchObject({
-      clean: true,
-      line: expect.stringContaining('code-level'),
-      notes: ["Plan review, minor by the plan's severity bar: U3 reads a missing table (a wrong table name)"],
-    });
-  });
-  test('a failed rating keeps the findings open', () => {
-    expect(state([flawed])).toMatchObject({ clean: false, line: expect.stringContaining('rating failed') });
-  });
-  test('serious findings the planner fixed and Codex checked clean', () => {
-    expect(state([flawed, rated({ open: true, fix: true, serious }), verdict(1, { clean: true, done: true, report: '/p/fix-check-2.md', serious: '[]', round: 2 })])).toMatchObject({ clean: true, line: expect.stringContaining('the planner fixed them') });
-  });
-  test('what stays open after the last round is named', () => {
-    const last = verdict(2, { clean: false, done: true, report: '/p/fix-check-3.md', serious: '[{"id":"C3-1","title":"U4 drops the index"}]', round: 3 });
-    expect(state([flawed, rated({ open: true, fix: true, serious }), verdict(1, { clean: false, done: false, report: '', serious: '[]', round: 2 }), last])).toMatchObject({ clean: false, line: expect.stringContaining('C3-1: U4 drops the index') });
-  });
-  test('serious findings with no fix round allowed stay open', () => {
-    expect(state([flawed, rated({ open: true, fix: false, serious })])).toMatchObject({ clean: false, line: expect.stringContaining('grounding-1: U3 reads a missing table') });
-  });
-});
-
-describe('the check of Codex\'s rating of the plan review', () => {
-  const original = JSON.stringify([{ id: 'g-1', title: 'U3 reads a missing table' }, { id: 'a-2', title: 'No rollback' }]);
-  function rated(rate: unknown, rounds = '5') {
-    const artifacts = join(scratch(), 'artifacts');
-    const output = runScript('engineer-plan/scripts/rated.ts', { serious: original, report: '/r/01/findings.md', rate: JSON.stringify(rate), review_rounds: rounds }, { artifacts }).output;
-    return { output, findings: readFileSync(String(output?.findings), 'utf8') };
-  }
-  test('the planner gets only the findings that stay serious as ones to fix', () => {
-    const { output, findings } = rated({ serious: [{ id: 'g-1', title: 'U3 reads a missing table' }], demoted: [{ id: 'a-2', why: 'code-level' }], open: true });
-    expect(output).toMatchObject({ valid: true, open: true, fix: true, serious: JSON.stringify([{ id: 'g-1', title: 'U3 reads a missing table' }]) });
-    expect(findings).toContain('stay critical or major by the plan\'s severity bar:\n- g-1: U3 reads a missing table\n');
-    expect(findings).toContain('- a-2: No rollback (demoted: code-level)');
-  });
-  test('a rating that leaves a finding out demotes none', () => {
-    expect(rated({ serious: [], demoted: [{ id: 'a-2', why: 'x' }], open: false }).output).toMatchObject({ valid: false, open: true, serious: original, demoted: '[]' });
-    expect(rated({ serious: [], demoted: [], open: false }).output).toMatchObject({ valid: false, open: true });
-  });
-  test('a rating that rates a finding twice or names an unknown one demotes none', () => {
-    expect(rated({ serious: [{ id: 'g-1', title: '' }], demoted: [{ id: 'g-1', why: 'x' }, { id: 'a-2', why: 'x' }], open: true }).output).toMatchObject({ valid: false });
-    expect(rated({ serious: [], demoted: [{ id: 'g-1', why: 'x' }, { id: 'z-9', why: 'x' }], open: false }).output).toMatchObject({ valid: false });
-  });
-  test('with review_rounds 1 nothing is fixed', () => {
-    expect(rated({ serious: [{ id: 'g-1', title: '' }], demoted: [{ id: 'a-2', why: 'x' }], open: true }, '1').output).toMatchObject({ open: true, fix: false });
-  });
-});
-
-describe('the verdict on a check of the planner\'s fix', () => {
-  const given = JSON.stringify([{ id: 'grounding-1', title: 'U3 reads a missing table' }, { id: 'adversarial-2', title: 'No rollback' }]);
-  function verdict(check: unknown, round = 2, rounds = '3') {
-    const artifacts = join(scratch(), 'artifacts');
-    const inputs = { serious: given, round: String(round), check: JSON.stringify(check), review_rounds: rounds };
-    return { artifacts, output: runScript('engineer-plan/scripts/fix-verdict.ts', inputs, { artifacts }).output };
-  }
-
-  test('clean only when every serious finding is settled and nothing serious is new', () => {
-    const settled = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'U3 creates it' }, { id: 'adversarial-2', status: 'justified', evidence: 'feature flag' }], findings: [{ severity: 'minor', issue: 'typo', fix: 'fix it' }] };
-    expect(verdict(settled).output).toMatchObject({ clean: true, done: true, serious: '[]', minor: 1, round: 2 });
-  });
-  test('a finding the check skipped stays open, and new serious findings get IDs for the next round', () => {
-    const partial = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }], findings: [{ severity: 'major', issue: 'U5 now runs first', fix: 'reorder' }] };
-    const { output } = verdict(partial);
-    expect(output).toMatchObject({ clean: false, done: false });
-    expect(JSON.parse(String(output?.serious))).toEqual([{ id: 'adversarial-2', title: 'No rollback' }, { id: 'C2-1', title: 'U5 now runs first' }]);
-    const report = readFileSync(String(output?.report), 'utf8');
-    expect(report).toContain('OPEN adversarial-2');
-    expect(report).toContain('MAJOR C2-1: U5 now runs first');
-  });
-  test('the last round of the budget ends the loop, clean or not', () => {
-    expect(verdict({ resolved: [], findings: [] }, 3).output).toMatchObject({ clean: false, done: true });
-  });
-  test('a finding the check also called open, or settled without evidence, stays open', () => {
-    const torn = { resolved: [{ id: 'grounding-1', status: 'fixed', evidence: 'ok' }, { id: 'grounding-1', status: 'open', evidence: 'U3 still reads it' }, { id: 'adversarial-2', status: 'justified', evidence: ' ' }], findings: [] };
-    const { output } = verdict(torn);
-    expect(JSON.parse(String(output?.serious))).toEqual(JSON.parse(given));
-    expect(readFileSync(String(output?.report), 'utf8')).toContain('Still open after the fix. U3 still reads it');
-  });
-});
-
-describe('the plan before a fix', () => {
-  test('is kept once per round, so a resumed round still shows the whole fix', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    writeFileSync(join(artifacts, 'doc.md'), 'reviewed');
-    const first = runScript('engineer-plan/scripts/keep-reviewed.ts', { round: '2' }, { artifacts }).output;
-    writeFileSync(join(artifacts, 'doc.md'), 'fixed');
-    const again = runScript('engineer-plan/scripts/keep-reviewed.ts', { round: '2' }, { artifacts }).output;
-    expect(again).toEqual(first);
-    expect(readFileSync(join(artifacts, 'plan', 'before-fix-2.md'), 'utf8')).toBe('reviewed');
-    expect(String(first?.diff)).toContain(`'${join(artifacts, 'plan', 'before-fix-2.md')}' '${join(artifacts, 'doc.md')}'`);
   });
 });
 
@@ -371,6 +262,86 @@ fi
   });
 });
 
+describe('the decision after a round of a plan or validation review loop, by revmux\'s loop rules', () => {
+  const major = { id: 'g-1', severity: 'major', title: 'U3 reads a missing table', file: 'plan.md' };
+  const minor = { id: 's-1', severity: 'minor', title: 'Name the hook', file: 'a.ts', line: 3 };
+  function decide(findings: unknown[], { round = 1, previous = '', rounds = '3', complete = true } = {}) {
+    const artifacts = join(scratch(), 'artifacts');
+    const list = join(artifacts, 'findings.json');
+    writeFileSync(list, JSON.stringify(findings));
+    const blocking = findings.filter(f => ['critical', 'major'].includes((f as { severity: string }).severity)).length;
+    const reviewed = { complete, clean: blocking === 0, blocking, minor: findings.length - blocking, report: '/r/findings.md', list, serious: '[]', round, last: false };
+    const output = runScript('.shared/scripts/review-decide.ts', { label: 'Plan review', reviewed: JSON.stringify(reviewed), previous, review_rounds: rounds }, { artifacts }).output;
+    const file = join(artifacts, 'remarks.json');
+    return { output, remarks: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).map((r: { scope: string; text: string }) => `${r.scope}: ${r.text}`) : [] };
+  }
+
+  test('a round with no critical or major finding ends the loop; its minor findings are remarks of the whole change', () => {
+    expect(decide([minor])).toEqual({ output: { fix: false, done: true, blocking: 0 }, remarks: ['whole change: Plan review: [minor] Name the hook (a.ts:3)'] });
+  });
+  test('gating findings are fixed while rounds are left and they go down', () => {
+    expect(decide([major])).toEqual({ output: { fix: true, done: false, blocking: 1 }, remarks: [] });
+    expect(decide([major], { round: 2, previous: '2' })).toMatchObject({ output: { fix: true, done: false } });
+  });
+  test('gating findings that did not go down after a fix end the loop, open', () => {
+    expect(decide([major, minor], { round: 2, previous: '1' })).toEqual({
+      output: { fix: false, done: true, blocking: 1 },
+      remarks: [
+        'whole change: Plan review: [major] U3 reads a missing table (plan.md): still open after round 2: the critical and major findings did not go down after a fix',
+        'whole change: Plan review: [minor] Name the hook (a.ts:3)',
+      ],
+    });
+  });
+  test('the round cap ends the loop, never past five even when set higher', () => {
+    expect(decide([major], { round: 3, rounds: '3' })).toMatchObject({ output: { fix: false, done: true }, remarks: ['whole change: Plan review: [major] U3 reads a missing table (plan.md): still open after 3 review rounds, the cap'] });
+    expect(decide([major], { round: 5, rounds: '9' })).toMatchObject({ output: { fix: false, done: true } });
+    expect(decide([major], { round: 4, rounds: '9' })).toMatchObject({ output: { fix: true } });
+  });
+  test('a review that could not complete ends the loop with a remark, not a stop', () => {
+    expect(decide([major], { complete: false })).toEqual({
+      output: { fix: false, done: true, blocking: 1 },
+      remarks: ['whole change: Plan review (revmux) could not complete, so the run went on without a clean review: /r/findings.md'],
+    });
+  });
+});
+
+describe("Engineering's result", () => {
+  /** The finish step of a run on an item whose earlier Engineering runs ended `outcomes`. */
+  function finish(inputs: Record<string, unknown>, outcomes: string[] = []) {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    writeFileSync(join(artifacts, 'doc.md'), '# Plan');
+    const runs = [...outcomes.map((outcome, i) => ({ id: `run-0${i}`, pack: { key: 'ew', workflow: 'engineer' }, outcome })), { id: 'run-1', pack: { key: 'ew', workflow: 'engineer' }, outcome: null }];
+    const cli = join(dir, 'archon');
+    writeFileSync(cli, `#!/bin/sh\necho '${JSON.stringify({ item: { key: 'PDF-7' }, runs })}'\n`, { mode: 0o755 });
+    const values = { plan: null, check: null, timing: null, max_returns: '2', ...inputs };
+    const strings = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+    return runScript('engineer/scripts/finish.ts', strings, { artifacts, env: { ARCHON_CLI_COMMAND: JSON.stringify([cli]) } }).output;
+  }
+  const approved = { status: 'approved', reason: '' };
+  const check = (status: string, fields: Record<string, unknown> = {}) => ({ status, pr_urls: ['https://github.com/o/r/pull/1'], remarks: 0, reason: '', summary: 'Built and validated.', ...fields });
+
+  test('published pull requests end the run, with the time, tokens and cost of its steps', () => {
+    expect(finish({ plan: approved, check: check('pr-ready'), timing: { total: '32 min over 6 steps, 1.0M tokens, $2.35' } })).toEqual({
+      outcome: 'pr-ready',
+      summary: 'Built and validated.\nTime, tokens and cost: 32 min over 6 steps, 1.0M tokens, $2.35; by step in timing.md.',
+      pr_urls: ['https://github.com/o/r/pull/1'],
+      document: '# Plan',
+    });
+    expect(finish({ plan: approved, check: check('pr-with-remarks', { remarks: 3 }) })).toMatchObject({ outcome: 'pr-with-remarks', summary: expect.stringContaining('3 open remarks') });
+    expect(finish({ plan: approved, check: check('not-published', { reason: 'the gate refused it', pr_urls: [] }) })).toMatchObject({ outcome: 'not-published', summary: 'the gate refused it\nBuilt and validated.' });
+  });
+  test('a task the planner found not enough goes back to Specification, at most max_returns times', () => {
+    const needsSpec = { status: 'needs-spec', reason: 'Which totals count?' };
+    expect(finish({ plan: needsSpec }, ['needs-spec'])).toMatchObject({ outcome: 'needs-spec', summary: 'Which totals count?' });
+    expect(finish({ plan: needsSpec }, ['needs-spec', 'failed', 'needs-spec'])).toMatchObject({ outcome: 'failed', summary: 'Would go back to Specification a 3th time: Which totals count?' });
+  });
+  test('a plan that could not be made, or a check that never delivered, fails the run', () => {
+    expect(finish({ plan: { status: 'blocked', reason: 'U3 cannot work' } })).toMatchObject({ outcome: 'failed', summary: 'Planning failed: U3 cannot work' });
+    expect(finish({ plan: approved })).toMatchObject({ outcome: 'failed', summary: 'The run ended without publishing its pull requests.', pr_urls: [] });
+  });
+});
+
 describe('hooks', () => {
   function repo() {
     const dir = scratch();
@@ -460,109 +431,146 @@ describe('completion events read the stage result, not a step of the same name',
 });
 
 describe('blind QA result', () => {
-  function finish(results: unknown[], scenarios = '## AE1: a\n\nsteps\n\n## AE2: b\n\nsteps\n', screenshots = ['AE1', 'AE2'], videos = ['AE1', 'AE2']) {
+  const pass = (id: string, device = 'desktop', test = `tests/${id}.spec.ts`) => ({ id, device, status: 'pass', observed: '', test });
+  function finish(results: unknown[], { ids = ['AE1', 'AE2'], projects = 'desktop', tests = ['AE1', 'AE2'] }: { ids?: string[]; projects?: string; tests?: string[] } = {}) {
     const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
-    for (const id of screenshots) writeFileSync(join(artifacts, 'qa', `${id}.png`), 'png');
-    for (const id of videos) writeFileSync(join(artifacts, 'qa', `${id}.webm`), 'webm');
-    return runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', devices: 'desktop', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
-  }
-  test('passes when every scenario passed', () => {
-    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ passed: true });
-  });
-  test('a missing scenario is not a pass', () => {
-    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ passed: false });
-  });
-  test('a pass without a screenshot is not a pass', () => {
-    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }], undefined, ['AE1'])).toMatchObject({ passed: false });
-  });
-  test('a pass without a video is not a pass', () => {
-    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }], undefined, ['AE1', 'AE2'], ['AE1'])).toMatchObject({ passed: false });
-  });
-  test('a scenario frozen when the plan was extracted stays required after the scenario file loses it', () => {
-    const artifacts = join(scratch(), 'artifacts');
-    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    mkdirSync(join(artifacts, 'qa', 'tests', 'mobile'), { recursive: true });
     mkdirSync(join(artifacts, 'plan'), { recursive: true });
-    writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(['AE1', 'AE2']));
-    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
-    for (const file of ['AE1.png', 'AE1.webm']) writeFileSync(join(artifacts, 'qa', file), 'x');
-    const answer = JSON.stringify({ results: [{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }], summary: 's' });
-    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', devices: 'desktop', answer }, { artifacts }).output).toMatchObject({ passed: false });
+    writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(ids));
+    for (const id of tests) writeFileSync(join(artifacts, 'qa', 'tests', `${id}.spec.ts`), 'test');
+    const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects, answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
+    const recorded = () => JSON.parse(readFileSync(join(artifacts, 'qa', 'results.json'), 'utf8'));
+    return { output, recorded, report: () => readFileSync(String(output?.report), 'utf8') };
+  }
+
+  test('passes when every scenario passed, and lists each check with the test the tester recorded', () => {
+    const { output, recorded } = finish([pass('AE1'), pass('AE2')]);
+    expect(output).toMatchObject({ ran: true, passed: true, problem: '' });
+    expect(recorded()).toEqual([pass('AE1'), pass('AE2')]);
   });
-  test('with a phone, every scenario needs a pass and evidence on both devices', () => {
+  test('a missing or twice-reported scenario is a failure without a test', () => {
+    const { output, recorded } = finish([pass('AE1'), pass('AE1')]);
+    expect(output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+    expect(recorded()).toEqual([
+      { id: 'AE1', device: 'desktop', status: 'fail', observed: 'The tester reported this check more than once.', test: '' },
+      { id: 'AE2', device: 'desktop', status: 'fail', observed: 'The tester did not check it.', test: '' },
+    ]);
+  });
+  test('a check whose test file was not written keeps its status, with no test, and the report says so', () => {
+    const { output, recorded, report } = finish([pass('AE1'), pass('AE2')], { tests: ['AE1'] });
+    expect(output).toMatchObject({ passed: true });
+    expect(recorded()[1]).toMatchObject({ id: 'AE2', status: 'pass', test: '' });
+    expect(report()).toContain('**AE2 (desktop): PASS**.  (no test recorded)');
+  });
+  test('the scenarios frozen when the plan was extracted are the ones expected; a result of another is left out', () => {
+    const { output, recorded } = finish([pass('AE1'), { id: 'X', device: 'desktop', status: 'fail', observed: '', test: '' }], { ids: ['AE1'] });
+    expect(output).toMatchObject({ passed: true });
+    expect(recorded().map((r: { id: string }) => r.id)).toEqual(['AE1']);
+  });
+  test('with a phone, every scenario needs a pass on both projects', () => {
+    const projects = 'desktop,mobile';
+    expect(finish([pass('AE1')], { ids: ['AE1'], projects }).output).toMatchObject({ passed: false });
+    const both = finish([pass('AE1'), pass('AE1', 'mobile', 'tests/AE1.spec.ts')], { ids: ['AE1'], projects });
+    expect(both.output).toMatchObject({ passed: true });
+    expect(both.report()).toContain('2 of 2 checks (scenario × project) passed.');
+  });
+  test('a round in which the tester carried out no scenario is no QA result: the environment failed', () => {
+    const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account', test: '' });
+    const all = finish([blocked('AE1'), blocked('AE2')]);
+    expect(all.output).toMatchObject({ ran: false, passed: false, problem: 'environment' });
+    expect(all.report()).toContain('QA could not carry out any scenario in this environment');
+    expect(finish([blocked('AE1'), pass('AE2')]).output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+    // An answer that checked nothing, or only scenarios the plan does not have, carried out none either.
+    expect(finish([]).output).toMatchObject({ ran: false, problem: 'environment' });
+    expect(finish([blocked('AE1')]).output).toMatchObject({ ran: false, problem: 'environment' });
+    expect(finish([{ id: 'X', device: 'desktop', status: 'fail', observed: '', test: '' }]).output).toMatchObject({ ran: false, problem: 'environment' });
+  });
+  test('a start that failed, or no answer, is said in the report', () => {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
-    for (const file of ['AE1.png', 'AE1.webm', 'AE1-mobile.png', 'AE1-mobile.webm']) writeFileSync(join(artifacts, 'qa', file), 'x');
-    const finish = (results: unknown[]) => runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', devices: 'desktop,mobile', answer: JSON.stringify({ results, summary: 's' }) }, { artifacts }).output;
-    const desktop = { id: 'AE1', device: 'desktop', status: 'pass', observed: '' };
-    expect(finish([desktop])).toMatchObject({ passed: false });
-    expect(finish([desktop, { ...desktop, device: 'mobile' }])).toMatchObject({ passed: true });
-  });
-  test('an extra failed result is not a pass', () => {
-    expect(finish([{ id: 'AE1', device: 'desktop', status: 'pass', observed: '' }, { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }, { id: 'X', device: 'desktop', status: 'fail', observed: '' }])).toMatchObject({ passed: false });
-  });
-  test('a round with every scenario blocked is no QA result: the environment failed', () => {
-    const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account' });
-    const output = finish([blocked('AE1'), blocked('AE2')], undefined, [], []);
-    expect(output).toMatchObject({ ran: false, passed: false, problem: 'environment' });
-    expect(readFileSync(String(output?.report), 'utf8')).toContain('QA could not carry out any scenario in this environment');
-    expect(finish([blocked('AE1'), { id: 'AE2', device: 'desktop', status: 'pass', observed: '' }])).toMatchObject({ ran: true, passed: false, problem: 'failed' });
-    // An answer with no check at all, or only checks of no expected scenario, judged nothing either.
-    expect(finish([], undefined, [], [])).toMatchObject({ ran: false, problem: 'environment' });
-    expect(finish([{ id: 'X', device: 'desktop', status: 'fail', observed: '' }], undefined, [], [])).toMatchObject({ ran: false, problem: 'environment' });
+    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '', answer: 'null' }, { artifacts }).output;
+    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing' });
+    expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: tool-missing. playwright-mcp is not installed');
+    expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop', answer: 'null' }, { artifacts }).output).toMatchObject({ ran: false, problem: 'incomplete' });
   });
 });
 
 describe('blind QA start', () => {
-  function start(inputs: Record<string, string>, env: Record<string, string> = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles: unknown[] = []) {
+  const login = "await page.goto('/login');\nawait page.fill('#email', process.env.QA_EMAIL);\nawait page.fill('#password', process.env.QA_PASSWORD);";
+  function start(inputs: Record<string, string>, { env = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles = [], mobile, playwright = true }: { env?: Record<string, string>; scenarios?: string; scenarioFiles?: unknown[]; mobile?: boolean; playwright?: boolean } = {}) {
     const dir = scratch();
     execFileSync('git', ['init', '-q'], { cwd: dir });
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
     const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
     const artifacts = join(dir, 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    if (scenarios) writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
+    if (mobile !== undefined) writeFileSync(join(artifacts, 'qa', 'mobile'), String(mobile));
     if (scenarioFiles.length) writeFileSync(join(artifacts, 'qa', 'scenario-files.json'), JSON.stringify(scenarioFiles));
     mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
     writeFileSync(join(dir, 'fixtures', 'pdf', 'one.pdf'), 'pdf');
     const bin = join(dir, 'bin');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+    let path = `${bin}:${process.env.PATH}`;
+    if (playwright) fakePlaywright(bin);
+    else {
+      // Only bun, git and the system's own tools: no playwright-mcp.
+      for (const tool of ['bun', 'git']) symlinkSync(String(Bun.which(tool)), join(bin, tool));
+      path = `${bin}:/usr/bin:/bin`;
+    }
     const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
-    const all = { command: server, ready_path: '/', apps: '', devices: 'desktop', login: '', fixtures: '', seed: '', base, ...inputs };
-    const result = runScript('engineer-qa/scripts/start.ts', all, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, ...env } });
+    const all = { command: server, ready_path: '/', apps: '', devices: 'desktop', login_test: '', fixtures: '', seed: '', base, ...inputs };
+    const result = runScript('engineer-qa/scripts/start.ts', all, { artifacts, cwd: dir, env: { PATH: path, ...env } });
     const stop = () => runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir });
     if (result.output?.problem) stop();
     return { ...result, dir, artifacts, stop };
   }
-  test('the tester signs in by names whose values only the browser gets, and has copies of the fixture files', () => {
+  test("the tester's browser is Playwright's test MCP server; the sign-in test's secrets are in a private file only the server reads", () => {
+    const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: "p'a#ss" } });
+    expect(result.output).toMatchObject({ problem: '', projects: 'desktop', login, scenarios: '## AE1: a\n\nsteps' });
+    const qa = join(result.artifacts, 'qa');
+    expect(readFileSync(join(qa, 'tests', 'seed.spec.ts'), 'utf8')).toContain("  await page.fill('#email', process.env.QA_EMAIL);");
+    expect(readFileSync(join(qa, 'playwright.config.mjs'), 'utf8')).not.toContain("name: 'mobile'");
+    const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
+    expect(server.command).toBe('sh');
+    const [secrets, cwd, node, cli, ...rest] = server.args.slice(3);
+    expect([cwd, node, cli, ...rest]).toEqual([qa, 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
+    // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
+    expect(secrets.startsWith(result.artifacts)).toBe(false);
+    expect(statSync(secrets).mode & 0o777).toBe(0o600);
+    expect(execFileSync('sh', ['-c', 'set -a; . "$1"; printf "%s|%s" "$QA_EMAIL" "$QA_PASSWORD"', 'sh', secrets], { encoding: 'utf8' })).toBe("qa@example.com|p'a#ss");
+    expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
+    result.stop();
+    expect(existsSync(secrets)).toBe(false);
+    expect(existsSync(join(result.dir, '.ew-qa-mcp.json'))).toBe(false);
+  });
+  test('the tester has copies of the fixture files, made before the seed runs', () => {
     const seeded = join(scratch(), 'seeded');
-    const result = start({ login: 'Sign in with $QA_EMAIL and $QA_PASSWORD.', fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo "as $QA_EMAIL"` }, { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
+    const result = start({ fixtures: 'fixtures', seed: `echo seeded > "${seeded}"; echo changed > fixtures/pdf/one.pdf; echo done` });
     const files = join(result.artifacts, 'qa', 'files');
-    expect(result.output).toMatchObject({ problem: '', login: 'Sign in with QA_EMAIL and QA_PASSWORD.', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
+    expect(result.output).toMatchObject({ problem: '', fixtures: join(files, 'repo', 'fixtures', 'pdf', 'one.pdf') });
     expect(readFileSync(join(files, 'repo', 'fixtures', 'pdf', 'one.pdf'), 'utf8')).toBe('pdf');
     expect(readFileSync(seeded, 'utf8')).toBe('seeded\n');
-    expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('as <secret QA_EMAIL>\n');
-    // The secrets are outside the artifacts, where neither an upload nor a copy of the run reaches them.
-    const configDir = readFileSync(join(result.artifacts, 'qa-runtime', 'browser-config'), 'utf8').trim();
-    expect(configDir.startsWith(result.artifacts)).toBe(false);
-    const config = join(configDir, 'playwright.json');
-    expect(JSON.parse(readFileSync(config, 'utf8')).secrets).toEqual({ QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p"a#ss' });
-    expect(statSync(config).mode & 0o777).toBe(0o600);
-    expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
-    // The browser starts in the copies' folder, its only root, so the files it may upload are the copies.
-    const browser = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp.json'), 'utf8')).mcpServers.playwright;
-    expect(browser.args.slice(3)).toEqual([files, join(result.dir, 'bin', 'playwright-mcp'), '--config', config, '--ignore-roots']);
+    expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('done\n');
     result.stop();
-    expect(existsSync(configDir)).toBe(false);
   });
-  test('the stop step removes only a browser config folder of its own', () => {
+  test('a phone gets a project of its own only when the settings allow it and the plan has mobile requirements', () => {
+    const both = start({ devices: 'desktop, mobile' }, { mobile: true });
+    expect(both.output).toMatchObject({ problem: '', projects: 'desktop,mobile' });
+    expect(readFileSync(join(both.artifacts, 'qa', 'playwright.config.mjs'), 'utf8')).toContain("name: 'mobile'");
+    both.stop();
+    for (const [devices, mobile] of [['desktop', true], ['desktop,mobile', false], ['desktop,mobile', undefined]] as const) {
+      const one = start({ devices }, { mobile });
+      expect(one.output).toMatchObject({ problem: '', projects: 'desktop' });
+      one.stop();
+    }
+    expect(start({ devices: 'tablet' }).output).toMatchObject({ problem: 'not-configured', error: expect.stringContaining('tablet') });
+  });
+  test('the stop step removes only a secrets folder of its own', () => {
     const result = start({});
     const elsewhere = scratch();
     writeFileSync(join(elsewhere, 'keep'), 'x');
-    writeFileSync(join(result.artifacts, 'qa-runtime', 'browser-config'), elsewhere);
+    writeFileSync(join(result.artifacts, 'qa-runtime', 'secrets-dir'), elsewhere);
     result.stop();
     expect(existsSync(join(elsewhere, 'keep'))).toBe(true);
   });
@@ -575,15 +583,21 @@ describe('blind QA start', () => {
       { scenario: 'AE5', name: 'notes.md', content: 'second of the same name' },
       { scenario: 'AE5', name: '../../escape.md', content: 'x' },
     ];
-    const result = start({}, {}, '## AE2: bad line\n\nsteps\n', listed);
+    const result = start({}, { scenarios: '## AE2: bad line\n\nsteps\n', scenarioFiles: listed });
     const files = join(result.artifacts, 'qa', 'files', 'scenarios');
     const staged = [join(files, 'AE2', 'bad-line.csv'), join(files, 'AE2', '.csv'), join(files, 'AE5', 'notes.md')];
     expect(String(result.output?.fixtures).split('\n')).toEqual([...staged, '(left out: a second "notes.md" of AE5)', '(left out: "../../escape.md" of AE5, which is not a file name)']);
     expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);
     result.stop();
   });
-  test('a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment\'s fault', () => {
-    expect(start({ login: 'Use $QA_EMAIL.' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('QA_EMAIL') });
+  test('no scenario, or no Playwright on this machine, is said and starts nothing', () => {
+    expect(start({}, { scenarios: '' }).output).toMatchObject({ problem: 'no-scenarios' });
+    const missing = start({}, { playwright: false });
+    expect(missing.output).toMatchObject({ problem: 'tool-missing', error: expect.stringContaining('playwright-mcp') });
+    expect(existsSync(join(missing.artifacts, 'qa-runtime'))).toBe(false);
+  });
+  test("a sign-in variable the environment lacks, a missing fixture folder or a failed seed is the environment's fault", () => {
+    expect(start({ login_test: login }, { env: { QA_PASSWORD: 'x' } }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('reads QA_EMAIL,') });
     expect(start({ fixtures: 'nowhere' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('nowhere') });
     expect(start({ seed: 'echo no database >&2; exit 3' }).output).toMatchObject({ problem: 'environment', error: expect.stringContaining('no database') });
   });
@@ -715,7 +729,7 @@ describe('delivery verified against GitHub', () => {
     expect(JSON.parse(readFileSync(join(s.artifacts, 'ship', 'bot-rounds.json'), 'utf8'))).toEqual({ rounds: 3, critical: true });
   });
   test('a planned stack delivered as one pull request is a delivery problem', () => {
-    expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: the plan has 2 pull requests, 1 were published.' });
+    expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2)).toMatchObject({ status: 'remarks', problem: 'Delivery check: the plan has 2 pull requests, 1 were published.' });
   });
   test('one pull request is accepted for a stack only when GitHub refused stacks', () => {
     expect(deliver(stack([{ branch: 'a', commits: 2 }]), 2, true)).toMatchObject({ status: 'ready' });
@@ -730,7 +744,7 @@ describe('delivery verified against GitHub', () => {
     expect(deliver(draft(), 0)).toMatchObject({ status: 'ready', problem: '' });
     const kept = draft();
     writeFileSync(join(kept.gh, 'refuse-ready'), '');
-    expect(deliver(kept, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: a is a draft.' });
+    expect(deliver(kept, 0)).toMatchObject({ status: 'remarks', problem: 'Delivery check: a is a draft.' });
   });
   test('a draft is left alone when this delivery did not publish', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
@@ -779,7 +793,7 @@ describe('delivery verified against GitHub', () => {
     expect(deliver(s, 0)).toMatchObject({ status: 'failed', problem: 'Delivery check: a is closed, not open.' });
   });
   test('a layer that adds no commits is a delivery problem', () => {
-    expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: b adds no commits over the layer below.' });
+    expect(deliver(stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 0 }]), 2)).toMatchObject({ status: 'remarks', problem: 'Delivery check: b adds no commits over the layer below.' });
   });
   test('code that moved after validation is validated again, and its CI must still be green', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
@@ -793,7 +807,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace(before, git('rev-parse', 'HEAD')));
     expect(deliver(s, 0, false, before)).toMatchObject({ status: 'ready', moved: true });
     writeFileSync(file, readFileSync(file, 'utf8').replace('"COMPLETED","conclusion":"SUCCESS"', '"IN_PROGRESS","conclusion":""'));
-    expect(deliver(s, 0, false, before)).toMatchObject({ status: 'needs-human', moved: true, problem: 'Delivery check: CI is not green on a: ci.' });
+    expect(deliver(s, 0, false, before)).toMatchObject({ status: 'remarks', moved: true, problem: 'Delivery check: CI is not green on a: ci.' });
   });
   test('a learnings commit after validation is no move', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
@@ -819,25 +833,29 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(s.work, '.git', 'info', 'exclude'), '.github/\n');
     const file = join(s.gh, '1.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace(/"statusCheckRollup":\[.*\]/, '"statusCheckRollup":[]'));
-    expect(deliver(s, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: no CI result on a, though the repository has workflows.' });
+    expect(deliver(s, 0)).toMatchObject({ status: 'remarks', problem: 'Delivery check: no CI result on a, though the repository has workflows.' });
   });
   test('with a task key, every branch and title must carry it', () => {
     expect(deliver(stack([{ branch: 'feature/pdf-7-split', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'ready' });
-    expect(deliver(stack([{ branch: 'archon/task-engineer-1', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'needs-human', problem: 'Delivery check: branch archon/task-engineer-1 does not carry the task key pdf-7.' });
+    expect(deliver(stack([{ branch: 'archon/task-engineer-1', commits: 1 }]), 0, false, undefined, 'PDF-7')).toMatchObject({ status: 'remarks', problem: 'Delivery check: branch archon/task-engineer-1 does not carry the task key pdf-7.' });
   });
   test('a layer with red CI is a delivery problem', () => {
     const s = stack([{ branch: 'a', commits: 1 }]);
     const file = join(s.gh, '1.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
-    expect(deliver(s, 0)).toMatchObject({ status: 'needs-human', problem: 'Delivery check: CI is not green on a: ci.' });
+    expect(deliver(s, 0)).toMatchObject({ status: 'remarks', problem: 'Delivery check: CI is not green on a: ci.' });
   });
-  test('red CI that babysitting reports keeps its status: a lower layer broke a test, or a person must act', () => {
+  test('red CI that babysitting reported is its remark, not a delivery problem; red CI it did not report is one', () => {
     const s = stack([{ branch: 'a', commits: 1 }, { branch: 'b', commits: 1 }]);
     const file = join(s.gh, '2.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"SUCCESS"', '"FAILURE"'));
-    expect(deliver(s, 2, false, s.head, '', { status: 'regression', residuals: 'test x fails on b and on a' })).toMatchObject({ status: 'regression', residuals: 'test x fails on b and on a' });
-    expect(deliver(s, 2, false, s.head, '', { status: 'needs-human', residuals: 'test y fails on the base too' })).toMatchObject({ status: 'needs-human' });
-    expect(deliver(s, 2, false, s.head, '', { status: 'ready', residuals: '' })).toMatchObject({ status: 'needs-human', problem: 'Delivery check: CI is not green on b: ci.' });
+    expect(deliver(s, 2, false, s.head, '', { status: 'remarks', residuals: 'test x fails on b and on a' })).toMatchObject({ status: 'remarks', problem: '', residuals: 'test x fails on b and on a' });
+    expect(deliver(s, 2, false, s.head, '', { status: 'ready', residuals: '' })).toMatchObject({ status: 'remarks', problem: 'Delivery check: CI is not green on b: ci.' });
+  });
+  test('babysitting that did not finish is a remark', () => {
+    const output = deliver(stack([{ branch: 'a', commits: 1 }]), 0, false, undefined, '', { status: 'failed', residuals: '' });
+    expect(output).toMatchObject({ status: 'remarks', problem: '' });
+    expect(String(output?.residuals)).toContain("Watching CI and the bots' reviews did not finish (failed).");
   });
   describe('lower layers are brought to the copies babysitting pushed', () => {
     // Babysitting fixed layer a on GitHub and rebuilt b over it; the local a is still the old one.
@@ -866,7 +884,7 @@ describe('delivery verified against GitHub', () => {
     test('a lower branch with commits GitHub does not have is a delivery problem', () => {
       const { s, git, head } = pushedBelow();
       git('branch', '-f', 'a', git('commit-tree', '-p', 'origin/a', '-m', 'local only', 'origin/a^{tree}'));
-      expect(deliver(s, 2, false, head)).toMatchObject({ status: 'needs-human' });
+      expect(deliver(s, 2, false, head)).toMatchObject({ status: 'remarks' });
       expect(String(deliver(s, 2, false, head)?.problem)).toContain('the local a has diverged');
     });
   });
@@ -890,24 +908,26 @@ describe('blind QA starts the apps the change touches', () => {
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
     const bin = join(dir, 'bin');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
+    fakePlaywright(bin);
+    writeFileSync(join(artifacts, 'qa', 'mobile'), 'true');
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
-    const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, devices, base }, { artifacts, cwd: dir, env }).output;
+    const started = runScript('engineer-qa/scripts/start.ts', { command: '', ready_path: '/', apps: qaApps, devices, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output;
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
-    return started;
+    const saved = join(artifacts, 'qa', 'apps.json');
+    return { ...started, names: existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).map((app: { name: string }) => app.name) : [] };
   }
 
   test('only the app whose files changed', () => {
     const started = qaStart('apps/shop/page.js', apps);
-    expect(started).toMatchObject({ problem: '' });
-    expect(String(started?.apps)).toMatch(/^shop: http:\/\/localhost:\d+$/);
+    expect(started).toMatchObject({ problem: '', names: ['shop'] });
+    expect(String(started.apps)).toMatch(/^http:\/\/localhost:\d+$/);
   });
   test('every app when the change is in shared code', () => {
     const started = qaStart('packages/ui/button.js', apps);
     expect(String(started?.apps).split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);
   });
   test('a phone gets its own browser', () => {
-    expect(qaStart('apps/shop/page.js', apps, 'desktop, mobile')).toMatchObject({ problem: '', devices: 'desktop,mobile' });
+    expect(qaStart('apps/shop/page.js', apps, 'desktop, mobile')).toMatchObject({ problem: '', projects: 'desktop,mobile' });
     expect(qaStart('apps/shop/page.js', apps, 'tablet')).toMatchObject({ problem: 'not-configured' });
   });
   test("an app starts in the run's environment: a login profile puts no other program first", () => {
@@ -979,34 +999,36 @@ describe('MCP servers of the agent steps', () => {
 });
 
 describe('time and cost of a run', () => {
-  test('one row per step from the run log, a loop step summed over its runs, unpriced steps named', () => {
+  test('one row per step from the run log, a loop step summed over its runs, its tokens added up, unpriced steps named', () => {
     const workspace = scratch();
     const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');
     mkdirSync(join(workspace, 'logs'), { recursive: true });
     mkdirSync(artifacts, { recursive: true });
     writeFileSync(join(artifacts, 'report.md'), '# Report\n');
-    const done = (path: string, ms: number, kind: string, costUsd: unknown) => JSON.stringify({ type: 'node_complete', duration_ms: ms, execution: { path, node: { kind }, spend: { costUsd } } });
+    const provider = (value: Record<string, number>) => ({ source: 'provider', value });
+    const done = (path: string, ms: number, kind: string, costUsd: unknown, tokens?: unknown) => JSON.stringify({ type: 'node_complete', duration_ms: ms, execution: { path, node: { kind }, spend: { costUsd, tokens } } });
     writeFileSync(join(workspace, 'logs', 'run-1.jsonl'), [
       JSON.stringify({ type: 'node_start', execution: { path: 'plan__plan-large' } }),
-      done('plan__plan-large', 600_000, 'agent', { source: 'provider', value: 1.5 }),
-      done('build__units.implement', 120_000, 'agent', { source: 'provider', value: 0.5 }),
-      done('build__units.implement', 180_000, 'agent', { source: 'provider', value: 0.25 }),
+      done('plan__plan-large', 600_000, 'agent', { source: 'provider', value: 1.5 }, provider({ input: 900_000, output: 100_000, cacheRead: 600_000 })),
+      done('build__units.implement', 120_000, 'agent', { source: 'provider', value: 0.5 }, provider({ input: 2000, output: 500 })),
+      done('build__units.implement', 180_000, 'agent', { source: 'provider', value: 0.25 }, provider({ input: 1000, output: 500, cacheRead: 1500 })),
       done('build__units.review', 900_000, 'exec', { source: 'unavailable', reason: 'not_applicable' }),
-      done('check__rounds.requirements', 30_000, 'agent', { source: 'unavailable', reason: 'unsupported' }),
-      done('build__units', 2_000_000, 'loop_group', { source: 'provider', value: 9 }),
-      JSON.stringify({ type: 'node_error', duration_ms: null, ts: '2026-12-19T10:01:00.000Z', execution: { path: 'check__rounds.fix-findings', node: { kind: 'agent' }, attempt: { startedAt: '2026-12-19T10:00:00.000Z' }, spend: { costUsd: { source: 'provider', value: 0.1 } } } }),
+      done('check__rounds.requirements', 30_000, 'agent', { source: 'unavailable', reason: 'unsupported' }, { source: 'unavailable', reason: 'unsupported' }),
+      done('build__units', 2_000_000, 'loop_group', { source: 'provider', value: 9 }, provider({ input: 5_000_000, output: 0 })),
+      JSON.stringify({ type: 'node_error', duration_ms: null, ts: '2026-12-19T10:01:00.000Z', execution: { path: 'check__rounds.fix-findings', node: { kind: 'agent' }, attempt: { startedAt: '2026-12-19T10:00:00.000Z' }, spend: { costUsd: { source: 'provider', value: 0.1 }, tokens: provider({ input: 300, output: 200 }) } } }),
       '{"type":"node_complete", cut short',
     ].join('\n'));
     const output = runScript('.shared/scripts/timing.ts', {}, { artifacts, env: { PATH: `${join(workspace, 'none')}:${process.env.PATH}` } }).output;
-    expect(output).toMatchObject({ total: '32 min over 6 steps, $2.35 + not reported' });
+    expect(output).toMatchObject({ total: '32 min over 6 steps, 1.0M (602k cached) tokens, $2.35 + not reported' });
     const table = readFileSync(join(artifacts, 'timing.md'), 'utf8');
-    expect(table).toContain('| plan__plan-large | 1 | 10 min | $1.50 |');
-    expect(table).toContain('| build__units.implement | 2 | 5 min | $0.75 |');
-    expect(table).toContain('| build__units.review | 1 | 15 min | — |');
-    expect(table).toContain('| check__rounds.requirements | 1 | 30 s | not reported |');
+    expect(table).toContain('| plan__plan-large | 1 | 10 min | 1.0M (600k cached) | $1.50 |');
+    expect(table).toContain('| build__units.implement | 2 | 5 min | 4k (2k cached) | $0.75 |');
+    expect(table).toContain('| build__units.review | 1 | 15 min | — | — |');
+    expect(table).toContain('| check__rounds.requirements | 1 | 30 s | — | not reported |');
     expect(table).not.toContain('| build__units |');
-    expect(table).toContain('| check__rounds.fix-findings | 1 (1 failed) | 1 min | $0.10 |');
-    expect(readFileSync(join(artifacts, 'report.md'), 'utf8')).toContain('## Time and cost by step');
+    expect(table).toContain('| check__rounds.fix-findings | 1 (1 failed) | 1 min | 500 | $0.10 |');
+    expect(table).toContain('| **Total** | 6 | 32 min | 1.0M (602k cached) | $2.35 + not reported |');
+    expect(readFileSync(join(artifacts, 'report.md'), 'utf8')).toContain('## Time, tokens and cost by step');
   });
   test('a run with no log says so instead of a table', () => {
     const workspace = scratch();

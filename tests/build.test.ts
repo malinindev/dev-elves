@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runScript, scratch, writeJson } from './helpers.ts';
 
-type Loop = { key: string; scope: string; start: string; phase: string; round: number; profile: string; confirming: boolean; checks: string; fix_failures: number; outcome?: string };
+type Loop = { key: string; scope: string; start: string; phase: string; round: number; profile: string; confirming: boolean; checks: string; fix_failures: number; consults?: number; outcome?: string };
 type State = {
   units: { id: string; status: string; attempts: number; consults: number; mode: string; findings: string; guidance: string; start_sha: string | null }[];
   loops: (Loop | null)[];
@@ -32,9 +32,9 @@ const commit = (artifacts: string, name: string) => {
 };
 const state = (artifacts: string) => JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as State;
 const remarks = (artifacts: string) => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8')) as { scope: string; text: string }[]) : []);
-const pick = (artifacts: string, integration = '') => runScript('engineer-build/scripts/pick.ts', { integration_command: integration }, { artifacts, cwd: join(artifacts, '..') }).output;
-function record(artifacts: string, phase: string, results: Record<string, unknown> = {}, unit = '') {
-  const inputs: Record<string, string> = { phase, unit, review_rounds: '9', implemented: 'null', consulted: 'null', fixed: 'null', checked: 'null', reviewed: 'null' };
+const pick = (artifacts: string) => runScript('engineer-build/scripts/pick.ts', {}, { artifacts, cwd: join(artifacts, '..') }).output;
+function record(artifacts: string, phase: string, results: Record<string, unknown> = {}) {
+  const inputs: Record<string, string> = { phase, review_rounds: '9', implemented: 'null', consulted: 'null', fixed: 'null', checked: 'null', reviewed: 'null' };
   for (const [name, value] of Object.entries(results)) inputs[name] = typeof value === 'string' ? value : JSON.stringify(value);
   return runScript('engineer-build/scripts/record.ts', inputs, { artifacts, cwd: join(artifacts, '..') }).output;
 }
@@ -53,12 +53,12 @@ const fix = (fields: Record<string, unknown> = {}) => ({ status: 'fixed', summar
 const major = { id: 'grounding-1', severity: 'major', title: 'Null check missing', file: 'a.ts' };
 const minor = { id: 'style-1', severity: 'minor', title: 'Long name', file: 'b.ts' };
 
-/** Builds every unit of the current pull request with passing checks. */
+/** Builds the current pull request: ce-work commits each of its units. */
 function buildUnits(artifacts: string) {
-  for (let next = pick(artifacts); next?.phase === 'implement'; next = pick(artifacts)) {
-    commit(artifacts, String(next.unit));
-    record(artifacts, 'implement', { implemented: complete, checked: passed }, String(next.unit));
-  }
+  const next = pick(artifacts);
+  expect(next).toMatchObject({ phase: 'work' });
+  for (const unit of String(next?.units).split(', ')) commit(artifacts, unit.split(' ')[0]);
+  record(artifacts, 'work', { implemented: complete });
 }
 /** Builds the units and simplifies, so the pull request's loop is at its first review round. */
 function toReview(artifacts: string) {
@@ -67,17 +67,17 @@ function toReview(artifacts: string) {
   record(artifacts, 'simplify', { checked: passed });
   return pick(artifacts);
 }
+const blocked = { status: 'blocked', summary: '', blocker: 'the API has no such field', spec_conflict: '' };
 
 describe('units', () => {
-  test('are built one at a time in dependency order, then the pull request is simplified and reviewed once', () => {
+  test("a pull request's units are built in one ce-work session, then the pull request is simplified and reviewed", () => {
     const artifacts = setup();
     const start = git(artifacts, 'rev-parse', 'HEAD');
-    expect(pick(artifacts)).toMatchObject({ finished: false, phase: 'implement', unit: 'U1', mode: 'implement', attempt: 1, start });
+    expect(pick(artifacts)).toMatchObject({ finished: false, phase: 'work', units: 'U1 (one), U2 (two)', mode: 'implement', attempt: 1, start, can_consult: true });
     commit(artifacts, 'U1');
-    expect(record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U1')).toMatchObject({ finished: false, done: 1, total: 2 });
-    expect(pick(artifacts)).toMatchObject({ phase: 'implement', unit: 'U2' });
     commit(artifacts, 'U2');
-    record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U2');
+    expect(record(artifacts, 'work', { implemented: complete })).toMatchObject({ finished: false, done: 2, total: 2 });
+    expect(state(artifacts)).toMatchObject({ last_done: 'U2' });
     expect(pick(artifacts)).toMatchObject({ phase: 'simplify', start, task: 'pr-1' });
     record(artifacts, 'simplify', { checked: passed });
     const round = pick(artifacts);
@@ -85,27 +85,20 @@ describe('units', () => {
     expect(String(round?.scope)).toContain(`git diff ${start} HEAD`);
     record(artifacts, 'review', { reviewed: review(artifacts, []) });
     expect(state(artifacts).loops[0]).toMatchObject({ phase: 'done', outcome: 'clean after 1 rounds' });
+    expect(remarks(artifacts)).toEqual([]);
     expect(pick(artifacts)).toMatchObject({ finished: true, phase: 'finished' });
     expect(record(artifacts, 'finished')).toMatchObject({ finished: true, done: 2 });
   });
 
-  test('failing checks give the unit another attempt with the log, and past the attempts the loop sees them', () => {
+  test("checks that fail after the simplification are the next fix's, and one fix is all they get", () => {
     const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      expect(pick(artifacts)).toMatchObject({ phase: 'implement', unit: 'U1', attempt });
-      commit(artifacts, `U1-${attempt}`);
-      record(artifacts, 'implement', { implemented: complete, checked: failedChecks('/checks.log') }, 'U1');
-      if (attempt < 3) expect(pick(artifacts)).toMatchObject({ mode: 'retry', findings: "The project's checks failed after this unit. Read the log: /checks.log" });
-    }
-    expect(state(artifacts).units[0].status).toBe('done');
-    expect(remarks(artifacts)).toEqual([]);
-    expect(pick(artifacts)).toMatchObject({ phase: 'simplify' });
+    buildUnits(artifacts);
+    pick(artifacts);
     record(artifacts, 'simplify', { checked: failedChecks('/still.log') });
     // A clean review does not end a loop whose checks fail: the fix gets them.
     pick(artifacts);
     record(artifacts, 'review', { reviewed: review(artifacts, []) });
     expect(pick(artifacts)).toMatchObject({ phase: 'fix', checks: '/still.log' });
-    // One fix is all failing checks get with no gating finding; then they are a remark.
     record(artifacts, 'fix', { fixed: fix({ code: 0 }), checked: failedChecks('/again.log') });
     pick(artifacts);
     record(artifacts, 'review', { reviewed: review(artifacts, []) });
@@ -113,67 +106,61 @@ describe('units', () => {
     expect(remarks(artifacts).map(r => r.text)).toEqual(["The project's checks still fail after the last change: /again.log"]);
   });
 
-  test('a unit ends in its commit: uncommitted changes get another attempt, and no change at all is a remark', () => {
+  test('changes the build left uncommitted are removed, and that is a remark; no commit at all is one too', () => {
     const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
     pick(artifacts);
-    writeFileSync(join(artifacts, '..', 'loose.txt'), 'x');
-    record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U1');
-    expect(pick(artifacts)).toMatchObject({ phase: 'implement', unit: 'U1', mode: 'retry', findings: expect.stringContaining('not committed: ?? loose.txt') });
-    rmSync(join(artifacts, '..', 'loose.txt'));
-    record(artifacts, 'implement', { implemented: { ...complete, summary: 'Already there.' }, checked: passed }, 'U1');
-    expect(state(artifacts).units[0].status).toBe('done');
-    expect(remarks(artifacts).map(r => r.text)).toEqual(['Unit U1 (one) made no commit: the implementer reported it complete with nothing to change. Already there.']);
-  });
-
-  test('changes a unit still left uncommitted after its last attempt are removed, and that is a remark', () => {
-    const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
     const loose = join(artifacts, '..', 'loose.txt');
-    for (let attempt = 0; attempt < 5 && state(artifacts).units[0].status !== 'done'; attempt += 1) {
-      pick(artifacts);
-      writeFileSync(loose, 'x');
-      record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U1');
-    }
-    expect(state(artifacts).units[0].status).toBe('done');
+    writeFileSync(loose, 'x');
+    record(artifacts, 'work', { implemented: { ...complete, summary: 'Already there.' } });
     expect(existsSync(loose)).toBe(false);
-    expect(remarks(artifacts).map(r => r.text)[0]).toBe('Unit U1 (one) left changes uncommitted after its last attempt, and they were removed: ?? loose.txt.');
+    expect(state(artifacts).units[0].status).toBe('done');
+    expect(remarks(artifacts).map(r => r.text)).toEqual([
+      'The build left changes uncommitted, and they were removed: ?? loose.txt.',
+      'The build made no commit for U1: ce-work reported them complete with nothing to change. Already there.',
+    ]);
+    expect(pick(artifacts)).toMatchObject({ phase: 'simplify' });
   });
 
-  test('a stuck implementer gets an independent decision: go on with guidance, or the unit is done with a remark', () => {
+  test('a stuck build gets an independent decision: go on with guidance, or its units are done with a remark', () => {
     const artifacts = setup([{ id: 'U1', title: 'one', depends_on: [] }]);
-    const blocked = { status: 'blocked', summary: '', blocker: 'the API has no such field', spec_conflict: '' };
     expect(pick(artifacts)).toMatchObject({ can_consult: true });
-    record(artifacts, 'implement', { implemented: blocked, consulted: { decision: 'continue', guidance: 'use the v2 field', spec_amendment: 'R2 reads v2' } }, 'U1');
-    expect(pick(artifacts)).toMatchObject({ mode: 'retry', guidance: 'use the v2 field', attempt: 2 });
+    record(artifacts, 'work', { implemented: blocked, consulted: { decision: 'continue', guidance: 'use the v2 field', spec_amendment: 'R2 reads v2' } });
+    expect(pick(artifacts)).toMatchObject({ phase: 'work', units: 'U1 (one)', mode: 'retry', guidance: 'use the v2 field', attempt: 2, can_consult: true });
     expect(readFileSync(join(artifacts, 'deviations.md'), 'utf8')).toContain('U1: R2 reads v2');
+    // Its commits stay; what it left uncommitted goes.
     commit(artifacts, 'tracked');
     writeFileSync(join(artifacts, '..', 'tracked.txt'), 'uncommitted change');
-    record(artifacts, 'implement', { implemented: blocked, consulted: { decision: 'stop', guidance: 'the field never existed', spec_amendment: '' } }, 'U1');
-    expect(state(artifacts).units[0]).toMatchObject({ status: 'done', consults: 2 });
+    record(artifacts, 'work', { implemented: blocked, consulted: { decision: 'stop', guidance: 'the field never existed', spec_amendment: '' } });
+    expect(state(artifacts).units[0]).toMatchObject({ status: 'done' });
+    expect(state(artifacts).loops[0]).toMatchObject({ consults: 2, phase: 'simplify' });
     expect(readFileSync(join(artifacts, '..', 'tracked.txt'), 'utf8')).toBe('tracked');
-    expect(remarks(artifacts)).toEqual([{ scope: 'whole change', text: 'Unit U1 (one) stopped before it was done: the API has no such field An independent reviewer decided to go on without it: the field never existed' }]);
+    expect(remarks(artifacts)).toEqual([{ scope: 'whole change', text: 'The build of U1 stopped before it was done: the API has no such field An independent reviewer decided to go on without it: the field never existed' }]);
   });
 
-  test('past the decisions a unit gets, a stuck implementer leaves a remark and the build goes on', () => {
+  test('past the decisions a pull request gets, a stuck build leaves a remark and the pull request goes on to its review', () => {
     const artifacts = setup();
+    pick(artifacts);
     const saved = state(artifacts);
-    writeJson(join(artifacts, 'build', 'state.json'), { ...saved, units: saved.units.map(u => ({ ...u, consults: 2 })) });
-    expect(pick(artifacts)).toMatchObject({ unit: 'U1', can_consult: false });
-    record(artifacts, 'implement', { implemented: { status: 'failed', summary: '', blocker: '', spec_conflict: '' } }, 'U1');
-    expect(pick(artifacts)).toMatchObject({ unit: 'U2' });
-    expect(remarks(artifacts)[0].text).toContain('No independent decision is left of the 2 a unit gets.');
+    writeJson(join(artifacts, 'build', 'state.json'), { ...saved, loops: [{ ...saved.loops[0], consults: 2 }] });
+    expect(pick(artifacts)).toMatchObject({ phase: 'work', mode: 'retry', attempt: 3, can_consult: false });
+    record(artifacts, 'work', { implemented: { status: 'failed', summary: '', blocker: '', spec_conflict: '' } });
+    expect(remarks(artifacts)[0].text).toBe('The build of U1, U2 stopped before it was done: the implementation step failed No independent decision is left of the 2 a pull request gets.');
+    expect(state(artifacts).units.map(u => u.status)).toEqual(['done', 'done']);
+    expect(pick(artifacts)).toMatchObject({ phase: 'simplify' });
   });
 
   test('a replayed iteration is applied once', () => {
     const artifacts = setup();
     pick(artifacts);
-    record(artifacts, 'implement', { implemented: complete, checked: failedChecks('/l') }, 'U1');
-    record(artifacts, 'implement', { implemented: complete, checked: failedChecks('/l') }, 'U1');
-    expect(state(artifacts).units[0].attempts).toBe(1);
+    const decided = { implemented: blocked, consulted: { decision: 'continue', guidance: 'g', spec_amendment: '' } };
+    record(artifacts, 'work', decided);
+    record(artifacts, 'work', decided);
+    expect(state(artifacts).loops[0]?.consults).toBe(1);
   });
 
   test('a dependency cycle does not stall the build', () => {
     const artifacts = setup([{ id: 'U1', title: 'a', depends_on: ['U2'] }, { id: 'U2', title: 'b', depends_on: ['U1'] }]);
-    expect(pick(artifacts)).toMatchObject({ phase: 'implement', unit: 'U1' });
+    expect(pick(artifacts)).toMatchObject({ phase: 'work', units: 'U1 (a), U2 (b)' });
   });
 
   test("the implementer's moves are kept for the final check, by full commit, the latest move of a commit winning", () => {
@@ -181,9 +168,9 @@ describe('units', () => {
     const broke = git(artifacts, 'rev-parse', 'HEAD');
     const fixCommit = commit(artifacts, 'fix');
     pick(artifacts);
-    record(artifacts, 'implement', { implemented: { ...complete, moves: [{ commit: fixCommit.slice(0, 10), into: 'nowhere' }] }, checked: failedChecks('/l') }, 'U1');
+    record(artifacts, 'work', { implemented: { ...blocked, moves: [{ commit: fixCommit.slice(0, 10), into: 'nowhere' }] }, consulted: { decision: 'continue', guidance: 'g', spec_amendment: '' } });
     pick(artifacts);
-    record(artifacts, 'implement', { implemented: { ...complete, moves: [{ commit: fixCommit.slice(0, 10), into: broke.slice(0, 10) }] }, checked: passed }, 'U1');
+    record(artifacts, 'work', { implemented: { ...complete, moves: [{ commit: fixCommit.slice(0, 10), into: broke.slice(0, 10) }] } });
     expect(state(artifacts).moves).toEqual([{ commit: fixCommit, into: broke }]);
   });
 });
@@ -349,32 +336,32 @@ describe('a stack of pull requests', () => {
   test('each pull request is built and goes through its own loop before the next one starts', () => {
     const artifacts = setup(units);
     writeJson(join(artifacts, 'plan', 'slices.json'), [{ name: 'api', units: ['U1', 'U3'] }, { name: 'ui', units: ['U2'] }]);
-    expect(pick(artifacts)).toMatchObject({ unit: 'U1' });
+    expect(pick(artifacts)).toMatchObject({ phase: 'work', units: 'U1 (U1), U3 (U3)' });
     commit(artifacts, 'U1');
-    record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U1');
-    expect(pick(artifacts)).toMatchObject({ unit: 'U3' });
     commit(artifacts, 'U3');
-    record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U3');
-    expect(pick(artifacts, 'pnpm knip')).toMatchObject({ phase: 'simplify', task: 'pr-1', integration: 'pnpm knip' });
+    record(artifacts, 'work', { implemented: complete });
+    expect(state(artifacts).units.map(u => u.status)).toEqual(['done', 'pending', 'done']);
+    expect(pick(artifacts)).toMatchObject({ phase: 'simplify', task: 'pr-1' });
     record(artifacts, 'simplify', { checked: passed });
     const round = pick(artifacts);
     expect(String(round?.goal)).toContain('Out of scope, written down for every round: the units of the pull requests above this one, U2 (U2)');
     record(artifacts, 'review', { reviewed: review(artifacts, [minor]) });
     expect(remarks(artifacts)).toEqual([{ scope: 'api', text: '[minor] Long name (b.ts)' }]);
     const upper = pick(artifacts);
-    expect(upper).toMatchObject({ phase: 'implement', unit: 'U2' });
+    expect(upper).toMatchObject({ phase: 'work', units: 'U2 (U2)', start: git(artifacts, 'rev-parse', 'HEAD') });
     commit(artifacts, 'U2');
-    record(artifacts, 'implement', { implemented: complete, checked: passed }, 'U2');
-    const second = pick(artifacts);
-    expect(second).toMatchObject({ phase: 'simplify', task: 'pr-2', start: upper?.start });
+    record(artifacts, 'work', { implemented: complete });
+    expect(pick(artifacts)).toMatchObject({ phase: 'simplify', task: 'pr-2', start: upper?.start });
     expect(state(artifacts)).toMatchObject({ last_done: 'U2' });
   });
 
-  test('a unit already started goes on first: a continued run picks up where it stopped', () => {
+  test('a build already under way goes on: a continued run retries it, its diff from where it started', () => {
     const artifacts = setup(units.slice(0, 2));
+    const started = git(artifacts, 'rev-parse', 'HEAD');
+    commit(artifacts, 'U1');
     const saved = state(artifacts);
-    writeJson(join(artifacts, 'build', 'state.json'), { ...saved, units: saved.units.map(u => (u.id === 'U2' ? { ...u, start_sha: git(artifacts, 'rev-parse', 'HEAD'), mode: 'retry' } : u)) });
-    expect(pick(artifacts)).toMatchObject({ unit: 'U2', mode: 'retry' });
+    writeJson(join(artifacts, 'build', 'state.json'), { ...saved, units: saved.units.map(u => (u.id === 'U1' ? { ...u, start_sha: started } : u)) });
+    expect(pick(artifacts)).toMatchObject({ phase: 'work', units: 'U1 (U1), U2 (U2)', mode: 'retry', start: started });
   });
 });
 
@@ -389,7 +376,7 @@ describe('a state an earlier pack wrote', () => {
     const pickNode = readFileSync(join(import.meta.dir, '..', 'workflows', 'engineer-build', 'engineer-build.yaml'), 'utf8').split('- id: pick')[1] ?? '';
     const required = /required: \[([^\]]+)\]/.exec(pickNode)?.[1].split(',').map(name => name.trim()) ?? [];
     expect(Object.keys(picked ?? {}).sort()).toEqual(required.sort());
-    expect(picked).toMatchObject({ phase: 'implement', unit: 'U2', mode: 'implement' });
+    expect(picked).toMatchObject({ phase: 'work', units: 'U2 (U2)', mode: 'implement' });
     const saved = state(artifacts);
     expect(saved.loops[0]).toMatchObject({ phase: 'done' });
     expect(saved.units[1]).toMatchObject({ status: 'pending' });

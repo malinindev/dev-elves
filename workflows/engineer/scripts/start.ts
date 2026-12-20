@@ -4,21 +4,17 @@
 // that branch names and PR titles carry. Gives the agent steps their MCP servers.
 //
 // A run started with `--adopt <run>` goes on from that run's plan instead: Archon hands over its
-// branch, and this script copies its plan, research, build, final check state and open remarks.
-// Finished work is never redone: done units stay done, a pull request whose review loop ended
-// stays reviewed, and a validation of the same code is taken. The person's note goes to the work
-// still ahead: the next unit, the review loop under way, or a fix of the final check.
+// branch, and this script copies its plan, build and open remarks. Finished work is never redone:
+// done units stay done, and a pull request whose review loop ended stays reviewed; validation and
+// delivery run again. The person's note goes to the work still ahead: the pull request being built,
+// the review loop under way, or validation's fixes.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { addMoves, exists, type Move, pullRequests, read, write } from '../../.shared/build-state.ts';
-import { checkStart, gateFindings, readCheck, recordRefusal, refusalOf, writeCheck } from '../../.shared/check-state.ts';
 import { recordRunBranch } from '../../.shared/run-branch.ts';
-import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
-import { startLoop } from '../../.shared/review-loop.ts';
-import { type Saved, savedFile } from '../../.shared/saved-validation.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const adopted = process.env.ADOPTED_RUN_DIR ?? '';
@@ -113,122 +109,28 @@ function unrecordedMoves(group: string, steps: string[], recorder: string): Move
 }
 
 /**
- * The final check of a run from a pack before 0.10.0, as this pack's state: its fixes after the
- * last code review that completed go through the review loop first, from the commit that review
- * judged (its round's snapshot), and the change is validated after. Its last whole validation of
- * the requirements and blind QA is kept for the same code.
+ * Takes over the adopted run's plan, build and open remarks, and gives the note to the work ahead.
+ * Validation and delivery run again from the start: they are one pass each, and the code may have
+ * changed since.
  */
-function adoptOldCheck() {
-  const nodes = outcomes().filter(n => n.node_id.startsWith('check__rounds.'));
-  if (!nodes.length) return;
-  const round = iterationIn('check__rounds');
-  const at = (id: string, r: number) => nodes.find(n => n.node_id === `check__rounds.${id}` && round(n) === r);
-  const done = (id: string, r: number) => (at(id, r)?.state === 'completed' ? (at(id, r)?.output ?? null) : null);
-  const rounds = [...new Set(nodes.map(round))].sort((a, b) => b - a);
-  const state = checkStart();
-  state.fixes = nodes.filter(n => n.node_id === 'check__rounds.fix' && n.state === 'completed').length;
-  // The fix of the last round that the run stopped before placing.
-  const lastFix = rounds.find(r => done('fix', r));
-  if (lastFix && !done('place', lastFix)) state.fix_moves = (done('fix', lastFix)?.moves ?? []) as Move[];
-  const reviewed = rounds.find(r => done('code-review', r)?.complete === true && typeof done('snapshot', r)?.sha === 'string');
-  // A round's fix answers the round before, whose snapshot is the commit it started on. With no
-  // completed review, every fix goes through the loop from the commit the first one started on.
-  const firstFix = [...rounds].reverse().find(r => done('fix', r));
-  const from = reviewed ?? (firstFix && typeof done('snapshot', firstFix - 1)?.sha === 'string' ? firstFix - 1 : undefined);
-  const judged = from ? String(done('snapshot', from)?.sha) : '';
-  // What the last completed review left open, when no fix after it is reviewed here, stays open.
-  const review = reviewed ? done('code-review', reviewed) : null;
-  if (review && review.clean !== true && git('rev-parse', `${judged}^{tree}`) === git('rev-parse', 'HEAD^{tree}')) {
-    addRemarks(WHOLE, [`The code review of the earlier run left critical or major findings open: ${String(review.report ?? 'see its report')}`]);
-  }
-  const carried = join(adopted, 'build', 'carried.md');
-  const text = existsSync(carried) ? readFileSync(carried, 'utf8').trim() : '';
-  if (text && !text.startsWith('No findings carried')) {
-    // One remark a finding: a section `### <ID> (<unit>): <title>` with its `- Where:` line, or a line.
-    const sections = (/^### /m.test(text) ? text.split(/^### /m) : text.split('\n')).map(section => section.trim()).filter(Boolean);
-    addRemarks(WHOLE, sections.map(section => {
-      const where = /^- Where: (.+)$/m.exec(section)?.[1];
-      return `The earlier run carried this documentation finding to the end: ${section.split('\n')[0]}${where ? ` (${where})` : ''}`;
-    }));
-  }
-  if (judged && git('rev-parse', `${judged}^{tree}`) !== git('rev-parse', 'HEAD^{tree}')) {
-    // The fixes since that review answered the findings of each round from it on.
-    const names = rounds
-      .filter(r => r >= (from ?? 0) && r < (lastFix ?? 0))
-      .sort((a, b) => a - b)
-      .map(r => String(done('round', r)?.findings ?? ''))
-      .filter(Boolean)
-      .map(file => basename(file));
-    state.findings = names.map(name => join(artifacts, 'check', name)).join(', ');
-    state.loop = startLoop(
-      `check-fixes-${state.fixes}`,
-      'whole change',
-      judged,
-      `These commits fix what the validation of the whole change found${names.length ? `, listed in ${names.map(name => `context/${name}`).join(' and ')}` : ''}. They settle those findings within the requirements and the plan in context/doc.md, and break nothing else. Judge them also by the repository rules its AGENTS.md files and rule documents set for the files they touch, and by their tests.`,
-      false,
-    );
-    state.phase = 'review';
-  }
-  writeCheck(state);
-  keepValidation(rounds, done);
-}
-
-/**
- * The latest validation of the requirements and blind QA on clean, checked code, kept for the same
- * code and documents. Only a round that recorded what it judged (its `reuse` fingerprint, from pack
- * 0.9.7 on) is kept: a fixer of a later round may have amended the documents since, so a
- * fingerprint taken now could pass the round for requirements it never checked. A round whose QA
- * recordings a later round moved aside is not kept either.
- */
-function keepValidation(rounds: number[], done: (id: string, r: number) => Record<string, unknown> | null) {
-  const ui = outcomes().some(n => n.node_id === 'check__context' && n.output?.ui === true);
-  const qaRounds = outcomes().filter(n => n.state !== 'skipped' && n.node_id.startsWith('check__rounds.qa__')).map(iterationIn('check__rounds'));
-  for (const r of rounds) {
-    const recorded = done('reuse', r)?.fingerprint;
-    const qa = done('qa__finish', r) as { ran?: boolean; problem?: string; report?: string } | null;
-    if (done('integrate', r)?.passed !== true || done('snapshot', r)?.clean !== true || !done('requirements', r)) continue;
-    if (typeof recorded !== 'string' || !recorded) continue;
-    if (qa?.ran === true && qaRounds.some(q => q > r)) continue;
-    // Blind QA that started in this round and did not finish is no validation of it.
-    if (!qa && qaRounds.includes(r)) continue;
-    // Nor is QA that could not run, or a UI change's round with no QA at all.
-    if (qa && !qaJudged(qa)) continue;
-    if (!qa && ui) continue;
-    const saved: Saved = { fingerprint: recorded, run: basename(adopted), round: r, outputs: { requirements: done('requirements', r), qa } };
-    writeFileSync(savedFile(artifacts), JSON.stringify(saved, null, 2));
-    return;
-  }
-}
-
-/**
- * Whether blind QA judged the change: not when this machine could not run it, nor when it carried
- * out no check (each blocked or not checked), which before pack 0.11 counted as failed QA. Its own
- * report is all that tells; failed QA without one is not taken either.
- */
-function qaJudged(qa: { problem?: string; report?: string }): boolean {
-  if (['tool-missing', 'app-failed', 'incomplete', 'environment'].includes(qa.problem ?? '')) return false;
-  if (qa.problem !== 'failed') return true;
-  if (!qa.report || !existsSync(qa.report)) return false;
-  const statuses = [...readFileSync(qa.report, 'utf8').matchAll(/^- \*\*[^*]+: ([A-Z ]+)\*\*/gm)].map(match => match[1]);
-  return statuses.some(status => status === 'PASS' || status === 'FAIL');
-}
-
-/** Takes over the adopted run's plan, research, build and final check, and gives the note to the work ahead. */
 function adopt(note: string) {
   // Not the earlier run's app processes: their IDs may belong to others by now.
   const own = (path: string) => basename(path) !== 'app.pids';
-  for (const name of ['doc.md', 'research.md', 'research.json', 'deviations.md', 'remarks.json', 'remarks.md', 'plan', 'qa', 'build', 'check', 'checks', 'ship', 'revmux']) {
+  for (const name of ['doc.md', 'deviations.md', 'remarks.json', 'remarks.md', 'plan', 'qa', 'build', 'ship', 'revmux']) {
     if (existsSync(join(adopted, name))) cpSync(join(adopted, name), join(artifacts, name), { recursive: true, filter: own });
   }
   // The state names files by path: they point at the copies, which stay when the earlier run's files go.
-  for (const name of ['build/state.json', 'check/state.json', 'check/saved.json', 'ship/refused.json']) {
+  for (const name of ['build/state.json']) {
     const file = join(artifacts, name);
     if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(adopted, artifacts));
   }
-  // A validation an earlier run saved is taken only if its QA judged the change.
-  const saved = savedFile(artifacts);
-  const savedQa = existsSync(saved) ? (JSON.parse(readFileSync(saved, 'utf8')) as Saved).outputs.qa : null;
-  if (savedQa && !qaJudged(savedQa)) rmSync(saved);
+  // A plan extracted before 0.12.0 has its scenarios only as text: each becomes a browser scenario
+  // whose video goes to the pull request, and the desktop alone is checked.
+  const scenarios = join(artifacts, 'qa', 'scenarios.md');
+  if (existsSync(scenarios) && !existsSync(join(artifacts, 'qa', 'scenarios.json'))) {
+    const listed = [...readFileSync(scenarios, 'utf8').matchAll(/^## ([^:\n]+):\s*(.*)$/gm)].map(m => ({ id: m[1].trim(), criterion: '', main: true, title: m[2].trim() }));
+    writeFileSync(join(artifacts, 'qa', 'scenarios.json'), JSON.stringify(listed, null, 2));
+  }
   // A published run goes on from its own branch, the one Archon hands over, brought up to GitHub's
   // copy of its top pull request's branch: delivery may have pushed fixes there.
   const prsFile = join(artifacts, 'ship', 'prs.json');
@@ -248,13 +150,10 @@ function adopt(note: string) {
     const local = sha(`refs/heads/${top}`);
     if (local && !rewritten && spawnSync('git', ['merge-base', '--is-ancestor', local, 'HEAD']).status === 0) spawnSync('git', ['update-ref', `refs/heads/${top}`, sha('HEAD'), local]);
   }
-  // A refusal a delivery step saved before the run stopped is recorded now, against the code it refused.
-  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate of the repository refused the push.');
   if (!exists()) return;
-  const stored = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as { blocked?: string; loops?: unknown };
-  const fromOldPack = !stored.loops;
+  const stored = JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as { blocked?: string };
   const state = read();
-  addMoves(state, unrecordedMoves('build__units', ['implement', 'fix'], 'record'));
+  addMoves(state, unrecordedMoves('build__units', ['implement', 'work', 'fix'], 'record'));
   // A unit an earlier pack stopped at goes on from its work, with why it stopped.
   for (const unit of state.units.filter(u => u.status === 'pending' && u.start_sha)) {
     unit.mode = 'retry';
@@ -266,42 +165,18 @@ function adopt(note: string) {
     // The build is not finished: the note goes to its next step.
     const loop = state.loops[at];
     const unit = prs[at].units.find(u => u.status === 'pending');
-    if (note && unit) unit.guidance = [unit.guidance, `A person continued the run with this note: ${note}`].filter(Boolean).join(' ');
-    else if (note && loop) loop.note = note;
+    const said = `A person continued the run with this note: ${note}`;
+    if (note && unit) unit.guidance = [unit.guidance, said].filter(Boolean).join(' ');
+    if (note && loop) {
+      loop.note = note;
+      if (loop.phase === 'work') loop.guidance = [loop.guidance, said].filter(Boolean).join(' ');
+    }
     write(state);
     return;
   }
   write(state);
-  if (fromOldPack) adoptOldCheck();
-  const check = readCheck();
-  // The person who continued the run may have fixed what kept blind QA from running: it gets its retry again.
-  check.retried = '';
-  const lost = unrecordedMoves('check__rounds', ['fix-findings', 'fix-round'], 'apply');
-  if (lost.length) check.fix_moves = [...(check.fix_moves ?? []), ...lost];
-  // A final check that failed to deliver, or that a gate kept from publishing, goes on from its last
-  // validation, with its gate fixes anew.
-  if (check.phase === 'done' && (check.outcome === 'failed' || check.outcome === 'not-published')) Object.assign(check, { phase: 'validate', outcome: '', reason: '', gate_fixes: 0 });
-  // Code a gate refused is fixed before it is validated and pushed again, also when the run
-  // stopped before it recorded the refusal.
-  const refused = check.phase === 'validate' ? refusalOf(git('rev-parse', 'HEAD^{tree}')) : '';
-  if (refused) Object.assign(check, { phase: 'fix', findings: gateFindings(refused), fix_base: '', fix_origin: 'gate', gate_fixes: 1 });
-  if (note) noteToCheck(check, note);
-  writeCheck(check);
-}
-
-/** The note of a person who continued a run whose build was finished: the review loop under way reads it, or the next fix does it. */
-function noteToCheck(check: ReturnType<typeof readCheck>, note: string) {
-  if (check.phase === 'review' && check.loop) {
-    check.loop.note = note;
-  } else if (check.phase === 'fix' && check.findings && existsSync(check.findings)) {
-    // A fix under way keeps its findings and where its commits started; the note is one more.
-    writeFileSync(check.findings, `${readFileSync(check.findings, 'utf8').trimEnd()}\n\nA person continued the run after it stopped, with this note. Do what it asks too:\n\n${note}\n`);
-  } else {
-    const file = join(artifacts, 'check', `findings-note-${Date.now()}.md`);
-    mkdirSync(join(artifacts, 'check'), { recursive: true });
-    writeFileSync(file, `A person continued the run after it stopped, with this note. Do what it asks:\n\n${note}\n`);
-    Object.assign(check, { phase: 'fix', findings: file, fix_base: '' });
-  }
+  // The build is finished: the note goes to validation, whose fixes read it.
+  if (note) writeFileSync(join(artifacts, 'note.md'), `A person continued the run after it stopped, with this note. Do what it asks too:\n\n${note}\n`);
 }
 
 const skipped = await writeStepMcp();

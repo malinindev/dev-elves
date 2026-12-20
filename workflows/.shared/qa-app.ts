@@ -1,46 +1,185 @@
-// The apps blind QA runs against, shared by the QA start and stop steps.
-import { existsSync, lstatSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
+// The apps blind QA runs against and the Playwright project its tests live in, shared by the QA
+// tester's start and stop steps and by the replays of its recorded tests. Each start runs the seed
+// (qa_seed_command) and the apps again, so every run of the tests starts from a known state; the
+// apps keep the ports of the first start, since the recorded tests name their URLs.
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
+export type App = { name: string; paths: string[]; start: string; ready: string };
+export type Running = { name: string; url: string };
+export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string };
+
 /** The QA node's MCP config, written into the checkout because Archon reads `mcp:` from there. */
 export const MCP_FILE = '.ew-qa-mcp.json';
-
-/**
- * What QA runs on rather than reports: the apps' logs and process groups, the seed's log, where the
- * browser's config is. Outside the QA folder, so the browser can upload none of it, and a continued
- * run does not take it over.
- */
+/** The tester's recorded tests, their config and results: `qa/` of the run's artifacts. */
+export const QA_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa');
+/** The text files the scenarios add, `[{ scenario, name, content }]`, as the plan gives them. */
+export const SCENARIO_FILES = 'qa/scenario-files.json';
+/** What QA runs on rather than reports: the apps' logs and process groups, the seed's log. */
 export const RUNTIME_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime');
+const PIDS_FILE = () => join(RUNTIME_DIR(), 'app.pids');
+/** The URL of each app, kept from the first start: `[{ name, url }]`. */
+const APPS_FILE = () => join(QA_DIR(), 'apps.json');
+const READY_TIMEOUT_MS = 5 * 60_000;
 
-/** One process group ID per line, one per started app. */
-export const PIDS_FILE = () => join(RUNTIME_DIR(), 'app.pids');
-
-/** Where the browser's config is: a private folder outside the artifacts, since it holds the sign-in secrets. */
-export const CONFIG_DIR_FILE = () => join(RUNTIME_DIR(), 'browser-config');
-
-/**
- * Removes the browser's config: `playwright.json` in an `ew-qa-` folder of the system's temporary
- * folder that this user owns, and that folder once empty; nothing else, nor through a link.
- */
-export const CONFIG_DIR_PREFIX = 'ew-qa-';
-export function removeBrowserConfig(dir: string) {
-  if (dirname(dir) !== tmpdir() || !basename(dir).startsWith(CONFIG_DIR_PREFIX)) return;
-  const folder = (() => { try { return lstatSync(dir); } catch { return undefined; } })();
-  if (!folder?.isDirectory() || folder.uid !== process.getuid?.()) return;
-  rmSync(join(dir, 'playwright.json'), { force: true });
-  try {
-    rmdirSync(dir);
-  } catch {
-    // already gone
-  }
+/** The Playwright package `@playwright/mcp` brings, whose test runner and test MCP server QA uses; '' when absent. */
+export function playwrightDir(): string {
+  const mcp = Bun.which('playwright-mcp');
+  if (!mcp) return '';
+  const root = dirname(realpathSync(mcp));
+  return [join(root, 'node_modules', 'playwright'), join(root, '..', '..', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) ?? '';
 }
 
+/** The configured apps, or a message saying what is wrong with qa_apps. */
+export function configuredApps(settings: Settings): App[] | string {
+  const list = settings.apps.trim();
+  if (!list) {
+    const start = settings.command.trim();
+    return start ? [{ name: 'app', paths: [], start, ready: settings.ready_path || '/' }] : [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = Bun.YAML.parse(list);
+  } catch (error) {
+    return `qa_apps is not valid YAML: ${(error as Error).message}`;
+  }
+  const valid = (a: Record<string, unknown>) =>
+    typeof a.name === 'string' && typeof a.start === 'string' && Array.isArray(a.paths) && a.paths.every(p => typeof p === 'string');
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every(a => a && typeof a === 'object' && valid(a))) {
+    return 'qa_apps must be a list of {name, paths, start, ready}';
+  }
+  return (parsed as Record<string, unknown>[]).map(a => ({
+    name: a.name as string,
+    paths: a.paths as string[],
+    start: a.start as string,
+    ready: typeof a.ready === 'string' ? a.ready : '/',
+  }));
+}
+
+/** The apps this change needs: those whose paths it touches, or all of them when it touches none. */
+function appsForChange(apps: App[], base: string): App[] {
+  const changed = execFileSync('git', ['diff', '--name-only', base, 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+  const touched = apps.filter(app => app.paths.some(path => changed.some(file => file.startsWith(path))));
+  return touched.length ? touched : apps;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function startApp(app: App, port: number, guard: string, deadline: number): Promise<{ url: string } | { error: string }> {
+  const url = `http://localhost:${port}`;
+  const logFile = join(RUNTIME_DIR(), `app-${app.name}.log`);
+  const log = openSync(logFile, 'a');
+  // Archon does not end processes a finished node left behind, so each app ends itself after two
+  // hours even when the run is cancelled before the stop.
+  const child = spawn(guard, ['--kill-after=30s', '2h', 'bash', '-c', app.start], {
+    detached: true,
+    stdio: ['ignore', log, log],
+    env: { ...process.env, PORT: String(port) },
+  });
+  child.unref();
+  appendFileSync(PIDS_FILE(), `${child.pid}\n`);
+  const ready = `${url}${app.ready}`;
+  const until = Math.min(Date.now() + READY_TIMEOUT_MS, deadline);
+  while (Date.now() < until) {
+    try {
+      if ((await fetch(ready, { signal: AbortSignal.timeout(Math.max(1000, Math.min(10_000, until - Date.now()))) })).status < 500) return { url };
+    } catch {
+      await Bun.sleep(1000);
+    }
+  }
+  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${readFileSync(logFile, 'utf8').slice(-3000)}` };
+}
+
+export type Started = { apps: Running[] } | { problem: 'not-configured' | 'tool-missing' | 'app-failed' | 'environment'; error: string };
+
+/**
+ * Runs the seed and starts the apps, each in its own process group until its ready path answers,
+ * on the ports of the first start. A failure stops what started and says whose it is.
+ */
+export async function startApps(settings: Settings, deadline: number): Promise<Started> {
+  const apps = configuredApps(settings);
+  if (typeof apps === 'string') return { problem: 'not-configured', error: apps };
+  if (apps.length === 0) return { problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' };
+  const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
+  if (!guard) return { problem: 'tool-missing', error: 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh' };
+  stopApp();
+  mkdirSync(RUNTIME_DIR(), { recursive: true });
+  mkdirSync(QA_DIR(), { recursive: true });
+  const seed = settings.seed.trim();
+  if (seed) {
+    const seeded = spawnSync(guard, ['--kill-after=30s', '5m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const log = `${seeded.stdout ?? ''}${seeded.stderr ?? ''}`;
+    writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
+    if (seeded.status !== 0) return { problem: 'environment', error: `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}` };
+  }
+  const saved = existsSync(APPS_FILE()) ? (JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[]) : [];
+  const chosen = saved.length ? apps.filter(app => saved.some(s => s.name === app.name)) : appsForChange(apps, settings.base);
+  const running: Running[] = [];
+  for (const app of chosen) {
+    const kept = saved.find(s => s.name === app.name);
+    const port = kept ? Number(new URL(kept.url).port) : await freePort();
+    const started = await startApp(app, port, guard, deadline);
+    if ('error' in started) {
+      stopApp();
+      return { problem: 'app-failed', error: started.error };
+    }
+    running.push({ name: app.name, url: started.url });
+  }
+  writeFileSync(APPS_FILE(), JSON.stringify(running, null, 2));
+  return { apps: running };
+}
+
+/** Where the sign-in variables for the tester's browser server are: a private folder outside the artifacts. */
+const SECRETS_DIR_FILE = () => join(RUNTIME_DIR(), 'secrets-dir');
+const SECRETS_PREFIX = 'ew-qa-';
+
+/**
+ * Writes the sign-in variables to a shell file the tester's browser server reads at its start, in
+ * a folder of the system's temporary folder only this user can read, and returns its path. The
+ * tester never sees the values: its sign-in test reads them as `process.env.NAME`.
+ */
+export function writeSecrets(names: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), SECRETS_PREFIX));
+  writeFileSync(SECRETS_DIR_FILE(), dir);
+  const file = join(dir, 'env');
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  writeFileSync(file, names.map(name => `export ${name}=${quote(process.env[name] ?? '')}\n`).join(''), { mode: 0o600 });
+  // Gone after two hours, as the apps are, even when the run is cancelled before the stop.
+  const timer = spawn('sh', ['-c', 'sleep 7200; rm -f "$1/env"; rmdir "$1"', 'sh', dir], { detached: true, stdio: 'ignore' });
+  timer.unref();
+  appendFileSync(PIDS_FILE(), `${timer.pid}\n`);
+  return file;
+}
+
+function removeSecrets() {
+  if (!existsSync(SECRETS_DIR_FILE())) return;
+  const dir = readFileSync(SECRETS_DIR_FILE(), 'utf8').trim();
+  rmSync(SECRETS_DIR_FILE(), { force: true });
+  // Only a folder this step made: in the temporary folder, with its prefix, owned by this user, not a link.
+  if (dirname(dir) !== tmpdir() || !basename(dir).startsWith(SECRETS_PREFIX)) return;
+  const folder = (() => { try { return lstatSync(dir); } catch { return undefined; } })();
+  if (!folder?.isDirectory() || folder.uid !== process.getuid?.()) return;
+  rmSync(join(dir, 'env'), { force: true });
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/** Stops the apps and removes the QA node's MCP config and secrets, whatever happened. */
 export function stopApp() {
   rmSync(MCP_FILE, { force: true });
-  // The browser's config holds the sign-in secrets.
-  if (existsSync(CONFIG_DIR_FILE())) removeBrowserConfig(readFileSync(CONFIG_DIR_FILE(), 'utf8').trim());
-  rmSync(CONFIG_DIR_FILE(), { force: true });
+  removeSecrets();
   if (!existsSync(PIDS_FILE())) return;
   for (const pid of readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean)) {
     try {
@@ -50,4 +189,97 @@ export function stopApp() {
     }
   }
   rmSync(PIDS_FILE(), { force: true });
+}
+
+/**
+ * Writes the Playwright project of the recorded tests into `qa/`: the config (a `desktop`
+ * project, and a `mobile` one for tests under `tests/mobile/`), the sign-in test every scenario
+ * starts with, and links to the Playwright package the tests import. Video and the output folder
+ * come from the environment of each replay.
+ */
+export function writeTestProject(apps: Running[], mobile: boolean, loginTest: string, playwright: string) {
+  const dir = QA_DIR();
+  mkdirSync(join(dir, 'tests', 'mobile'), { recursive: true });
+  mkdirSync(join(dir, 'node_modules'), { recursive: true });
+  for (const name of ['playwright', 'playwright-core']) {
+    const link = join(dir, 'node_modules', name);
+    const target = name === 'playwright' ? playwright : [join(playwright, '..', 'playwright-core'), join(playwright, 'node_modules', 'playwright-core')].find(existsSync) ?? '';
+    const present = (() => { try { return lstatSync(link); } catch { return undefined; } })();
+    if (present) rmSync(link, { recursive: true, force: true });
+    if (target) symlinkSync(target, link);
+  }
+  writeFileSync(join(dir, 'playwright.config.mjs'), `import { devices } from 'playwright/test';
+const out = process.env.EW_QA_OUT || './results';
+export default {
+  testDir: './tests',
+  outputDir: out,
+  timeout: 180000,
+  workers: 1,
+  reporter: [['json', { outputFile: out + '/report.json' }]],
+  use: {
+    baseURL: ${JSON.stringify(apps[0]?.url ?? '')},
+    headless: true,
+    permissions: ['clipboard-read', 'clipboard-write'],
+    video: process.env.EW_QA_VIDEO === 'on' ? 'on' : 'off',
+    screenshot: 'only-on-failure',
+  },
+  projects: [
+    { name: 'desktop', testIgnore: /mobile\\//, use: { ...devices['Desktop Chrome'] } },${mobile ? `
+    { name: 'mobile', testMatch: /(mobile\\/.*|seed)\\.spec\\.ts$/, use: { ...devices['Pixel 7'] } },` : ''}
+  ],
+};
+`);
+  writeFileSync(join(dir, 'tests', 'seed.spec.ts'), `import { test, expect } from 'playwright/test';
+
+test('seed', async ({ page }) => {
+${(loginTest.trim() || "await page.goto('/');").split('\n').map(line => `  ${line}`).join('\n')}
+});
+`);
+}
+
+/** The variables `process.env.NAME` the sign-in test reads, and those the environment does not set. */
+export function loginVariables(test: string, env: NodeJS.ProcessEnv = process.env): { names: string[]; missing: string[] } {
+  const names = [...new Set([...test.matchAll(/process\.env\.([A-Z_][A-Z0-9_]*)/g)].map(match => match[1]))];
+  return { names, missing: names.filter(name => !env[name]) };
+}
+
+export type TestResult = { file: string; project: string; status: 'passed' | 'failed'; error: string; video: string; screenshot: string };
+
+/**
+ * Runs recorded tests with Playwright's runner, no model: the files given, video on or off, into
+ * an output folder of their own. Returns each test's result, or the runner's error when it
+ * reported none.
+ */
+export function runTests(files: string[], video: boolean, out: string): { results: TestResult[]; error: string } {
+  if (!files.length) return { results: [], error: '' };
+  const dir = QA_DIR();
+  rmSync(join(dir, out), { recursive: true, force: true });
+  const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'playwright.config.mjs', ...files], {
+    cwd: dir,
+    encoding: 'utf8',
+    timeout: 60 * 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' },
+  });
+  const report = join(dir, out, 'report.json');
+  if (!existsSync(report)) return { results: [], error: `The Playwright runner wrote no report (exit ${run.status ?? run.signal}): ${`${run.stdout ?? ''}${run.stderr ?? ''}`.slice(-3000)}` };
+  type Spec = { file: string; tests: { projectName: string; results: { status: string; error?: { message?: string }; attachments?: { name: string; path?: string }[] }[] }[] };
+  type Suite = { specs?: Spec[]; suites?: Suite[] };
+  const specs = (suite: Suite): Spec[] => [...(suite.specs ?? []), ...(suite.suites ?? []).flatMap(specs)];
+  const parsed = JSON.parse(readFileSync(report, 'utf8')) as Suite;
+  const results = specs(parsed).flatMap(spec =>
+    spec.tests.map(test => {
+      const last = test.results.at(-1);
+      const attachment = (name: string) => last?.attachments?.find(a => a.name === name)?.path ?? '';
+      return {
+        file: `tests/${spec.file}`,
+        project: test.projectName,
+        status: last?.status === 'passed' ? ('passed' as const) : ('failed' as const),
+        error: (last?.error?.message ?? (last ? '' : 'did not run')).replace(/\u001b\[[0-9;]*m/g, '').slice(0, 2000),
+        video: attachment('video'),
+        screenshot: attachment('screenshot'),
+      };
+    }),
+  );
+  return { results, error: '' };
 }

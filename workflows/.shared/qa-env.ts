@@ -1,22 +1,9 @@
-// What blind QA needs besides the app: a way to sign in (qa_login) and files to add (qa_fixtures).
-// Shared by the QA start step and the preflight, which checks the same before a run starts.
+// The files blind QA may add (qa_fixtures). Shared by the QA start step and the preflight, which
+// checks the same before a run starts.
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
-const SECRET = /\$([A-Z_][A-Z0-9_]*)/g;
 const MAX_FIXTURES = 200;
-
-/** The sign-in text the tester reads: each `$NAME` becomes `NAME`, the name it types for that value. */
-export const loginText = (text: string) => text.replace(SECRET, '$1');
-
-/** The values of the variables the sign-in text names, and the names the environment does not set. */
-export function loginSecrets(text: string, env: NodeJS.ProcessEnv = process.env): { secrets: Record<string, string>; missing: string[] } {
-  const names = [...new Set([...text.matchAll(SECRET)].map(match => match[1]))];
-  return {
-    secrets: Object.fromEntries(names.filter(name => env[name]).map(name => [name, env[name] ?? ''])),
-    missing: names.filter(name => !env[name]),
-  };
-}
 
 /**
  * The files of the fixture folders (comma- or line-separated, inside `root`), at most 200, with

@@ -42,20 +42,15 @@ function stack(options: { twoTouchesA?: boolean; outOfOrder?: boolean } = {}) {
   const unit = (id: keyof typeof starts) => ({ id, title: id, depends_on: [], status: 'done', start_sha: starts[id], rounds: 1, checks: 0, consults: 0, mode: 'implement', findings: '', guidance: '', reviewed_sha: null, review: '', serious: [], review_failures: 0 });
   writeJson(join(artifacts, 'build', 'state.json'), { units: [unit('U1'), unit('U2'), unit('U3')], blocked: '', token: '', applied: [], carried: [], moves: [{ commit: fix, into: broke }] });
   const log = join(dir, 'checked.log');
-  const place = (inputs: { verify?: string; fixed?: unknown } = {}) =>
-    runScript(
-      'engineer-check/scripts/place.ts',
-      {
-        base,
-        fixed: JSON.stringify(inputs.fixed ?? null),
-        verify_command: inputs.verify ?? `cat a.txt b.txt >> ${log}`,
-        integration_command: '',
-      },
-      { artifacts, cwd: repo },
-    );
+  /** The placement, after a fixer's moves (`fixed`) were kept as the step after a fix keeps them. */
+  const place = (inputs: { verify?: string; fixed?: unknown } = {}) => {
+    if (inputs.fixed !== undefined) runScript('engineer-check/scripts/keep-moves.ts', { fixed: JSON.stringify(inputs.fixed) }, { artifacts, cwd: repo });
+    return runScript('engineer-check/scripts/place.ts', { base, commit_checks: inputs.verify ?? `cat a.txt b.txt >> ${log}` }, { artifacts, cwd: repo });
+  };
+  const remarks = () => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8')) as { text: string }[]).map(r => r.text) : []);
   const state = () => JSON.parse(readFileSync(join(artifacts, 'build', 'state.json'), 'utf8')) as { moves: unknown[] };
   const subjects = () => git('log', '--format=%s', `${base}..HEAD`).split('\n').reverse();
-  return { artifacts, repo, git, base, broke, two, three, fix, log, place, state, subjects };
+  return { artifacts, repo, git, base, broke, two, three, fix, log, place, state, subjects, remarks };
 }
 
 describe('fixes move to the pull request of the commit they fix', () => {
@@ -109,6 +104,7 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(s.git('symbolic-ref', '--short', 'HEAD')).toBe('work');
     expect(existsSync(join(s.artifacts, 'check', 'placing.json'))).toBe(false);
     expect(s.state().moves).toHaveLength(1);
+    expect(s.remarks()[0]).toStartWith('The fixes stay where they are, not moved to the pull requests of the commits they fix, so a pull request below may not pass alone: Pull request one fails');
   });
 
   test('a fix that does not apply at the end of its pull request changes nothing', () => {
@@ -180,14 +176,11 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(s.git('rev-parse', 'pr-one')).toBe(s.two);
   });
 
-  test("the final check's fix moves reach the placement in the shape pick hands them over", () => {
+  test("a validation fixer's moves reach the placement", () => {
     const s = stack();
-    const pending = { commit: s.fix, into: s.broke };
-    // The build left nothing pending; the move comes from the final check's fixer.
+    // The build left nothing pending; the move comes from the fixer of what validation found.
     writeJson(join(s.artifacts, 'build', 'state.json'), { ...JSON.parse(readFileSync(join(s.artifacts, 'build', 'state.json'), 'utf8')), moves: [] });
-    writeJson(join(s.artifacts, 'check', 'state.json'), { phase: 'validate', fix_moves: [pending] });
-    const picked = runScript('engineer-check/scripts/pick.ts', { check_rounds: '3', integration_command: '' }, { artifacts: s.artifacts, cwd: s.repo }).output;
-    expect(s.place({ fixed: JSON.parse(String(picked?.fix_moves)) }).output).toMatchObject({ moved: true, status: 'placed' });
+    expect(s.place({ fixed: { status: 'complete', moves: [{ commit: s.fix.slice(0, 10), into: s.broke.slice(0, 10) }] } }).output).toMatchObject({ moved: true, status: 'placed' });
     expect(s.subjects()).toEqual(['one: change a', 'three: fix what one broke in a', 'two: change b', 'three: change c']);
   });
 
@@ -234,18 +227,15 @@ describe('fixes move to the pull request of the commit they fix', () => {
     expect(layers.map(l => s.git('show', '-s', '--format=%s', l.tip))).toEqual(['two: change b', 'three: change c']);
   });
 
-  test('a move that names no earlier commit of this run stays until a fixer has been told, and is dropped unless listed again', () => {
+  test('moves of which one names no earlier commit of this run fail the placement, and are all dropped', () => {
     const s = stack();
     const head = s.git('rev-parse', 'HEAD');
     const result = s.place({ fixed: { status: 'complete', moves: [{ commit: 'deadbeef', into: s.broke }, { commit: s.two, into: s.three }] } });
     expect(result.output).toMatchObject({ moved: false, status: 'failed' });
     expect(String(result.output?.findings)).toContain('deadbeef');
     expect(s.git('rev-parse', 'HEAD')).toBe(head);
-    expect(s.state().moves).toHaveLength(3);
-    // A round without a fixer, such as the first one of a continued run, fails the same way.
-    expect(s.place().output).toMatchObject({ status: 'failed' });
-    expect(s.place({ fixed: { status: 'complete', moves: [] } }).output).toMatchObject({ status: 'placed' });
     expect(s.state().moves).toEqual([]);
+    expect(s.place().output).toMatchObject({ moved: false, status: 'nothing' });
   });
 
   test('a fix of a fix follows it to its pull request', () => {

@@ -1,7 +1,7 @@
 // The revmux "fix until clean" loop over one range of commits, by the rules of revmux's
 // references/loop.md: review, fix every gating finding, review again, until a review comes back
 // with no critical or major finding. A pull request of the build gets one loop over its diff once
-// its units are done; the final check gets one over the commits of its fixes. The rounds are
+// ce-work built it; validation gets one over the commits of its fixes. The rounds are
 // script steps (a review takes longer than an agent step may wait); this module decides between
 // them. Nothing here stops the run: what a loop leaves open becomes an open remark of its pull
 // request.
@@ -16,7 +16,10 @@ export type Loop = {
   /** The first commit before the range, and what the review is about. */
   start: string;
   goal: string;
-  phase: 'simplify' | 'review' | 'fix' | 'done';
+  phase: 'work' | 'simplify' | 'review' | 'fix' | 'done';
+  /** The build's ce-work step for the pull request: independent decisions taken when it was stuck, and the last one. */
+  consults?: number;
+  guidance?: string;
   /** Review rounds that completed. */
   round: number;
   /** The last round's report for the fixer, its findings as JSON, and the round before's findings. */
@@ -66,9 +69,9 @@ const line = (f: Finding) => `[${f.severity}] ${f.title}${f.file ? ` (${f.file}$
 /** revmux's loop stops at five rounds; the `review_rounds` setting may lower that. */
 export const roundsCap = (setting: string) => Math.min(Number(setting) || 5, 5);
 
-export function startLoop(key: string, scope: string, start: string, goal: string, simplify: boolean): Loop {
+export function startLoop(key: string, scope: string, start: string, goal: string, first: 'work' | 'review'): Loop {
   return {
-    key, scope, start, goal, phase: simplify ? 'simplify' : 'review', round: 0, report: '', list: '', previous: '', code: null,
+    key, scope, start, goal, phase: first, round: 0, report: '', list: '', previous: '', code: null,
     profile: 'comprehensive', confirming: false, checks: '', before: '', fix_failures: 0, note: '',
   };
 }
