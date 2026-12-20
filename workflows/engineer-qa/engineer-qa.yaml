@@ -82,6 +82,7 @@ nodes:
       - mcp__playwright__planner_submit_plan
       - mcp__playwright__test_debug
     mcp: { path: .ew-qa-mcp.json, optional: true }
+    # Archon holds it while a tool call is open; qa-tool-guard ends a call after 5 minutes.
     idle_timeout: 600000
     output_format:
       type: object

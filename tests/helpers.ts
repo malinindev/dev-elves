@@ -109,6 +109,9 @@ if (process.argv[2] === 'run-test-mcp-server') {
           if (denied) text(message.id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root + '/.playwright-mcp, ' + root, true);
           else { uploaded = args.paths.length; text(message.id, 'uploaded'); }
         } else if (name === 'browser_evaluate') text(message.id, '### Result\\n' + uploaded);
+        // A call that never ends, as an action on what never becomes clickable did with no action limit.
+        else if (name === 'browser_click' && args.target === 'hang') continue;
+        else if (name === 'browser_click') text(message.id, 'clicked by ' + process.pid);
         else text(message.id, 'done');
       }
     }
