@@ -3,7 +3,9 @@
 // on every project QA checks, matched by ID: a missing or duplicated check is not a pass, and a
 // pass or fail with no test file written is said. A round in which the tester carried out no
 // scenario (each blocked or left out) is no QA result: the environment failed (sign-in, files,
-// data), not the change, and `reason` says why, in the tester's words.
+// data), not the change, and `reason` says why, in the tester's words. A start that failed gives
+// none: its error holds the app's and the seed's logs, which stay in the report, out of the pull
+// requests.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
@@ -25,7 +27,7 @@ const shorten = (text: string) => (text.length > 1000 ? `${text.slice(0, 1000)}â
 
 if (problem) {
   writeFileSync(report, `# Blind QA\n\nQA did not run: ${problem}. ${input('error')}\n`);
-  emit({ ran: false, passed: false, report, problem, reason: shorten(input('error')) });
+  emit({ ran: false, passed: false, report, problem, reason: '' });
 } else if (!answer) {
   writeFileSync(report, '# Blind QA\n\nThe tester returned no answer.\n');
   emit({ ran: false, passed: false, report, problem: 'incomplete', reason: '' });

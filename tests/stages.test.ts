@@ -604,7 +604,8 @@ describe('blind QA result', () => {
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     const env = { NODE_OUTCOMES_FILE: outcomes(artifacts, [{ node_id: 'qa__qa', state: 'failed' }]) };
     const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed', projects: '' }, { artifacts, env }).output;
-    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing' });
+    // The start's error, which may end with the app's or the seed's log, stays in the report, out of the remarks.
+    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing', reason: '' });
     expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: tool-missing. playwright-mcp is not installed');
     expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop' }, { artifacts, env }).output).toMatchObject({ ran: false, problem: 'incomplete' });
   });
@@ -631,6 +632,14 @@ describe("the tester's file upload", () => {
         const refused = await uploadProblem(join(dir, 'out.pdf'), cli, join(dir, 'project2'));
         expect(refused).toContain("The tester's browser tool could not add");
         expect(refused).toContain('outside allowed roots');
+        // A server that cannot start (no node on PATH) is said, not a crash.
+        const path = process.env.PATH;
+        process.env.PATH = join(dir, 'nowhere');
+        try {
+          expect(await uploadProblem(join(checkout, 'in.pdf'), cli, join(dir, 'project3'))).toContain('the server did not start');
+        } finally {
+          process.env.PATH = path;
+        }
       } finally {
         process.chdir(here);
       }

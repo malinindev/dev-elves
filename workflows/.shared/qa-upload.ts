@@ -54,7 +54,10 @@ export async function uploadProblem(file: string, playwright: string, project: s
       else if (message.id !== undefined && waiting.has(message.id)) waiting.get(message.id)?.(message);
     }
   });
-  const exited = new Promise<Reply>(resolve => server.on('exit', code => resolve({ error: { message: `the server exited (${code})` } })));
+  const exited = new Promise<Reply>(resolve => {
+    server.on('exit', code => resolve({ error: { message: `the server exited (${code})` } }));
+    server.on('error', error => resolve({ error: { message: `the server did not start: ${error.message}` } }));
+  });
   const request = (method: string, params: object) => {
     id += 1;
     const own = id;
