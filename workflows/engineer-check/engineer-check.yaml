@@ -406,6 +406,8 @@ nodes:
           trigger_rule: all_done
           script: head
           runtime: bun
+          with:
+            base: $INPUTS.base
           output_format:
             type: object
             additionalProperties: false
@@ -432,6 +434,7 @@ nodes:
           runtime: bun
           with:
             refused: $head.output.refused
+            base: $INPUTS.base
           output_format:
             type: object
             additionalProperties: false

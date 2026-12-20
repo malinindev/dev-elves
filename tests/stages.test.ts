@@ -830,6 +830,7 @@ describe('delivery verified against GitHub', () => {
       'engineer-ship/scripts/result.ts',
       {
         checked,
+        base: 'main',
         stack: 'auto',
         task_key: taskKey,
         published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: fallback, note: '' }),
@@ -905,7 +906,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(s.artifacts, 'plan', 'slices.json'), '[]');
     const output = runScript(
       'engineer-ship/scripts/result.ts',
-      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'failed', pr_urls: [], single_fallback: false, note: 'push refused' }), babysat: 'null', evidence: 'null' },
+      { checked: s.head, base: 'main', stack: 'auto', task_key: '', published: JSON.stringify({ status: 'failed', pr_urls: [], single_fallback: false, note: 'push refused' }), babysat: 'null', evidence: 'null' },
       { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
     ).output;
     expect(output).toMatchObject({ status: 'failed' });
@@ -918,7 +919,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(join(s.artifacts, 'run-branch'), 'main');
     const output = runScript(
       'engineer-ship/scripts/result.ts',
-      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
+      { checked: s.head, base: 'main', stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
       { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
     ).output;
     const problem = String(output?.problem);
@@ -948,7 +949,7 @@ describe('delivery verified against GitHub', () => {
     expect(git('rebase', 'side').status).not.toBe(0);
     const output = runScript(
       'engineer-ship/scripts/result.ts',
-      { checked: s.head, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
+      { checked: s.head, base: 'main', stack: 'auto', task_key: '', published: JSON.stringify({ status: 'refused', pr_urls: [], single_fallback: false, note: 'pre-push hook' }), babysat: 'null', evidence: 'null' },
       { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
     ).output;
     expect(output?.status).toBe('refused');
@@ -997,7 +998,7 @@ describe('delivery verified against GitHub', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace(before, git('rev-parse', 'HEAD')));
     const output = runScript(
       'engineer-ship/scripts/result.ts',
-      { checked: before, stack: 'auto', task_key: '', published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: false, note: '' }), babysat: JSON.stringify({ status: 'ready', residuals: '' }), evidence: 'null', learnings: JSON.stringify({ files: ['docs/learning.md'] }) },
+      { checked: before, base: 'main', stack: 'auto', task_key: '', published: JSON.stringify({ status: 'published', pr_urls: s.prs.map(p => p.url), single_fallback: false, note: '' }), babysat: JSON.stringify({ status: 'ready', residuals: '' }), evidence: 'null', learnings: JSON.stringify({ files: ['docs/learning.md'] }) },
       { artifacts: s.artifacts, cwd: s.work, env: { PATH: `${s.gh}:${process.env.PATH}`, BASE_BRANCH: 'main' } },
     ).output;
     expect(output).toMatchObject({ status: 'ready', moved: false });

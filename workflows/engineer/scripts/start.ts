@@ -124,7 +124,7 @@ function adopt(note: string) {
   }
   // A refusal the earlier run saved but did not record (it stopped in between) is recorded now:
   // left as it is, it would stop this run's first delivery as a refusal of its own.
-  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate refused a push of the earlier run.');
+  if (existsSync(join(artifacts, 'ship', 'refusal.md'))) recordRefusal('A gate refused a push of the earlier run.', firstRun().base);
   // Validation and delivery run again, so only the remarks from before the earlier run's
   // validation stay (a run of a pack before 0.12.1 did not count them: all stay).
   const before = join(adopted, 'check', 'remarks-before');

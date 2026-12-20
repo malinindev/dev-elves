@@ -35,7 +35,7 @@ const finish = (outcome: 'published' | 'not-published' | 'failed', reason: strin
 
 const fixing = 'A gate of the repository refused the push; the fix of what it found did not complete.';
 if (input('refused') === 'true') {
-  const found = refusalOfHead();
+  const found = refusalOfHead(input('base'));
   if (fixesSoFar === 0) finish('failed', fixing, gateFindings(found));
   else finish('not-published', `The fix of what a gate of the repository refused left the code as a gate refused it, so it is not pushed again. What the gate found: ${found}`);
 } else if (!shipped) finish('failed', 'Delivery did not report.');

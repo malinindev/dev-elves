@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { emit } from 'archon:script';
+import { emit, input } from 'archon:script';
 import { refusalOfHead, VALIDATED_FILE } from '../../.shared/refusals.ts';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -19,4 +19,4 @@ if (!existsSync(VALIDATED_FILE())) {
   writeFileSync(VALIDATED_FILE(), sha);
 }
 const validated = readFileSync(VALIDATED_FILE(), 'utf8').trim();
-emit({ sha, validated, refused: refusalOfHead() !== '' });
+emit({ sha, validated, refused: refusalOfHead(input('base')) !== '' });
