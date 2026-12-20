@@ -2,10 +2,13 @@ name: engineer-qa
 description: |
   Building block of Engineering; not for a standalone run. Blind QA: starts the project's app
   (qa_start_command), or the apps of qa_apps the change touches, and has an agent with browser
-  tools only (Playwright MCP, no file, shell or code access) check the acceptance scenarios frozen
-  when the plan was extracted, recording a video and a screenshot per scenario. It signs in by
-  qa_login, its secrets typed by name, and adds the files of qa_fixtures through the file chooser.
-  When it could carry out no scenario, the environment failed, not the change.
+  tools only (Playwright's test MCP server, no file, shell or code access) check the acceptance
+  scenarios frozen when the plan was extracted. What the tester does is recorded as Playwright
+  code: each scenario becomes a test in the run's artifacts, which the check replays without a
+  model, to prove fixes and to record the videos. qa_login_test signs in once, without a model,
+  and every page and test starts from that saved session, so no secret reaches the tester; it
+  adds only the files of qa_fixtures and those the scenarios name. When it could carry
+  out no scenario, the environment failed, not the change.
 
 provider: claude
 
@@ -26,7 +29,7 @@ nodes:
       ready_path: $INPUTS.qa_ready_path
       apps: $INPUTS.qa_apps
       devices: $INPUTS.qa_devices
-      login: $INPUTS.qa_login
+      login_test: $INPUTS.qa_login_test
       fixtures: $INPUTS.qa_fixtures
       seed: $INPUTS.qa_seed_command
       base: $INPUTS.base
@@ -35,13 +38,13 @@ nodes:
       additionalProperties: false
       properties:
         apps: { type: string }
-        devices: { type: string }
+        projects: { type: string }
         scenarios: { type: string }
         login: { type: string }
         fixtures: { type: string }
         problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment] }
         error: { type: string }
-      required: [apps, devices, scenarios, login, fixtures, problem, error]
+      required: [apps, projects, scenarios, login, fixtures, problem, error]
 
   - id: qa
     display: { label: "Blind QA" }
@@ -51,17 +54,33 @@ nodes:
     model: ['@ew-qa', sonnet]
     settingSources: []
     allowed_tools: []
+    # What would fake the app's state or read its code, and recording outside the tests.
     denied_tools:
       - mcp__playwright__browser_run_code_unsafe
+      - mcp__playwright__browser_evaluate
       - mcp__playwright__browser_drop
+      - mcp__playwright__browser_route
+      - mcp__playwright__browser_unroute
+      - mcp__playwright__browser_network_state_set
+      - mcp__playwright__browser_set_storage_state
+      - mcp__playwright__browser_cookie_set
+      - mcp__playwright__browser_cookie_delete
+      - mcp__playwright__browser_cookie_clear
+      - mcp__playwright__browser_localstorage_set
+      - mcp__playwright__browser_localstorage_delete
+      - mcp__playwright__browser_localstorage_clear
+      - mcp__playwright__browser_sessionstorage_set
+      - mcp__playwright__browser_sessionstorage_delete
+      - mcp__playwright__browser_sessionstorage_clear
       - mcp__playwright__browser_annotate
       - mcp__playwright__browser_start_recording
       - mcp__playwright__browser_stop_recording
-      - mcp__playwright-mobile__browser_run_code_unsafe
-      - mcp__playwright-mobile__browser_drop
-      - mcp__playwright-mobile__browser_annotate
-      - mcp__playwright-mobile__browser_start_recording
-      - mcp__playwright-mobile__browser_stop_recording
+      - mcp__playwright__browser_start_video
+      - mcp__playwright__browser_stop_video
+      - mcp__playwright__planner_setup_page
+      - mcp__playwright__planner_save_plan
+      - mcp__playwright__planner_submit_plan
+      - mcp__playwright__test_debug
     mcp: { path: .ew-qa-mcp.json, optional: true }
     idle_timeout: 600000
     output_format:
@@ -78,7 +97,8 @@ nodes:
               device: { type: string, enum: [desktop, mobile] }
               status: { type: string, enum: [pass, fail, blocked] }
               observed: { type: string }
-            required: [id, device, status, observed]
+              test: { type: string }
+            required: [id, device, status, observed, test]
         summary: { type: string }
       required: [results, summary]
 
@@ -91,14 +111,14 @@ nodes:
 
   - id: finish
     display: { label: "QA report" }
-    depends_on: [stop]
+    depends_on: [qa, stop]
+    trigger_rule: all_done
     script: finish
     runtime: bun
     with:
       problem: { from: $start.output.problem, if_skipped: "" }
-      devices: { from: $start.output.devices, if_skipped: "" }
+      projects: { from: $start.output.projects, if_skipped: "" }
       error: { from: $start.output.error, if_skipped: "" }
-      answer: { from: $qa.output, if_skipped: null }
     output_format:
       type: object
       additionalProperties: false

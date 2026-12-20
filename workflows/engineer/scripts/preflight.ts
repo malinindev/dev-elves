@@ -3,14 +3,15 @@
 // exactly what to fix. Every tool is called the way the run calls it: the check commands and
 // `claude` through `bash -c`, not a login shell, which could put another `claude` first on PATH.
 // It also finds the gates a push passes (git hooks, Claude Code and Codex hooks), which the
-// settings must name once /setup-repo folded their checks into integration_command, and checks
-// that blind QA can sign in and has its files.
+// settings must name once /setup-repo folded their checks into final_checks, checks that blind QA
+// can sign in and has its files, and refuses settings that still lean on a key 0.12.0 retired.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
-import { fixtureFiles, loginSecrets } from '../../.shared/qa-env.ts';
+import { loginProblem, playwrightDir } from '../../.shared/qa-app.ts';
+import { fixtureFiles } from '../../.shared/qa-env.ts';
 
 // The check commands run side by side for this long. One still running then is stopped with all it
 // started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
@@ -138,18 +139,33 @@ export function unlistedGates(listed: string, root = '.'): string[] {
   const named = listed.split(/[,\s]+/).filter(Boolean);
   return publishGates(root)
     .filter(gate => !named.includes(gate.id))
-    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into integration_command, so the final check catches what it would refuse at the push.`);
+    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`);
 }
 
-/** What blind QA lacks to sign in and add files, one line each; nothing when QA is not set up. */
+/** What blind QA lacks to run, sign in and add files, one line each; nothing when QA is not set up. */
 export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): string[] {
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
   const problems: string[] = [];
-  const { missing } = loginSecrets(input('qa_login'), env);
-  if (missing.length) problems.push(`qa_login names ${missing.join(', ')}, which the run's environment does not set: add them to the repository's .archon/.env or ~/.archon/.env.`);
+  if (!playwrightDir()) problems.push('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh.');
+  const login = loginProblem(input('qa_login_test'), env);
+  if (login) problems.push(login);
   const folders = input('qa_fixtures').trim();
   problems.push(...fixtureFiles(folders, root).problems.map(problem => `qa_fixtures: ${problem}`));
   return problems;
+}
+
+// Keys 0.12.0 retired, each with the one that replaced it.
+const RETIRED = [
+  ['verify_command', 'commit_checks'],
+  ['integration_command', 'final_checks'],
+  ['qa_login', 'qa_login_test'],
+] as const;
+
+/** A retired key that is set while its replacement is empty: the run would silently skip what it did. */
+export function retiredKeyProblems(): string[] {
+  return RETIRED.filter(([old, replacement]) => input(old).trim() && !input(replacement).trim()).map(
+    ([old, replacement]) => `${old} is set but does nothing since 0.12.0, and ${replacement}, which replaced it, is empty: run /setup-repo, which moves it.`,
+  );
 }
 
 /** The check commands that fail, each with its output. */
@@ -159,8 +175,8 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
 }
 
 if (import.meta.main) {
-  const commands = [...new Set([input('verify_command').trim(), input('integration_command').trim()].filter(Boolean))];
-  const problems = [...(await machineProblems()), ...qaProblems()];
+  const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
+  const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems()];
   const gates = unlistedGates(input('publish_gates'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {

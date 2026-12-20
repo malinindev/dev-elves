@@ -15,12 +15,7 @@ export type Unit = {
   depends_on: string[];
   status: 'pending' | 'done';
   start_sha: string | null;
-  // Attempts whose project checks failed, and independent decisions taken for a stuck implementer.
-  attempts: number;
-  consults: number;
-  mode: 'implement' | 'retry';
-  // What the next attempt works from: the failed checks' log, and a decision or a person's note.
-  findings: string;
+  // What the next attempt works from: why an earlier run stopped here, or a person's note.
   guidance: string;
 };
 // A commit of this run that fixes what an earlier commit (`into`) broke: the final check moves it
@@ -30,10 +25,9 @@ export type Move = { commit: string; into: string };
 // started. `last_done`: the unit done last. `moves`: those not placed yet.
 export type State = { units: Unit[]; loops: (Loop | null)[]; token: string; applied: string[]; last_done?: string; moves?: Move[] };
 
-// Attempts a unit gets while its checks fail, and decisions it gets when its implementer is stuck.
-// Past them the unit counts as done with an open remark: the pull request's review loop and CI
-// see the rest, and the run goes on.
-export const MAX_ATTEMPTS = 3;
+// Decisions a pull request's build gets when its implementer is stuck. Past them its units count
+// as done with an open remark: the pull request's review loop and CI see the rest, and the run
+// goes on.
 export const MAX_CONSULTS = 2;
 
 const artifacts = () => process.env.ARTIFACTS_DIR ?? '';
@@ -41,7 +35,7 @@ const file = () => join(artifacts(), 'build', 'state.json');
 
 /** A unit's fields before its first attempt. */
 export const unitStart = (): Omit<Unit, 'id' | 'title' | 'depends_on' | 'status'> => ({
-  start_sha: null, attempts: 0, consults: 0, mode: 'implement', findings: '', guidance: '',
+  start_sha: null, guidance: '',
 });
 
 export const exists = () => existsSync(file());
@@ -56,9 +50,7 @@ type Stored = Omit<State, 'loops' | 'units'> & { loops?: (Loop | null)[]; units:
 export function read(): State {
   const stored = JSON.parse(readFileSync(file(), 'utf8')) as Stored;
   const units = stored.units.map(u => ({ ...unitStart(), ...u, status: u.status === 'done' ? 'done' : 'pending' }) as Unit);
-  const keep = ({ id, title, depends_on, status, start_sha, attempts, consults, mode, findings, guidance }: Unit): Unit => ({
-    id, title, depends_on, status, start_sha, attempts, consults, mode: mode === 'retry' ? 'retry' : 'implement', findings, guidance,
-  });
+  const keep = ({ id, title, depends_on, status, start_sha, guidance }: Unit): Unit => ({ id, title, depends_on, status, start_sha, guidance });
   const state: State = { units: units.map(keep), loops: stored.loops ?? [], token: stored.token, applied: stored.applied, last_done: stored.last_done, moves: stored.moves };
   if (!stored.loops) {
     pullRequests(state).forEach((pr, index) => {
@@ -119,20 +111,6 @@ export function pullRequests(state: State): { scope: string; units: Unit[] }[] {
     scope: slice.name,
     units: state.units.filter(u => slice.units.includes(u.id) || (index === all.length - 1 && !named.has(u.id))),
   }));
-}
-
-/**
- * The next unit whose dependencies are done, from the lowest pull request: a unit already started
- * first, so a continued run goes on where it stopped. When dependencies form a cycle, the first
- * pending unit, so the build never waits on itself.
- */
-export function nextUnit(state: State): Unit | undefined {
-  const done = new Set(state.units.filter(u => u.status === 'done').map(u => u.id));
-  const known = new Set(state.units.map(u => u.id));
-  const order = pullRequests(state).flatMap(pr => pr.units);
-  const pending = order.filter(u => u.status === 'pending');
-  const ready = pending.filter(u => u.depends_on.every(d => done.has(d) || !known.has(d)));
-  return ready.find(u => u.start_sha) ?? ready[0] ?? pending[0];
 }
 
 /** Records a requirement change decided during implementation, in the plan and in the report. */

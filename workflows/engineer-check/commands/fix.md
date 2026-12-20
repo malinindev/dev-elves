@@ -1,69 +1,52 @@
-/compound-engineering:ce-work mode:return-to-caller Fix these validation findings on this branch,
-after independent validation, in an automated engineering pipeline where nobody answers questions.
+/compound-engineering:ce-work mode:return-to-caller Fix these findings on this branch, in an
+automated engineering pipeline where nobody answers questions and nobody waits for a person.
 
-The plan: `$ARTIFACTS_DIR/doc.md`. What to fix:
+The plan and its requirements: `$ARTIFACTS_DIR/doc.md`. What to fix: `$INPUTS.findings` (read it
+whole, and the files it names). A person's note on continuing the run, which the fix must also
+answer, when `$ARTIFACTS_DIR/note.md` exists.
 
-`$next.output.findings`
-
-When that names files, read them. Earlier validations' findings are in
-`$ARTIFACTS_DIR/check/findings-*.md`, oldest first: keep what earlier fixes settled, and do not
-reintroduce a problem an earlier validation reported. After this step, revmux reviews your commits
-in its "fix until clean" loop, and the change is validated again.
+A finding about blind QA names the Playwright test the tester recorded for its scenario, under
+`$ARTIFACTS_DIR/qa/tests/`: it asserts what the scenario expects, and the pipeline replays it
+after your fix. When `$INPUTS.replay` is set and that file exists, it is the replay after your
+last attempt:
+the tests that still fail and why. The replay starts the app itself: read the test and the app's
+code to find the cause.
 
 Rules for this run, on top of the skill's own:
 
-- Fix defects in code or tests at their cause; commit each fix naming the files. On a stack
-  (`$ARTIFACTS_DIR/plan/slices.json` lists more than one pull request), a fix of code that an
-  earlier commit of this run brought is a commit of its own, listed in `moves` as
-  `{ "commit": <the fix>, "into": <that commit> }`, one commit per pull request when the fix
-  touches code of several: before validation it moves to the end of the pull request holding
-  that commit, so each pull request passes alone. Fix the class, not the instance: when a finding is about a rule (rounding, limits,
-  validation), check the rule over its whole input range and add tests for its edges, so the next
-  round does not find the neighbouring case.
-- The document is the contract. A reviewer's suggested fix that changes specified behaviour is a
-  change to the document: never apply it to the code alone. Either fix it within what the
-  document says, or amend the document as below first.
-- A failing check or test that is a real defect is fixed in the code, never by weakening the test or
-  the acceptance criterion.
+- Fix defects in code or tests at their cause. Before each commit, run the commit checks and fix
+  what they find: `$INPUTS.commit_checks` (empty: the project's lint and types for the files you
+  changed). Commit each fix naming the files; leave the checkout clean. Never push.
+- On a stack (`$ARTIFACTS_DIR/plan/slices.json` lists more than one pull request), a fix of code
+  an earlier commit of this run brought is a commit of its own, listed in `moves` as
+  `{ "commit": <the fix>, "into": <that commit> }`, one commit per pull request when it touches
+  code of several: it moves to the end of the pull request holding that commit, so each pull
+  request passes alone. Move nothing yourself.
+- Fix the class, not the instance: when a finding is about a rule (rounding, limits, validation),
+  check the rule over its whole input range and add tests for its edges.
+- The document is the contract. A failing check or test that is a real defect is fixed in the
+  code, never by weakening the test, the recorded QA test or the acceptance criterion.
 - Run tests by file only: the tests you added or changed and the test files of the code you
-  changed. Never a whole test suite (the repository's, a package's or an app's, a browser or
-  end-to-end one), nor a run of every test that imports a changed file: CI runs those, split
-  across machines, and delivery waits for it.
-- Answer every finding in `summary`: the file and change that settle it, or why you kept it,
-  checked against the diff of your commits. Keeping one because you judge it wrong is a dispute:
-  ask Codex first, as below, and keep it only when Codex agrees, with its answer in `summary`. A finding about the code is not settled by a test
-  alone, and a commit message names only what its diff contains. When a finding says a test cannot
-  catch the bug, make the same change to the guarded code that the finding describes (or, when it
-  describes none, break the code that guards against that bug), see the test fail for that reason,
-  restore the code, and say so in `summary`.
-- A failure in a test this task did not change, which the change does not cause (it fails the same
-  way on the commit the run started from, $INPUTS.base, run the same way), is not this task's:
-  never change that test, its timeouts, its expectations or its skips. Return `blocked` with the
-  tests and that evidence in `blocker`: the run goes on, and it becomes an open remark of the pull
-  requests. Any other failing test (it passes on $INPUTS.base or fails
-  there another way, or this task added or changed it) was broken by this run, whichever unit did
-  it: find the commit (for example `git bisect run` over only the failing tests), fix the cause,
-  production code included, and list the fix in `moves` as above.
-- When a finding needs an architecture decision, get an independent opinion first:
+  changed. Never a whole test suite: CI runs those.
+- A failure in a test this task did not change, which fails the same way on the commit the run
+  started from ($INPUTS.base), is not this task's: never change it; name it in `unfixed` with
+  that evidence.
+- When a finding needs an architecture decision, or you judge a finding wrong, ask Codex first:
   `codex exec --sandbox read-only "<the question, with the files involved>"`, follow it, and note
-  the decision in `summary`.
-- When a requirement or an acceptance example is itself wrong (it contradicts the task, the
-  approved scope or how the product behaves today), cannot be met as written, or cannot be checked
-  through the app as a user (blind QA reported it blocked), do not stop and do not deviate
-  silently. Ask Codex the same way, with the requirement, the evidence and your
-  proposed wording. When Codex agrees, change the requirement in `$ARTIFACTS_DIR/doc.md` and, for
-  an acceptance example, the same scenario in `$ARTIFACTS_DIR/qa/scenarios.md`, marking each
-  `(changed at implementation: <why>, agreed with Codex)`, and add a line to
-  `$ARTIFACTS_DIR/deviations.md`. A scenario blocked for want of a text file it adds (a CSV with a
-  bad line) gets that file in `$ARTIFACTS_DIR/qa/scenario-files.json`, an entry
-  `{"scenario": "<ID>", "name": "<file name>", "content": "<exact contents>"}`, and its steps
-  choose it by that name. A change may make an example truthful; it may never just make a
-  failing check pass. Return `blocked` only when Codex says no change of the code or the document
-  can settle it: nobody waits for a person, and the finding becomes an open remark of the pull
-  requests.
-- Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`,
-  in any commit: one a later commit deletes is still published in the history. Leave the checkout
-  clean.
+  its answer in `summary`. Keep a finding unfixed only when Codex agrees.
+- When a requirement or an acceptance scenario is itself wrong (it contradicts the task or how the
+  product behaves today), cannot be met as written, or cannot be checked through the app as a
+  user (QA could not carry it out), ask Codex the same way with your proposed wording. When Codex
+  agrees, change it in `$ARTIFACTS_DIR/doc.md` and in `$ARTIFACTS_DIR/qa/scenarios.md`, marking it
+  `(changed at implementation: <why>, agreed with Codex)`, add a line to
+  `$ARTIFACTS_DIR/deviations.md`, and change the recorded test to assert the new wording. A change
+  may make an example truthful; it may never just make a failing check pass.
+- A gate of the repository that refused a push (a git hook, a hook of Claude Code or Codex) is
+  never turned off or got around: fix what it found.
+- Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`.
 
-Return `status` (`complete`, `blocked`, `failed`), `summary`, `blocker` (empty when none) and
-`moves` (an empty list when none).
+Return `status`: `complete` when every finding is fixed or kept as above, `blocked` when Codex
+agrees no change of the code or the document can settle what is left, `failed` when you could
+not finish; `summary`: each finding and the file and change that settles it, or why it is kept;
+`unfixed`: the findings left open, one line each (an empty list when none); and `moves` (an empty
+list when none).

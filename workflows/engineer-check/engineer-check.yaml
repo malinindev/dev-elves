@@ -1,32 +1,34 @@
 name: engineer-check
 description: |
   Building block of Engineering; not for a standalone run. Validates and delivers the whole
-  change, a phase per iteration. Validation: the fixes moved to their pull requests, the
-  project's checks, a Codex requirements check and blind QA, and a verdict with gates in code.
-  Accepted, it is delivered: pull requests, CI and bot reviews. What validation or CI finds is
-  fixed, the fix's commits go through revmux's "fix until clean" loop, and the change is validated
-  again. A push a gate of the repository refuses is fixed the same way and published again.
-  What the limits leave open becomes an open remark of the pull requests; nothing waits for a
-  person. Ends with the report.
+  change in one pass, never going back a step. Blind QA records each scenario it checks as a
+  Playwright test while Codex checks the requirements against the code. What they find goes to
+  one fixer, up to 5 attempts, each followed by a replay of the failed scenarios' tests without a
+  model; the fixes' commits go through revmux's "fix until clean" loop once. Then the project's
+  final checks run, with up to check_rounds fixes, and every recorded test is replayed once on
+  that code, with video of the acceptance criteria's scenarios. Before each publish the fixes move
+  to their pull requests. The pull requests are published in any case: what stays open is an open
+  remark of the pull requests, and nothing waits for a person. A push a gate of the repository
+  refuses is fixed and published again; the pack never gets around a gate. A loop a failed step
+  stopped leaves what it had not settled as open remarks. Ends with the report.
 
 provider: claude
 
 inputs:
   task: { required: true, description: The task text. }
   base: { required: true, description: The commit the run started on. }
-  ui: { required: true, description: "true when the change touches UI." }
   task_key: { required: true, description: "The tracker key branch names and PR titles carry; empty when there is none." }
 
 returns: result
 
 nodes:
   - id: context
-    display: { label: "Context" }
+    display: { label: "Browser scenarios?" }
     runtime: bun
     script: |
-      console.log(JSON.stringify({ ui: process.env.INPUTS_UI === 'true' }));
-    with:
-      ui: $INPUTS.ui
+      import { existsSync, readFileSync } from 'node:fs';
+      const file = `${process.env.ARTIFACTS_DIR}/qa/scenarios.json`;
+      console.log(JSON.stringify({ ui: existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).length > 0 }));
     output_format:
       type: object
       additionalProperties: false
@@ -34,136 +36,180 @@ nodes:
         ui: { type: boolean }
       required: [ui]
 
-  - id: rounds
-    display: { label: "Validation, fixes and delivery" }
+  - id: requirements
+    display: { label: "Requirements (Codex)" }
     depends_on: [context]
-    loop_group:
-      # A guard: validations, fixes, review loops and deliveries each have their own limits in `record`.
-      max_iterations: 100
-      # Every step starts fresh: a checker must not remember defending an earlier verdict.
-      fresh_context: true
-      until_bash: 'f=$apply.output.finished; [ "$f" = true ]'
-      nodes:
-        - id: next
-          display: { label: "Next step" }
-          script: pick
-          runtime: bun
-          output_format:
+    command: requirements
+    provider: codex
+    effort: high
+    # The check changes no file, so a failed attempt of any kind is safe to repeat once.
+    retry: { max_attempts: 1, on_error: all }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
             type: object
             additionalProperties: false
             properties:
-              finished: { type: boolean }
-              phase: { type: string, enum: [validate, fix, review, review-fix, done] }
-              findings: { type: string }
-              fix_moves: { type: string }
-              fixes_left: { type: boolean }
-              retried: { type: string }
-              integration: { type: string }
-              task: { type: string }
-              profile: { type: string, enum: [comprehensive, final] }
-              start: { type: string }
-              scope: { type: string }
-              goal: { type: string }
-              report: { type: string }
-              previous: { type: string }
-              code: { type: string }
-              checks: { type: string }
-              note: { type: string }
-            required: [finished, phase, findings, fix_moves, fixes_left, retried, integration, task, profile, start, scope, goal, report, previous, code, checks, note]
+              id: { type: string }
+              status: { type: string, enum: [met, not-met, unclear] }
+              evidence: { type: string }
+            required: [id, status, evidence]
+        unrequested: { type: array, items: { type: string } }
+        deviations: { type: array, items: { type: string } }
+      required: [items, unrequested, deviations]
 
-        - id: fix-findings
-          display: { label: "Fix findings" }
-          depends_on: [next]
-          when: "$next.output.phase == 'fix'"
+  - id: qa
+    depends_on: [context]
+    when: "$context.output.ui == 'true'"
+    include: engineer-qa
+    with:
+      base: $INPUTS.base
+
+  - id: findings
+    display: { label: "What validation found" }
+    depends_on: [context, requirements, qa]
+    trigger_rule: all_done
+    script: findings
+    runtime: bun
+    with:
+      ui: $context.output.ui
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        any: { type: boolean }
+        findings: { type: string }
+        start: { type: string }
+      required: [any, findings, start]
+
+  # One fixer: every later attempt and the fixes of the review's findings fork its session, so
+  # it knows what it tried.
+  - id: fix
+    display: { label: "Fix what validation found" }
+    depends_on: [findings]
+    when: "$findings.output.any == 'true'"
+    command: fix
+    mcp: { path: .ew-mcp.json, optional: true }
+    model: ['@ew-builder', sonnet]
+    plugins: [compound-engineering@engineering-workflows]
+    skills: [compound-engineering:ce-work, compound-engineering:ce-debug]
+    with:
+      findings: $findings.output.findings
+      replay: ""
+    output_format: &fixed
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [complete, blocked, failed] }
+        summary: { type: string }
+        unfixed: { type: array, items: { type: string } }
+        moves:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              commit: { type: string }
+              into: { type: string }
+            required: [commit, into]
+      required: [status, summary, unfixed, moves]
+
+  - id: replay-failed
+    display: { label: "Replay the failed scenarios" }
+    depends_on: [findings, fix]
+    when: "$findings.output.any == 'true'"
+    trigger_rule: all_done
+    script: attempt
+    runtime: bun
+    timeout: 3600000
+    with:
+      fixer: fix
+      base: $INPUTS.base
+    output_format: &attempted
+      type: object
+      additionalProperties: false
+      properties:
+        done: { type: boolean }
+        failing: { type: number }
+        attempt: { type: number }
+      required: [done, failing, attempt]
+
+  - id: retries
+    display: { label: "Fix again" }
+    depends_on: [replay-failed]
+    when: "$replay-failed.output.done == 'false'"
+    loop_group:
+      # The limit, 5 attempts with the first, is in `attempt`; this is a guard.
+      max_iterations: 5
+      until_bash: 'd=$again.output.done; [ "$d" = true ]'
+      nodes:
+        - id: refix
+          display: { label: "Fix" }
+          context: { resume: fix }
           command: fix
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
           plugins: [compound-engineering@engineering-workflows]
           skills: [compound-engineering:ce-work, compound-engineering:ce-debug]
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              status: { type: string, enum: [complete, blocked, failed] }
-              summary: { type: string }
-              blocker: { type: string }
-              moves: &moves
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    commit: { type: string }
-                    into: { type: string }
-                  required: [commit, into]
-            required: [status, summary, blocker, moves]
-
-        - id: fix-round
-          display: { label: "Fix the review findings" }
-          depends_on: [next]
-          when: "$next.output.phase == 'review-fix'"
-          command: review-fix
-          mcp: { path: .ew-mcp.json, optional: true }
-          model: ['@ew-builder', sonnet]
-          plugins: [compound-engineering@engineering-workflows, revmux@engineering-workflows]
-          skills: [revmux:revmux, compound-engineering:ce-debug]
           with:
-            subject: "$next.output.scope Goal: $next.output.goal"
-            start: $next.output.start
-            report: $next.output.report
-            previous: $next.output.previous
-            code: $next.output.code
-            checks: $next.output.checks
-            note: $next.output.note
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              status: { type: string, enum: [fixed, stalled, failed] }
-              summary: { type: string }
-              code: { type: number }
-              repeated: { type: array, items: { type: string } }
-              excluded: { type: array, items: { type: string } }
-              prose_only: { type: boolean }
-              widened: { type: boolean }
-              moves: *moves
-            required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
+            findings: $findings.output.findings
+            replay: "$ARTIFACTS_DIR/qa/replay.md"
+          output_format: *fixed
 
-        - id: verify-fix
-          display: { label: "Project checks" }
-          depends_on: [next, fix-findings, fix-round]
-          trigger_rule: none_failed_min_one_success
-          when: "$next.output.phase == 'fix' && $fix-findings.output.status == 'complete' || $next.output.phase == 'review-fix' && $fix-round.output.status == 'fixed'"
-          script: check-command
-          runtime: bun
-          with:
-            command: $next.output.integration
-            fallback: $INPUTS.verify_command
-            first: $INPUTS.verify_command
-            label: verify
-          output_format: &checked
-            type: object
-            additionalProperties: false
-            properties:
-              ran: { type: boolean }
-              passed: { type: boolean }
-              log: { type: string }
-            required: [ran, passed, log]
-
-        - id: review-round
-          display: { label: "Review round (revmux)" }
-          depends_on: [next]
-          when: "$next.output.phase == 'review'"
-          script: revmux
+        - id: again
+          display: { label: "Replay the failed scenarios" }
+          depends_on: [refix]
+          trigger_rule: all_done
+          script: attempt
           runtime: bun
           timeout: 3600000
           with:
-            task: $next.output.task
-            profile: $next.output.profile
+            fixer: retries.refix
             base: $INPUTS.base
-            scope: $next.output.scope
-            goal: $next.output.goal
-            context_files: "doc.md, $next.output.findings"
+          output_format: *attempted
+
+  - id: settle
+    display: { label: "What the fixes left" }
+    depends_on: [findings, fix, replay-failed, retries]
+    when: "$findings.output.any == 'true'"
+    trigger_rule: all_done
+    script: settle
+    runtime: bun
+    with:
+      start: $findings.output.start
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        changed: { type: boolean }
+        start: { type: string }
+      required: [changed, start]
+
+  - id: review
+    display: { label: "Review of the fixes (revmux)" }
+    depends_on: [settle]
+    when: "$settle.output.changed == 'true'"
+    loop_group:
+      max_iterations: 5
+      until_bash: 'd=$fixed.output.done; [ "$d" = true ]'
+      nodes:
+        - id: round
+          display: { label: "Review round (revmux)" }
+          script: revmux
+          runtime: bun
+          # A guard against a hung process only: revmux watches its own reviewers for stalls.
+          timeout: 14400000
+          with:
+            task: check-fixes
+            profile: comprehensive
+            base: $INPUTS.base
+            scope: "Review the commits that fix what validation found, with the fixes made in this loop. Diff command: git diff $settle.output.start HEAD"
+            goal: "These commits fix what validation found (blind QA and the requirements check), listed in context/findings.md. They settle those findings within the requirements and the plan in context/doc.md, and break nothing else. Judge them also by the repository rules its AGENTS.md files and rule documents set for the files they touch, and by their tests. What the plan puts out of scope is binding: a finding that asks for it is no finding."
+            context_files: "doc.md, check/findings.md"
           output_format:
             type: object
             additionalProperties: false
@@ -179,20 +225,175 @@ nodes:
               last: { type: boolean }
             required: [complete, clean, blocking, minor, report, list, serious, round, last]
 
-        # A fix of what an earlier commit broke moves to that commit's pull request; each pull
-        # request whose code changes passes the project's checks first.
+        - id: decide
+          display: { label: "Go on or stop" }
+          depends_on: [round]
+          script: review-decide
+          runtime: bun
+          with:
+            key: check-fixes
+            label: Review of the validation fixes
+            reviewed: $round.output
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              fix: { type: boolean }
+              done: { type: boolean }
+            required: [fix, done]
+
+        # The fixer that made the commits fixes the review's findings: a fork of its session.
+        - id: review-fix
+          display: { label: "Fix the review findings" }
+          depends_on: [decide]
+          when: "$decide.output.fix == 'true'"
+          context: { resume: fix }
+          command: review-fix
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows, revmux@engineering-workflows]
+          skills: [revmux:revmux, compound-engineering:ce-debug]
+          with:
+            subject: "The fixes of what validation found"
+            start: $settle.output.start
+            report: $round.output.report
+            previous: $LOOP_PREV.round.output.list
+            code: $LOOP_PREV.review-fix.output.code
+            checks: ""
+            note: ""
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              status: { type: string, enum: [fixed, stalled, failed] }
+              summary: { type: string }
+              code: { type: number }
+              repeated: { type: array, items: { type: string } }
+              excluded: { type: array, items: { type: string } }
+              prose_only: { type: boolean }
+              widened: { type: boolean }
+              moves:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    commit: { type: string }
+                    into: { type: string }
+                  required: [commit, into]
+            required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
+
+        - id: fixed
+          display: { label: "Did the fix hold?" }
+          depends_on: [decide, review-fix]
+          # Runs every round, so the loop's end condition always has its answer: when the round
+          # ended the loop there was no fix, and it only says so.
+          trigger_rule: all_done
+          script: review-fixed
+          runtime: bun
+          with:
+            ended: $decide.output.done
+            key: check-fixes
+            label: Review of the validation fixes
+            fixer: review.review-fix
+            revert: "true"
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              done: { type: boolean }
+            required: [done]
+
+  - id: final
+    display: { label: "Final checks" }
+    depends_on: [findings, settle, review]
+    trigger_rule: all_done
+    loop_group:
+      # The limit is check_rounds, in `checks`; this is a guard.
+      max_iterations: 6
+      until_bash: 'd=$checks.output.done; [ "$d" = true ]'
+      nodes:
+        - id: checks
+          display: { label: "Final checks" }
+          script: final-checks
+          runtime: bun
+          timeout: 3600000
+          with:
+            base: $INPUTS.base
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              passed: { type: boolean }
+              done: { type: boolean }
+              findings: { type: string }
+              sha: { type: string }
+            required: [passed, done, findings, sha]
+
+        - id: fix-checks
+          display: { label: "Fix the final checks" }
+          depends_on: [checks]
+          when: "$checks.output.done == 'false'"
+          command: fix
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-work, compound-engineering:ce-debug]
+          with:
+            findings: $checks.output.findings
+            replay: ""
+          output_format: *fixed
+
+        - id: check-moves
+          display: { label: "Keep the moves" }
+          depends_on: [checks, fix-checks]
+          when: "$checks.output.done == 'false'"
+          trigger_rule: all_done
+          script: keep-moves
+          runtime: bun
+          with:
+            fixer: final.fix-checks
+
+  # After the final checks, so the videos are of the code they leave.
+  - id: replay
+    display: { label: "Replay every recorded scenario" }
+    depends_on: [context, qa, final]
+    when: "$context.output.ui == 'true'"
+    trigger_rule: all_done
+    script: replay
+    runtime: bun
+    timeout: 3600000
+    with:
+      base: $INPUTS.base
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        ran: { type: boolean }
+        passed: { type: boolean }
+        failed: { type: number }
+      required: [ran, passed, failed]
+
+  # Published in any case. A push a gate refuses is fixed and published again.
+  - id: deliver
+    display: { label: "Delivery" }
+    depends_on: [final, replay]
+    trigger_rule: all_done
+    loop_group:
+      # The limit is in `delivered`; this is a guard.
+      max_iterations: 4
+      until_bash: 'd=$delivered.output.done; [ "$d" = true ]'
+      nodes:
+        # A fix of what an earlier commit broke moves to that commit's pull request before each
+        # publish; each pull request whose code changes passes the commit checks first.
         - id: place
           display: { label: "Fixes to their pull requests" }
-          depends_on: [next]
-          when: "$next.output.phase == 'validate'"
           script: place
           runtime: bun
           timeout: 14400000
           with:
             base: $INPUTS.base
-            fixed: $next.output.fix_moves
-            verify_command: $INPUTS.verify_command
-            integration_command: $INPUTS.integration_command
+            commit_checks: $INPUTS.commit_checks
           output_format:
             type: object
             additionalProperties: false
@@ -202,154 +403,151 @@ nodes:
               findings: { type: string }
             required: [moved, status, findings]
 
-        - id: integrate
-          display: { label: "Project checks" }
+        - id: head
+          display: { label: "Code to deliver" }
           depends_on: [place]
-          script: check-command
+          trigger_rule: all_done
+          script: head
           runtime: bun
-          with:
-            command: $INPUTS.integration_command
-            fallback: $INPUTS.verify_command
-            first: $INPUTS.verify_command
-            label: integration
-          output_format: *checked
-
-        - id: snapshot
-          display: { label: "Fix the checked commit" }
-          depends_on: [integrate]
-          script: snapshot
-          runtime: bun
-          with:
-            base: $INPUTS.base
           output_format:
             type: object
             additionalProperties: false
             properties:
               sha: { type: string }
-              clean: { type: boolean }
-              problems: { type: string }
-            required: [sha, clean, problems]
-
-        # The last validation is taken when the code and the documents it judged are the same.
-        - id: reuse
-          display: { label: "Earlier validation of this code" }
-          depends_on: [snapshot]
-          script: reuse
-          runtime: bun
-          with:
-            qa_start_command: $INPUTS.qa_start_command
-            qa_apps: $INPUTS.qa_apps
-            qa_devices: $INPUTS.qa_devices
-            qa_ready_path: $INPUTS.qa_ready_path
-            qa_login: $INPUTS.qa_login
-            qa_fixtures: $INPUTS.qa_fixtures
-            qa_seed_command: $INPUTS.qa_seed_command
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              hit: { type: boolean }
-              saved: { type: string }
-              note: { type: string }
-              fingerprint: { type: string }
-            required: [hit, saved, note, fingerprint]
-
-        - id: requirements
-          display: { label: "Requirements (Codex)" }
-          depends_on: [reuse]
-          when: "$reuse.output.hit == 'false' && $integrate.output.passed == 'true' && $snapshot.output.clean == 'true'"
-          command: requirements
-          provider: codex
-          effort: high
-          # The check changes no file, so a failed attempt of any kind is safe to repeat once.
-          retry: { max_attempts: 1, on_error: all }
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              items:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    id: { type: string }
-                    status: { type: string, enum: [met, not-met, unclear] }
-                    evidence: { type: string }
-                  required: [id, status, evidence]
-              unrequested: { type: array, items: { type: string } }
-              deviations: { type: array, items: { type: string } }
-            required: [items, unrequested, deviations]
-
-        - id: qa
-          depends_on: [reuse]
-          when: "$reuse.output.hit == 'false' && $integrate.output.passed == 'true' && $snapshot.output.clean == 'true' && $context.output.ui == 'true'"
-          include: engineer-qa
-          with:
-            base: $INPUTS.base
-
-        - id: verdict
-          display: { label: "Verdict" }
-          depends_on: [place, integrate, snapshot, reuse, requirements, qa]
-          trigger_rule: all_done
-          when: "$next.output.phase == 'validate'"
-          script: verdict
-          runtime: bun
-          with:
-            place: $place.output
-            saved: $reuse.output.saved
-            fingerprint: $reuse.output.fingerprint
-            integrate: $integrate.output
-            snapshot: $snapshot.output
-            ui: $context.output.ui
-            fixes_left: $next.output.fixes_left
-            retried: $next.output.retried
-            requirements: { from: $requirements.output, if_skipped: null }
-            qa: { from: $qa.output, if_skipped: null }
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              decision: { type: string, enum: [accept, fix, revalidate, stop] }
-              findings: { type: string }
-              summary: { type: string }
-              fingerprint: { type: string }
-            required: [decision, findings, summary, fingerprint]
+              validated: { type: string }
+              refused: { type: boolean }
+            required: [sha, validated, refused]
 
         - id: ship
-          depends_on: [verdict]
-          when: "$verdict.output.decision == 'accept'"
+          depends_on: [head]
+          when: "$head.output.refused == 'false'"
           include: engineer-ship
           with:
-            checked: $snapshot.output.sha
+            checked: $head.output.validated
             base: $INPUTS.base
             task_key: $INPUTS.task_key
 
-        - id: apply
-          display: { label: "Record the step" }
-          depends_on: [next, fix-findings, fix-round, verify-fix, review-round, verdict, ship]
-          trigger_rule: none_failed_min_one_success
-          script: record
+        - id: delivered
+          display: { label: "Delivered?" }
+          depends_on: [head, ship]
+          trigger_rule: all_done
+          script: delivered
           runtime: bun
           with:
-            phase: $next.output.phase
-            fixed: { from: $fix-findings.output, if_skipped: null }
-            review_fixed: { from: $fix-round.output, if_skipped: null }
-            checked: { from: $verify-fix.output, if_skipped: null }
-            reviewed: { from: $review-round.output, if_skipped: null }
-            verdict: { from: $verdict.output, if_skipped: null }
-            shipped: { from: $ship.output, if_skipped: null }
+            refused: $head.output.refused
           output_format:
             type: object
             additionalProperties: false
             properties:
-              finished: { type: boolean }
-            required: [finished]
+              done: { type: boolean }
+              fix: { type: string }
+              outcome: { type: string }
+            required: [done, fix, outcome]
 
-  # Remarks keep coming after publishing (bots, CI, a last delivery): the descriptions get them all.
+        - id: gate-fix
+          display: { label: "Fix what a gate refused" }
+          depends_on: [delivered]
+          when: "$delivered.output.done == 'false'"
+          command: fix
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows]
+          skills: [compound-engineering:ce-work, compound-engineering:ce-debug]
+          with:
+            findings: $delivered.output.fix
+            replay: ""
+          output_format: *fixed
+
+        - id: gate-moves
+          display: { label: "Keep the moves" }
+          depends_on: [delivered, gate-fix]
+          when: "$delivered.output.done == 'false'"
+          trigger_rule: all_done
+          script: keep-moves
+          runtime: bun
+          with:
+            fixer: deliver.gate-fix
+
+  # Remarks keep coming after publishing (bots, CI): the descriptions get them all.
+  # A step that failed inside a loop fails the whole loop, which then writes nothing it writes
+  # when it ends: each of these says so as an open remark, before the remarks reach the PRs.
+  - id: retries-ended
+    display: { label: "The fixes of what validation found: did it stop on a failed step?" }
+    depends_on: [retries]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: retries
+      label: The fixes of what validation found
+      key: ""
+      open: ""
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
+  - id: review-ended
+    display: { label: "Review of the validation fixes: did it stop on a failed step?" }
+    depends_on: [review]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: review
+      label: Review of the validation fixes
+      key: check-fixes
+      open: ""
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
+  - id: final-ended
+    display: { label: "The final checks: did it stop on a failed step?" }
+    depends_on: [final]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: final
+      label: The final checks
+      key: ""
+      # What final-checks leaves while a fix of red checks runs.
+      open: "$ARTIFACTS_DIR/check/final-open.md"
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
+  - id: deliver-ended
+    display: { label: "Delivery: did it stop on a failed step?" }
+    depends_on: [deliver]
+    trigger_rule: all_done
+    script: loop-ended
+    runtime: bun
+    with:
+      group: deliver
+      label: Delivery
+      key: ""
+      open: ""
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        failed: { type: boolean }
+      required: [failed]
+
   - id: open-remarks
     display: { label: "Open remarks into the pull requests" }
-    depends_on: [rounds]
+    depends_on: [deliver, retries-ended, review-ended, final-ended, deliver-ended]
+    trigger_rule: all_done
     script: sync-remarks
     runtime: bun
     output_format:
@@ -374,36 +572,11 @@ nodes:
         summary: { type: string }
       required: [summary]
 
-  - id: qa-ran
-    display: { label: "Did QA run" }
-    depends_on: [report]
-    runtime: bun
-    script: |
-      import { readFileSync } from 'node:fs';
-      const nodes = JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')).nodes;
-      // The last validation decides: QA it ran, or QA it took from an earlier validation, whose
-      // hook may not have run yet. An earlier validation's QA judged code that changed since.
-      const round = n => n.loop_group_path?.at(-1)?.iteration ?? 0;
-      const done = nodes.filter(n => n.state === 'completed');
-      const last = Math.max(-1, ...done.filter(n => n.node_id.endsWith('.integrate')).map(round));
-      const inLast = suffix => done.find(n => round(n) === last && n.node_id.endsWith(suffix));
-      const reused = inLast('.reuse');
-      // QA counts only for code that passed the checks in a clean checkout, as the verdict judges it.
-      const judged = inLast('.integrate')?.output?.passed === true && inLast('.snapshot')?.output?.clean === true;
-      const ran = judged && (inLast('qa__finish')?.output?.ran === true ||
-        (reused?.output?.hit === true && JSON.parse(reused.output.saved).qa?.ran === true));
-      console.log(JSON.stringify({ ran }));
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        ran: { type: boolean }
-      required: [ran]
-
   - id: on-qa-completed
     display: { label: "Hook: QA completed" }
-    depends_on: [qa-ran]
-    when: "$qa-ran.output.ran == 'true'"
+    # Runs only when QA ran: a skipped QA skips it.
+    depends_on: [qa, report]
+    when: "$qa.output.ran == 'true'"
     script: hook
     runtime: bun
     with:
@@ -411,17 +584,14 @@ nodes:
       event: on_qa_completed
       base: $INPUTS.base
       result_node: ""
-      files: '{"qa_report": "qa/report.md"}'
+      files: '{"qa_report": "qa/report.md", "qa_replay": "qa/replay.md"}'
 
   - id: result
     display: { label: "Result" }
-    depends_on: [rounds, report, qa-ran, on-qa-completed]
-    trigger_rule: none_failed_min_one_success
+    depends_on: [deliver, report, on-qa-completed]
+    trigger_rule: all_done
     runtime: bun
     script: result
-    with:
-      summary: $report.output.summary
-      unsynced: { from: $open-remarks.output.failed, if_skipped: [] }
     output_format:
       type: object
       additionalProperties: false

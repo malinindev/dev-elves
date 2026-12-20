@@ -192,7 +192,7 @@ nodes:
 
   # Runs however the steps ended, failed ones too.
   - id: timing
-    display: { label: "Time and cost" }
+    display: { label: "Time, tokens and cost" }
     depends_on: [decision]
     trigger_rule: all_done
     script: timing

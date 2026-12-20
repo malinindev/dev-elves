@@ -111,7 +111,13 @@ Keep the current run's ID; it changes when one stage starts the next.
      of 0.10.0 or later goes on from its final check with its pull requests. Any other failed run:
      after the cause is fixed, start the stage again on the same item. Stop following.
    - The run itself `failed` (no outcome): show the error from `archon workflow get <runId>`.
-     After fixing the cause, `archon workflow resume <runId>` continues it from where it stopped,
+     Archon fails a run any of whose steps failed, also when the pack went on past it: a step that
+     failed inside a loop of Engineering (a fix, a review, delivery) stops that loop, and the run
+     still validates and publishes, with that failure among the open remarks. So first look for
+     what it published: when `archon workflow artifacts <runId> report.md`, or the `pr_urls` of
+     `archon workflow artifacts <runId> check/state.json` when there is no report, lists pull
+     requests, show their links and the open remarks as for `pr-with-remarks`, and say Archon recorded the
+     run as failed because of that step. After fixing the cause, `archon workflow resume <runId>` continues it from where it stopped,
      on the pack version it started with; an Engineering run goes on with a newer pack through
      `--adopt` as above. A run that refused to start names what to fix on the machine (a login,
      PATH, a check command that fails): fix it and start again. Stop following.

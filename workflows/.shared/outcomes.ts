@@ -5,6 +5,7 @@ export type NodeEntry = {
   node_id: string;
   state: string;
   output?: Record<string, unknown>;
+  error?: string;
   loop_group_path?: { groupId: string; iteration: number }[];
 };
 
@@ -36,4 +37,44 @@ export function lastOutput(suffix: string, exact = false): Record<string, unknow
 /** Whether any node whose id ends with `suffix` completed. */
 export function ran(suffix: string): boolean {
   return nodes().some(n => n.state === 'completed' && (n.node_id === suffix || n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`)));
+}
+
+/**
+ * The include prefix of the running node (`check__` for `check__deliver.delivered`, '' at the top
+ * level), from the engine's own record of it; null when the engine gives none.
+ */
+function ownPrefix(): string | null {
+  const execution = process.env.ARCHON_NODE_EXECUTION;
+  if (!execution) return null;
+  return (JSON.parse(execution) as { path: string }).path.match(/^(.*__)/)?.[1] ?? '';
+}
+
+/**
+ * The recorded runs of the node at this step path of the running node's own workflow: `fix`, or
+ * `retries.refix` for a loop body node, under the prefix an including workflow gave it
+ * (`check__fix`). Plan's `review` group is not Check's (`plan__review`, `check__review`), and a
+ * body node of the same id in another loop (`build__units.fix`) is not it. Without the engine's
+ * record of the running node, any include prefix matches.
+ */
+function runsAt(path: string): NodeEntry[] {
+  const prefix = ownPrefix();
+  const at = (n: NodeEntry) => (prefix === null ? n.node_id === path || n.node_id.endsWith(`__${path}`) : n.node_id === `${prefix}${path}`);
+  return nodes().filter(at).sort((a, b) => iteration(a) - iteration(b));
+}
+
+/**
+ * The latest run of the node at this step path (see runsAt): its output when it completed, null
+ * when it failed, was skipped or never ran. A binding to a failed producer fails the reading node,
+ * so a node that must go on past a failed producer reads it here instead.
+ */
+export function latestOutput(path: string): Record<string, unknown> | null {
+  const run = runsAt(path).at(-1);
+  return run?.state === 'completed' && run.output ? run.output : null;
+}
+
+/** The latest run of the loop group at this step path (see runsAt), with the body steps that failed in it. */
+export function groupRun(path: string): { state: string; failed: NodeEntry[] } | null {
+  const run = runsAt(path).at(-1);
+  if (!run) return null;
+  return { state: run.state, failed: nodes().filter(n => n.state === 'failed' && n.node_id.startsWith(`${run.node_id}.`)) };
 }

@@ -86,7 +86,7 @@ install_playwright_mcp() {
   if have playwright-mcp && [ "$(npm ls --global --prefix "$(dirname "$BIN_DIR")" @playwright/mcp --json 2>/dev/null | jq -r '.dependencies["@playwright/mcp"].version // empty')" = "$PLAYWRIGHT_MCP_VERSION" ]; then
     say "Playwright MCP $PLAYWRIGHT_MCP_VERSION is installed"
   else
-    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's only tools)"
+    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's browser tools and the runner that replays its recorded tests)"
     npm install --global --prefix "$(dirname "$BIN_DIR")" "@playwright/mcp@$PLAYWRIGHT_MCP_VERSION" >/dev/null
   fi
   say "Installing the Chromium build Playwright MCP drives"

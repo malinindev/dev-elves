@@ -1,11 +1,12 @@
 name: engineer-build
 description: |
-  Building block of Engineering; not for a standalone run. Implements the plan one unit
-  at a time, a commit each, a stack's pull requests in order: ce-work for the unit and the
-  project's fast checks after it. Once a pull request's units are all done, ce-simplify-code over
-  its diff and revmux's "fix until clean" loop over it, by revmux's loop rules, before the next
-  pull request starts. What a loop or a stuck unit leaves open becomes an open remark of its pull
-  request; the build never waits for a person.
+  Building block of Engineering; not for a standalone run. Builds a stack's pull requests in
+  order: ce-work builds one pull request's units in one session, a commit each after the plan's
+  verification contract (commit_checks) passed, independent units in parallel. Then
+  ce-simplify-code over its diff and revmux's "fix until clean" loop over it, by revmux's loop
+  rules, both in a fork of the ce-work session, with commit_checks after each change, before the
+  next pull request starts. What a loop or a stuck build leaves open becomes an open remark of its
+  pull request; the build never waits for a person.
 
 provider: claude
 
@@ -30,10 +31,12 @@ nodes:
     display: { label: "Units and review loops" }
     depends_on: [init]
     loop_group:
-      # A guard for the whole build: each unit and each review loop has its own limits in `record`.
+      # A guard for the whole build: each pull request's build and review loop has its own limits in `record`.
       max_iterations: 300
-      # Each step starts fresh: what it needs is passed in explicitly.
-      fresh_context: true
+      # Rounds carry the last session on: `simplify` and `fix` continue the ce-work session of
+      # their pull request. For that every layer of the body holds one node: a layer of two
+      # starts no session from the last one.
+      fresh_context: false
       until_bash: 'f=$record.output.finished; [ "$f" = true ]'
       nodes:
         - id: pick
@@ -45,16 +48,13 @@ nodes:
             additionalProperties: false
             properties:
               finished: { type: boolean }
-              phase: { type: string, enum: [implement, simplify, review, fix, finished] }
-              unit: { type: string }
-              title: { type: string }
+              phase: { type: string, enum: [work, simplify, review, fix, finished] }
+              units: { type: string }
               mode: { type: string, enum: [implement, retry] }
               attempt: { type: number }
               start: { type: string }
-              findings: { type: string }
               guidance: { type: string }
               can_consult: { type: boolean }
-              integration: { type: string }
               task: { type: string }
               profile: { type: string, enum: [comprehensive, final] }
               scope: { type: string }
@@ -64,13 +64,14 @@ nodes:
               code: { type: string }
               checks: { type: string }
               note: { type: string }
-            required: [finished, phase, unit, title, mode, attempt, start, findings, guidance, can_consult, integration, task, profile, scope, goal, report, previous, code, checks, note]
+            required: [finished, phase, units, mode, attempt, start, guidance, can_consult, task, profile, scope, goal, report, previous, code, checks, note]
 
-        - id: implement
-          display: { label: "Implement the unit" }
+        - id: work
+          display: { label: "Build the pull request (ce-work)" }
           depends_on: [pick]
-          when: "$pick.output.phase == 'implement'"
-          command: implement
+          when: "$pick.output.phase == 'work'"
+          context: fresh
+          command: work
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
           plugins: [compound-engineering@engineering-workflows]
@@ -96,15 +97,15 @@ nodes:
 
         - id: consult
           display: { label: "Independent decision (Codex)" }
-          depends_on: [implement]
-          when: "$implement.output.status != 'complete' && $pick.output.can_consult == 'true'"
+          depends_on: [work]
+          when: "$work.output.status != 'complete' && $pick.output.can_consult == 'true'"
           command: consult
           provider: codex
           effort: high
           # The consultant changes no file, so a failed attempt of any kind is safe to repeat once.
           retry: { max_attempts: 1, on_error: all }
           with:
-            situation: "The implementer stopped and reported (JSON): $implement.output"
+            situation: "The implementer stopped and reported (JSON): $work.output"
           output_format:
             type: object
             additionalProperties: false
@@ -116,8 +117,13 @@ nodes:
 
         - id: simplify
           display: { label: "Simplify the pull request" }
-          depends_on: [pick]
+          # Serial after `work` and `consult`, which this round skips: the loop does not start
+          # fresh, so this continues the loop's last session, the ce-work session that built the
+          # pull request. A named resume of `work` cannot reach an earlier round's session.
+          depends_on: [pick, work, consult]
+          trigger_rule: none_failed_min_one_success
           when: "$pick.output.phase == 'simplify'"
+          context: shared
           command: simplify
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
@@ -128,8 +134,12 @@ nodes:
 
         - id: fix
           display: { label: "Fix the review findings" }
-          depends_on: [pick]
+          # Continues the loop's last session as `simplify` does: the builder's, through its
+          # simplification and earlier fixes.
+          depends_on: [pick, work, consult, simplify]
+          trigger_rule: none_failed_min_one_success
           when: "$pick.output.phase == 'fix'"
+          context: shared
           command: review-fix
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
@@ -157,20 +167,20 @@ nodes:
               moves: *moves
             required: [status, summary, code, repeated, excluded, prose_only, widened, moves]
 
-        # The fast checks after a unit; after a change to the whole pull request, the checks of
-        # the whole task too, as CI will check it before the next pull request builds on it.
+        # The commit checks after a change the loop made (the simplification, a fix). ce-work runs
+        # them itself before each of its commits; the whole change's checks run once, at the end.
         - id: verify
           display: { label: "Project checks" }
-          depends_on: [pick, implement, simplify, fix]
+          depends_on: [pick, simplify, fix]
           trigger_rule: none_failed_min_one_success
-          when: "$pick.output.phase == 'simplify' || $pick.output.phase == 'fix' && $fix.output.status == 'fixed' || $pick.output.phase == 'implement' && $implement.output.status == 'complete'"
+          when: "$pick.output.phase == 'simplify' || $pick.output.phase == 'fix' && $fix.output.status == 'fixed'"
           script: check-command
           runtime: bun
           with:
-            command: $pick.output.integration
-            fallback: $INPUTS.verify_command
-            first: $INPUTS.verify_command
-            label: verify
+            command: $INPUTS.commit_checks
+            fallback: ""
+            first: ""
+            label: commit
           output_format:
             type: object
             additionalProperties: false
@@ -182,11 +192,14 @@ nodes:
 
         - id: review
           display: { label: "Review round (revmux)" }
-          depends_on: [pick]
+          # After `verify`, which this round skips, so it shares no layer with `work`.
+          depends_on: [pick, verify]
+          trigger_rule: none_failed_min_one_success
           when: "$pick.output.phase == 'review'"
           script: revmux
           runtime: bun
-          timeout: 3600000
+          # A guard against a hung process only: revmux watches its own reviewers for stalls.
+          timeout: 14400000
           with:
             task: $pick.output.task
             profile: $pick.output.profile
@@ -211,14 +224,13 @@ nodes:
 
         - id: record
           display: { label: "Record the step" }
-          depends_on: [pick, implement, consult, simplify, fix, verify, review]
+          depends_on: [pick, work, consult, simplify, fix, verify, review]
           trigger_rule: none_failed_min_one_success
           script: record
           runtime: bun
           with:
             phase: $pick.output.phase
-            unit: $pick.output.unit
-            implemented: { from: $implement.output, if_skipped: null }
+            implemented: { from: $work.output, if_skipped: null }
             consulted: { from: $consult.output, if_skipped: null }
             fixed: { from: $fix.output, if_skipped: null }
             checked: { from: $verify.output, if_skipped: null }

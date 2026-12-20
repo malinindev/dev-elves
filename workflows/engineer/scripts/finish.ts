@@ -1,12 +1,11 @@
-// Engineering's result. Sends the item back to Specification when the input was not enough, at
-// most max_returns times per item. Past the research, nothing waits for a person: the run ends
+// Engineering's result. Sends the item back to Specification when the planner found the input not
+// enough, at most max_returns times per item. Nothing waits for a person: the run ends
 // with its pull requests published (ready, or with open remarks), not published when a gate of the
 // repository kept refusing the push, or failed when it could not plan or publish the change.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, item, runId } from 'archon:script';
 
-type Research = { enough: boolean; missing: string; summary: string } | null;
 type Plan = { status: string; reason: string } | null;
 type Check = { status: string; pr_urls: string[]; remarks: number; reason: string; summary: string } | null;
 type Timing = { total: string } | null;
@@ -15,7 +14,6 @@ const parse = <T>(name: string): T => {
   return (text && text !== 'null' ? JSON.parse(text) : null) as T;
 };
 
-const research = parse<Research>('research');
 const plan = parse<Plan>('plan');
 const check = parse<Check>('check');
 const timing = parse<Timing>('timing');
@@ -35,12 +33,12 @@ function sendBack(why: string) {
 }
 
 let result: { outcome: string; summary: string };
-if (research && !research.enough) result = sendBack(research.missing);
+if (plan?.status === 'needs-spec') result = sendBack(plan.reason);
 else if (plan && plan.status !== 'approved') result = { outcome: 'failed', summary: `Planning failed: ${plan.reason}` };
 else if (check?.status === 'pr-ready') result = { outcome: 'pr-ready', summary: check.summary };
 else if (check?.status === 'pr-with-remarks') result = { outcome: 'pr-with-remarks', summary: `${check.summary}\n${check.remarks} open remarks, in remarks.md and in the pull requests' descriptions unless noted above.` };
 else if (check?.status === 'not-published') result = { outcome: 'not-published', summary: `${check.reason}\n${check.summary}`.trim() };
 else result = { outcome: 'failed', summary: check?.reason || 'The run ended without publishing its pull requests.' };
-if (timing?.total) result.summary = `${result.summary}\nTime and cost: ${timing.total}; by step in timing.md.`;
+if (timing?.total) result.summary = `${result.summary}\nTime, tokens and cost: ${timing.total}; by step in timing.md.`;
 
 emit({ ...result, pr_urls: check?.pr_urls ?? [], document });

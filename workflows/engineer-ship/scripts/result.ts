@@ -3,16 +3,15 @@
 // key (when the task has one) in its branch and title, with green CI on its head, also when the
 // code moved; a stack is chained (the bottom on the base branch, each next one on the layer below,
 // every layer adding commits and contained in the layer above); the checkout is clean. Code that
-// moved after validation, beyond the learnings commit, is validated again. A regression is a test
-// this run broke in a lower layer than the one whose CI shows it: the next round fixes it there.
-// Once pull requests are published, what this check finds wrong is an open remark, not a failure.
+// moved after validation, beyond the learnings commit, is reported. Once pull requests are
+// published, what this check finds wrong is an open remark (`remarks`), not a failure.
 // A push a gate of the repository refused, at any step, is `refused`, with the gate's output for
 // the fix.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { recordRefusal } from '../../.shared/check-state.ts';
+import { recordRefusal } from '../../.shared/refusals.ts';
 import { returnToRunBranch } from '../../.shared/run-branch.ts';
 
 type Pr = { url: string; base: string; head: string };
@@ -31,7 +30,7 @@ const evidence = JSON.parse(input('evidence') || 'null') as { error: string } | 
 const learnings = JSON.parse(input('learnings') || 'null') as { files: string[] } | null;
 const notes = [published.note];
 const residuals = [babysat?.residuals ?? '', evidence?.error ? `The blind QA videos could not be attached: ${evidence.error}` : ''];
-const reported = babysat?.status === 'needs-human' || babysat?.status === 'regression';
+const reported = babysat?.status === 'remarks';
 
 const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
 /** GitHub's view of a pull request, asked once more after a failure; null when it gave none. */
@@ -135,9 +134,9 @@ notes.push(returnToRunBranch());
 // A pull request GitHub shows closed or merged delivers nothing: the run failed to deliver.
 if (refused) status = 'refused';
 else if (published.status !== 'published' || !prs.length || closed) status = 'failed';
-else if (problem) status = 'needs-human'; else if (reported) status = babysat?.status ?? 'needs-human';
+else if (problem || reported) status = 'remarks';
 else if (babysat?.status !== 'ready') {
-  status = 'needs-human';
+  status = 'remarks';
   residuals.push(`Watching CI and the bots' reviews did not finish (${babysat?.status ?? 'no report'}).`);
 }
 

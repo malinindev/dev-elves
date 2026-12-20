@@ -1,9 +1,9 @@
-// Picks what this iteration does. Pull requests go bottom first: the next unit of the lowest one
-// not finished, and once its units are all done, a phase of its review loop (simplify, a review
-// round, a fix), before the next pull request's first unit.
+// Picks what this iteration does. Pull requests go bottom first, each in phases: ce-work builds its
+// units in one session, then ce-simplify-code over its diff, then its review loop (a review round,
+// a fix), before the next pull request starts.
 import { execFileSync } from 'node:child_process';
-import { emit, input } from 'archon:script';
-import { head, MAX_CONSULTS, nextUnit, pullRequests, read, write } from '../../.shared/build-state.ts';
+import { emit } from 'archon:script';
+import { head, MAX_CONSULTS, pullRequests, read, write } from '../../.shared/build-state.ts';
 import { roundGoal, startLoop } from '../../.shared/review-loop.ts';
 
 /** Where a pull request's diff starts: before its earliest started unit (a continued run's), else HEAD. */
@@ -13,8 +13,8 @@ const loopStart = (starts: string[]) => {
 };
 
 const none = {
-  finished: true, phase: 'finished', unit: '', title: '', mode: 'implement', attempt: 0, start: '', findings: '', guidance: '',
-  can_consult: false, integration: '', task: '', profile: 'comprehensive', scope: '', goal: '', report: '', previous: '',
+  finished: true, phase: 'finished', units: '', mode: 'implement', attempt: 0, start: '', guidance: '',
+  can_consult: false, task: '', profile: 'comprehensive', scope: '', goal: '', report: '', previous: '',
   code: '', checks: '', note: '',
 };
 
@@ -30,7 +30,7 @@ if (at < 0) {
   const pr = prs[at];
   const pending = pr.units.filter(u => u.status === 'pending');
   const later = prs.slice(at + 1).flatMap(p => p.units.map(u => `${u.id} (${u.title})`));
-  // The loop starts with the pull request's first unit: its diff runs from there.
+  // The loop starts with the pull request's build: its diff runs from there.
   const loop = state.loops[at] ?? startLoop(
     `pr-${at + 1}`,
     pr.scope,
@@ -40,27 +40,26 @@ if (at < 0) {
       'Judge it also by the repository rules its AGENTS.md files and rule documents set for the files it touches, and by its tests: each requirement has a test that would fail without it, and no test was weakened.',
       later.length ? `Out of scope, written down for every round: the units of the pull requests above this one, ${later.join(', ')}. Their absence here is no finding.` : '',
     ].filter(Boolean).join(' '),
-    true,
+    pending.length ? 'work' : 'review',
   );
+  // A loop an earlier pack started with units still pending builds them first.
+  if (pending.length && loop.phase !== 'work' && loop.round === 0) loop.phase = 'work';
   state.loops[at] = loop;
-  // A unit picked from its own pull request: one whose dependencies sit in a pull request above it
-  // cannot wait for them.
-  const unit = pending.length ? nextUnit({ ...state, units: pending }) : undefined;
-  if (unit) {
-    if (!unit.start_sha) unit.start_sha = head();
+  if (loop.phase === 'work') {
+    for (const unit of pending) unit.start_sha ??= head();
     write(state);
+    const consults = loop.consults ?? 0;
+    const retry = pending.some(u => u.start_sha && u.start_sha !== head()) || consults > 0;
     emit({
       ...none,
       finished: false,
-      phase: 'implement',
-      unit: unit.id,
-      title: unit.title,
-      mode: unit.mode,
-      attempt: unit.attempts + unit.consults + 1,
-      start: unit.start_sha,
-      findings: unit.findings,
-      guidance: unit.guidance,
-      can_consult: unit.consults < MAX_CONSULTS,
+      phase: 'work',
+      units: pending.map(u => `${u.id} (${u.title})`).join(', '),
+      mode: retry ? 'retry' : 'implement',
+      attempt: consults + 1,
+      start: loop.start,
+      guidance: [loop.guidance ?? '', ...pending.map(u => u.guidance).filter(Boolean)].filter(Boolean).join(' '),
+      can_consult: consults < MAX_CONSULTS,
     });
   } else {
     if (loop.phase === 'fix') loop.before = head();
@@ -70,8 +69,6 @@ if (at < 0) {
       finished: false,
       phase: loop.phase,
       start: loop.start,
-      // The checks of the whole task after a change to the pull request as a whole.
-      integration: input('integration_command').trim(),
       task: loop.key,
       profile: loop.profile,
       scope: `Review the changes of pull request ${at + 1} of ${prs.length} (${pr.scope}), with the fixes made in this loop. Diff command: git diff ${loop.start} HEAD`,

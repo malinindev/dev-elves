@@ -1,5 +1,6 @@
-// Attaches the latest QA round's video and screenshot of each acceptance scenario, on each device,
-// to the bottom pull request, when that round tested the code being published: a round of earlier
+// Attaches what the last replay of blind QA's recorded tests left (the video of each scenario that
+// proves an acceptance criterion, on each device, and the screenshot of each test that failed) to
+// the bottom pull request, when that replay tested the code being published: a replay of earlier
 // code is no evidence of this one. Each file is attached once per content: a later QA round's new
 // recording is attached too. Only regular files are read, and a failed upload is reported, not ignored.
 import { spawnSync } from 'node:child_process';
