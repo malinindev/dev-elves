@@ -5,7 +5,7 @@
 // limit while a tool call is open, so without this one hung call holds the whole run.
 import { type ChildProcess, spawn } from 'node:child_process';
 
-type Message = { id?: string | number; method?: string; result?: unknown; error?: unknown };
+type Message = { id?: string | number; method?: string; params?: { requestId?: string | number }; result?: unknown; error?: unknown };
 
 const [limit, ...command] = process.argv.slice(2);
 const LIMIT_MS = Number(limit);
@@ -116,6 +116,13 @@ lines(process.stdin, line => {
   const message = parse(line);
   if (message.method === 'initialize') initialize = message;
   if (message.method === 'notifications/initialized') initialized = message;
+  // A call the tester gave up on gets no answer from the server, so its limit no longer applies.
+  const cancelled = message.method === 'notifications/cancelled' ? message.params?.requestId : undefined;
+  if (cancelled !== undefined && open.has(cancelled)) {
+    clearTimeout(open.get(cancelled));
+    open.delete(cancelled);
+    answered.add(cancelled);
+  }
   if (message.method === 'tools/call' && message.id !== undefined) {
     const id = message.id;
     open.set(

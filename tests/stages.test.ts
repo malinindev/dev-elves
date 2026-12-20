@@ -682,7 +682,9 @@ function mcpClient(command: string[], root: string) {
     send({ method: 'notifications/initialized' });
   };
   const exited = new Promise(resolve => child.on('exit', resolve));
-  return { open, call, close: () => { child.stdin.end(); return exited; } };
+  /** Cancels the last request sent, as a client that gave up on it does. */
+  const cancel = () => send({ method: 'notifications/cancelled', params: { requestId: next } });
+  return { open, call, cancel, close: () => { child.stdin.end(); return exited; } };
 }
 
 describe("the tester's browser tool has a limit per call", () => {
@@ -705,6 +707,12 @@ describe("the tester's browser tool has a limit per call", () => {
     expect(again.text).not.toBe(first.text);
     writeFileSync(join(dir, 'in.pdf'), 'pdf');
     expect(await client.call('browser_file_upload', { paths: [join(dir, 'in.pdf')] })).toEqual({ error: false, text: 'uploaded' });
+    // A call the tester cancels holds no limit: the server it moved on with is not ended.
+    const given = client.call('browser_click', { target: 'hang' });
+    client.cancel();
+    await Bun.sleep(1500);
+    expect((await client.call('browser_click', { target: 'button' })).text).toBe(again.text);
+    void given;
     await client.close();
   }, 30_000);
 
@@ -892,15 +900,16 @@ describe('blind QA start', () => {
     // An emulator on a port of its own, as Firebase's are: a second copy cannot start beside the first.
     const app = `bun -e 'Bun.serve({ port: ${fixed}, fetch: () => new Response("emulator") }); Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
     const inputs = { command: app, ready_path: '/', apps: '', devices: 'desktop', login_test: '', fixtures: '', seed: '', base: 'HEAD' };
-    const run = (name: string) => {
+    // The continued run may read the time in another zone than the cancelled one did.
+    const run = (name: string, zone = 'UTC') => {
       const artifacts = join(dir, 'runs', name);
       mkdirSync(join(artifacts, 'qa'), { recursive: true });
       writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
-      return { artifacts, output: runScript('engineer-qa/scripts/start.ts', inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}` } }).output };
+      return { artifacts, output: runScript('engineer-qa/scripts/start.ts', inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, TZ: zone } }).output };
     };
     // The first run is cancelled while its tester works: nothing stops its apps.
     expect(run('cancelled').output).toMatchObject({ problem: '' });
-    const next = run('continued');
+    const next = run('continued', 'Asia/Tokyo');
     expect(next.output).toMatchObject({ problem: '' });
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).not.toContain('.ew-qa-apps');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts: next.artifacts, cwd: dir });

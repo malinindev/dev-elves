@@ -235,9 +235,10 @@ function removePrivate() {
   rmSync(PRIVATE_TIMER_FILE(), { force: true });
 }
 
-/** When the process started, as `ps` gives it; '' when there is no such process. */
+/** When the process started, as `ps` gives it in UTC and the C locale; '' when there is no such process. */
 function startTime(pid: number): string {
-  return (spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '').trim();
+  const env = { ...process.env, TZ: 'UTC', LC_ALL: 'C' };
+  return (spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env }).stdout ?? '').trim();
 }
 
 /** The process groups among `groups` that still have a process that has not ended. */
