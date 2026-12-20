@@ -69,6 +69,8 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
+          # Takes a group the last loop left in hand, and may start a stopped app again.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
           output_format:
@@ -219,6 +221,8 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
+          # Takes a group the last loop left in hand, and may start a stopped app again.
+          timeout: 1800000
           with:
             lanes: $start.output.lanes
           output_format:

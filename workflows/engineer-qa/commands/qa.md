@@ -59,7 +59,9 @@ Besides the clicks and keys by element, you have `browser_reload`, `browser_navi
 as a drag in progress; and a key held down (`browser_keydown`, `browser_keyup`).
 
 Wait for what you expect: `browser_wait_for` with `text`, or `textGone` for a spinner, ends as
-soon as the page shows it, with `time` as its limit. A bare pause is cut to 5 s.
+soon as the page shows it, with `time` as its limit. A bare pause is cut to 5 s. The recorded
+`waitFor` keeps no limit of its own and fails after 10 s, so when your wait gave `time` over 10,
+add `timeout: <time × 1000>` to the options of that `waitFor` in the test.
 
 ## For each of your checks
 

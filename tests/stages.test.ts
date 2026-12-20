@@ -571,6 +571,21 @@ describe('blind QA result', () => {
     expect(output).toMatchObject({ ran: true, passed: false });
     expect(recorded()[1]).toEqual({ id: 'AE2', device: 'desktop', status: 'blocked', observed: expect.stringContaining('Not checked: a tester session failed'), test: '', lane: 1 });
   });
+  test('a result seen while an app was down stands for a check QA stopped before it checked again', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    mkdirSync(join(artifacts, 'qa', 'tests'), { recursive: true });
+    planLanes(['AE1', 'AE2'], ['desktop'], 1, join(artifacts, 'qa'));
+    writeFileSync(join(artifacts, 'qa', 'lanes', '1', 'queue.json'), JSON.stringify([{ id: 'AE1', device: 'desktop', attempt: 2, note: 'stopped', seen: { id: 'AE1', device: 'desktop', status: 'fail', observed: 'Error 502', test: 'tests/AE1.spec.ts' } }]));
+    writeFileSync(join(artifacts, 'qa', 'tests', 'AE1.spec.ts'), 'test');
+    mkdirSync(join(artifacts, 'plan'), { recursive: true });
+    writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(['AE1', 'AE2']));
+    const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '', projects: 'desktop' }, { artifacts }).output;
+    expect(output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
+    expect(JSON.parse(readFileSync(join(artifacts, 'qa', 'results.json'), 'utf8'))).toEqual([
+      { id: 'AE1', device: 'desktop', status: 'fail', observed: 'Error 502 (Seen while the app stopped during that session, and QA stopped before it checked again.)', test: 'tests/AE1.spec.ts', lane: 1 },
+      expect.objectContaining({ id: 'AE2', status: 'blocked', observed: expect.stringContaining('Not checked') }),
+    ]);
+  });
   test('a check whose own test file was not written keeps its status, with no test, and the report says so', () => {
     const { output, recorded, report } = finish([pass('AE1'), pass('AE2')], { tests: ['AE1'] });
     expect(output).toMatchObject({ passed: true });
@@ -683,6 +698,27 @@ describe('blind QA lanes', () => {
     expect(lanesFinished(1, dir)).toBe(true);
     expect(lane(dir, 1, 'results.json')[1]).toEqual({ id: 'AE2', device: 'desktop', status: 'blocked', observed: `Not checked: after ${MAX_ATTEMPTS} sessions QA had no result it could take. The last: The tester stopped without an answer.`, test: '', lane: 1 });
     expect(readFileSync(join(dir, 'lanes', '1', 'summary.md'), 'utf8')).toBe('one\n\n');
+  });
+
+  test('a result seen while an app was down is checked again, and stands when no later session gives one', () => {
+    const dir = qa();
+    planLanes(['AE1'], ['desktop'], 1, dir);
+    writeFileSync(join(dir, 'tests', 'AE1.spec.ts'), 'test');
+    pickGroup(1, dir);
+    recordLane(1, { results: [answer('AE1', 'fail', { observed: 'Error 502' })], summary: '' }, false, dir, 'shop');
+    expect(lane(dir, 1, 'queue.json')).toEqual([expect.objectContaining({ attempt: 2, seen: expect.objectContaining({ status: 'fail', observed: 'Error 502' }) })]);
+    pickGroup(1, dir);
+    recordLane(1, null, false, dir);
+    pickGroup(1, dir);
+    recordLane(1, null, false, dir);
+    expect(lane(dir, 1, 'results.json')).toEqual([expect.objectContaining({ status: 'fail', test: 'tests/AE1.spec.ts', observed: 'Error 502 (Seen while the app stopped during that session, and no later one gave a result: The tester stopped without an answer.)' })]);
+    // On the last attempt, a session with the app down gives its result, said so.
+    planLanes(['AE1'], ['desktop'], 1, dir);
+    for (const attempt of [1, 2, 3]) {
+      expect(pickGroup(1, dir)).toEqual([expect.objectContaining({ attempt })]);
+      recordLane(1, { results: [answer('AE1', 'fail', { observed: 'crash' })], summary: '' }, false, dir, 'shop');
+    }
+    expect(lane(dir, 1, 'results.json')).toEqual([expect.objectContaining({ status: 'fail', observed: 'crash (Seen while the app (shop) stopped during this session.)' })]);
   });
 
   test("the steps give each lane's tester its group, and take what it answered from the run's record", () => {
@@ -874,13 +910,14 @@ function mcpClient(command: string[], root: string) {
 
 describe('an app that stops during QA', () => {
   /** A lane with AE1-AE3 in hand and AE4 queued, whose app ran on a port nothing answers now. */
-  async function stoppedApp(start: string) {
+  async function stoppedApp(start: string, step = 'lane-record') {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const qa = join(artifacts, 'qa');
     mkdirSync(join(qa, 'tests'), { recursive: true });
     planLanes(['AE1', 'AE2', 'AE3', 'AE4'], ['desktop'], 1, qa);
     pickGroup(1, qa);
+    writeFileSync(join(qa, 'lanes', '1', 'accounts.json'), '[]');
     for (const id of ['AE1', 'AE2']) writeFileSync(join(qa, 'tests', `${id}.spec.ts`), 'test');
     const gone = Bun.serve({ port: 0, fetch: () => new Response('ok') });
     const url = `http://localhost:${gone.port}`;
@@ -892,11 +929,12 @@ describe('an app that stops during QA', () => {
     const answer = { results: [{ id: 'AE1', status: 'pass' }, { id: 'AE2', status: 'fail' }, { id: 'AE3', status: 'blocked', blocked_by: 'tool', evidence: 'net::ERR_CONNECTION_REFUSED' }].map(r => ({ device: 'desktop', observed: 'seen', test: `tests/${r.id}.spec.ts`, blocked_by: '', evidence: '', ...r })), summary: '' };
     const listing = outcomes(artifacts, [{ node_id: 'qa__testers.tester-1', state: 'completed', output: answer, loop_group_path: [{ groupId: 'qa__testers', iteration: 1 }] }]);
     const env = { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing };
-    const recorded = runScript('engineer-qa/scripts/lane-record.ts', { lanes: '1', group: 'testers' }, { artifacts, cwd: dir, env });
+    // After a tester failed, the second loop's pick takes the group in hand the same way.
+    const recorded = runScript(`engineer-qa/scripts/${step}.ts`, { lanes: '1', group: 'testers' }, { artifacts, cwd: dir, env });
     const lane = (file: string) => JSON.parse(readFileSync(join(qa, 'lanes', '1', file), 'utf8'));
     const answers = await fetch(url).then(r => r.text(), () => 'nothing');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
-    return { recorded, answers, results: lane('results.json'), queue: lane('queue.json') };
+    return { recorded, answers, results: lane('results.json'), queue: lane('queue.json'), current: lane('current.json') };
   }
 
   test('is started again on its port, and what the tester saw on it, but a pass, is checked again', async () => {
@@ -906,16 +944,27 @@ describe('an app that stops during QA', () => {
     expect(answers).toBe('back');
     expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass']);
     expect(queue.map((c: Check) => `${c.id} ${c.attempt}`)).toEqual(['AE4 1', 'AE2 2', 'AE3 2']);
-    expect(queue[1].note).toBe('The app (shop) stopped during that session and was started again: check it again.');
+    expect(queue[1]).toMatchObject({ note: 'The app (shop) stopped during that session and was started again: check it again.', seen: { status: 'fail', observed: 'seen' } });
+  }, 60_000);
+
+  test("after a tester failed, the second loop's pick does the same before it gives out the next group", async () => {
+    const server = `node -e "require('http').createServer((q, r) => r.end('back')).listen(process.env.PORT)"`;
+    const { recorded, answers, results, current } = await stoppedApp(server, 'lane-pick');
+    expect(answers).toBe('back');
+    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass']);
+    expect(current.checks.map((c: Check) => c.id)).toEqual(['AE4', 'AE2', 'AE3']);
+    expect(recorded.output?.work1).toContain('The app (shop) stopped during that session and was started again');
   }, 60_000);
 
   test('that does not start again leaves the checks not done as not checked, with why', async () => {
     const { recorded, results, queue } = await stoppedApp('echo emulator crashed; exit 1');
     expect(recorded.output).toEqual({ finished: true });
     expect(queue).toEqual([]);
-    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE4 blocked', 'AE2 blocked', 'AE3 blocked']);
+    // What the tester saw during that session stands, with what happened: the change may have stopped the app.
+    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE4 blocked', 'AE2 fail', 'AE3 blocked']);
     expect(results[1].observed).toStartWith('Not checked: the app (shop) stopped during QA and did not start again: ');
     expect(results[1].observed).toContain('emulator crashed');
+    expect(results[2]).toMatchObject({ test: 'tests/AE2.spec.ts', observed: expect.stringMatching(/^seen \(Seen while the app \(shop\) stopped during QA and did not start again: .*emulator crashed/s) });
   }, 60_000);
 });
 
