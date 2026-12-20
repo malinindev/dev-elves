@@ -208,6 +208,18 @@ describe('the fixes of what validation found', () => {
     c.commit('fix');
     expect(c.run('settle', { start }).output).toEqual({ changed: true, start });
   });
+  test('when no fixer answered, every finding of validation stays open, a failing scenario said once', () => {
+    const c = checkout();
+    mkdirSync(join(c.artifacts, 'check'), { recursive: true });
+    writeJson(join(c.artifacts, 'check', 'fix-last.json'), null);
+    writeFileSync(join(c.artifacts, 'check', 'findings.md'), '- Requirement R2 is not met: rounds down\n- Blind QA: scenario AE2 fails on mobile: shows 36.6. Its recorded test, which must pass after the fix: `x` (project mobile).\n');
+    writeJson(join(c.qa, 'failing.json'), [result('AE2', 'fail', 'tests/AE2.spec.ts', 'mobile', 'shows 36.6')]);
+    c.run('settle', { start: c.base });
+    expect(c.remarks()).toEqual([
+      'Not fixed after validation (no fix answered): Requirement R2 is not met: rounds down',
+      "Blind QA: scenario AE2 still fails on mobile after the fixes; its recorded test is qa/tests/AE2.spec.ts in the run's artifacts. What the tester saw: shows 36.6",
+    ]);
+  });
   test("the fixes of the final checks and of a gate keep their moves for the placement", () => {
     const c = checkout();
     buildState(c, [{ commit: 'a', into: 'b' }]);
