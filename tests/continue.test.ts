@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakePlaywright, fakeTools, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -337,7 +337,7 @@ describe('the preflight of a run', () => {
     mkdirSync(join(dir, 'claude'));
     const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
     fakePlaywright(bin);
-    const settings = { commit_checks: '', final_checks: '', publish_gates: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_fixtures: '', verify_command: '', integration_command: '', qa_login: '' };
+    const settings = { commit_checks: '', final_checks: '', publish_gates: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_users: '', qa_fixtures: '', qa_seed_command: '', qa_ready_path: '/', verify_command: '', integration_command: '', qa_login: '' };
     const run = (commitChecks: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
       runScript('engineer/scripts/preflight.ts', { ...settings, commit_checks: commitChecks, ...inputs }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
     return Object.assign(run, { dir });
@@ -414,7 +414,8 @@ describe('the preflight of a run', () => {
     const preflight = machine();
     mkdirSync(join(preflight.dir, 'fixtures'));
     const login = "await page.fill('#email', process.env.QA_EMAIL);\nawait page.fill('#password', process.env.QA_PASSWORD);";
-    const qa = { qa_start_command: 'node server.js', qa_login_test: login, qa_fixtures: 'fixtures' };
+    const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
+    const qa = { qa_start_command: server, qa_login_test: login, qa_fixtures: 'fixtures' };
     const refused = preflight('true', { QA_EMAIL: 'qa@example.com' }, qa);
     expect(refused.stderr).toContain("qa_login_test reads QA_PASSWORD, which the run's environment does not set");
     expect(refused.stderr).toContain('qa_fixtures: fixtures has no files.');
@@ -435,15 +436,38 @@ describe('the preflight of a run', () => {
     symlinkSync('/etc/hostname', join(preflight.dir, 'fixtures', 'linked'));
     expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, qa).stderr).toContain('qa_fixtures: fixtures has no files.');
     writeFileSync(join(preflight.dir, 'fixtures', 'one.pdf'), 'pdf');
-    expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, qa).output).toEqual({ ready: true });
-    // The tester's browser tool took the first fixture, from inside the checkout.
-    expect(readFileSync(join(preflight.dir, '.ew-qa-files', 'repo', 'fixtures', 'one.pdf'), 'utf8')).toBe('pdf');
+    // The tester's whole path, walked once: both users signed in, the first fixture added from the
+    // QA project, a test written there and replayed; nothing left in the checkout.
+    const users = { ...qa, qa_users: 'qa-owner@example.com, qa-second@example.com' };
+    expect(preflight('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, users).output).toEqual({ ready: true });
+    const project = join(preflight.dir, 'artifacts', 'qa-runtime', 'tester-check');
+    expect(readFileSync(join(project, 'files', 'repo', 'fixtures', 'one.pdf'), 'utf8')).toBe('pdf');
+    expect(readFileSync(join(project, 'runs.log'), 'utf8')).toBe('sign-in qa-owner@example.com\nsign-in qa-second@example.com\ntests/ew-tester-check.spec.ts\n');
+    expect(readFileSync(join(project, 'tests', 'ew-tester-check.spec.ts'), 'utf8')).toContain('secondPage');
+    expect(JSON.parse(readFileSync(join(project, 'test-env.json'), 'utf8')).second).toEndWith('auth-second.json');
+    expect(existsSync(join(preflight.dir, 'artifacts', 'qa-runtime', 'apps.json'))).toBe(false);
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: preflight.dir, encoding: 'utf8' }).split('\n').filter(line => line && !/artifacts|bin|claude|fixtures|outside|via-link|etc-link/.test(line))).toEqual([]);
     const denied = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1' }, qa);
-    expect(denied.stderr).toContain("The tester's browser tool could not add");
+    expect(denied.stderr).toContain("Blind QA's tester could not do its work here");
+    expect(denied.stderr).toContain('adding a file (browser_file_upload)');
     expect(denied.stderr).toContain('outside allowed roots');
-    expect(denied.stderr).toContain('Blind QA would be blocked on every scenario that adds a file');
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_users: 'a, b, c' }).stderr).toContain('qa_users names 3 accounts');
+    // The fixture is staged before the seed runs, which may move it.
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_seed_command: 'mv fixtures/one.pdf moved.pdf' }).output).toEqual({ ready: true });
+    renameSync(join(preflight.dir, 'moved.pdf'), join(preflight.dir, 'fixtures', 'one.pdf'));
+    // Apps that do not start refuse a new run; a continued run, whose earlier work may be why, goes on and names it.
+    const broken = { qa_start_command: 'exit 3' };
+    expect(preflight('true', {}, broken).stderr).toContain('The apps did not start for the check');
+    const continued = preflight('true', { ADOPTED_RUN_DIR: '/old-run' }, broken);
+    expect(continued.output).toEqual({ ready: true });
+    expect(continued.stderr).toContain("Warning: Blind QA's tester could not do its work here, checked on the way a scenario goes: The apps did not start for the check");
+    expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1', ADOPTED_RUN_DIR: '/old-run' }, qa).output).toBeNull();
+    // Settings that are wrong are not the earlier work's: a continued run is refused for them too.
+    const unset = preflight('true', { ADOPTED_RUN_DIR: '/old-run' }, { qa_apps: 'web: [unclosed' });
+    expect(unset.output).toBeNull();
+    expect(unset.stderr).toContain('The apps did not start for the check (not-configured)');
     // With no fixtures, a file of the check's own.
-    expect(preflight('true', {}, { qa_start_command: 'node server.js' }).output).toEqual({ ready: true });
+    expect(preflight('true', {}, { qa_start_command: server }).output).toEqual({ ready: true });
     expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });
     // Only the run's tools, bun, git and the system's own: no playwright-mcp.
     const bare = join(preflight.dir, 'bare');
@@ -452,7 +476,7 @@ describe('the preflight of a run', () => {
     const missing = preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', PATH: `${bare}:/usr/bin:/bin` }, qa);
     expect(missing.output).toBeNull();
     expect(missing.stderr).toContain('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine');
-  });
+  }, 60_000);
 
   test('a continued run is not refused for a check that fails on its earlier work, which it names', () => {
     const result = machine()('pnpm-that-does-not-exist lint', { ADOPTED_RUN_DIR: '/old-run' });

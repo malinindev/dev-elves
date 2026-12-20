@@ -108,7 +108,21 @@ if (process.argv[2] === 'run-test-mcp-server') {
           const denied = process.env.EW_FAKE_DENY_UPLOAD ? args.paths[0] : args.paths.find(file => !inside(file));
           if (denied) text(message.id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root + '/.playwright-mcp, ' + root, true);
           else { uploaded = args.paths.length; text(message.id, 'uploaded'); }
-        } else if (name === 'browser_evaluate') text(message.id, '### Result\\n' + uploaded);
+        } else if (name === 'browser_evaluate') text(message.id, '### Result\\n' + (args.function.includes('createElement') ? 'undefined' : uploaded));
+        // As the real one: the seed and every test are inside the workspace, a test inside the test folder.
+        else if (name === 'generator_setup_page') {
+          const seed = path.resolve(root, args.seedFile);
+          if (fs.existsSync(seed)) text(message.id, '### Paused at end of test. ready for interaction');
+          else text(message.id, 'Error: seed file not found: ' + args.seedFile, true);
+        } else if (name === 'generator_write_test') {
+          const file = path.resolve(root, args.fileName);
+          const tests = path.join(process.cwd(), 'tests');
+          if (!path.isAbsolute(args.fileName) && file.startsWith(root + path.sep) && file.startsWith(tests + path.sep)) {
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, args.code);
+            text(message.id, '### Result\\nTest written to ' + args.fileName);
+          } else text(message.id, 'Error: Test file did not match any of the test dirs: ' + path.relative(root, tests), true);
+        }
         // A call that never ends, as an action on what never becomes clickable did with no action limit.
         else if (name === 'browser_click' && args.target === 'hang') continue;
         else if (name === 'browser_click') text(message.id, 'clicked by ' + process.pid);
@@ -126,12 +140,14 @@ if (process.argv[4] === 'sign-in.config.mjs') {
     console.log('the sign-in page rejected ' + process.env.QA_EMAIL + ' with ' + process.env.QA_PASSWORD);
     process.exit(1);
   }
-  fs.writeFileSync(process.env.EW_QA_AUTH, JSON.stringify({ cookies: [{ name: 'session', value: String(process.env.QA_EMAIL) }], origins: [] }));
-  fs.appendFileSync('runs.log', 'sign-in\\n');
+  // The account of qa_users it signs in, when there is one.
+  const user = process.env.EW_QA_USER;
+  fs.writeFileSync(process.env.EW_QA_AUTH, JSON.stringify({ cookies: [{ name: 'session', value: String(user || process.env.QA_EMAIL) }], origins: [] }));
+  fs.appendFileSync('runs.log', 'sign-in' + (user ? ' ' + user : '') + '\\n');
   process.exit(0);
 }
 // What a recorded test sees: the saved session, and never a sign-in secret.
-fs.writeFileSync('test-env.json', JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null, email: process.env.QA_EMAIL ?? null }));
+fs.writeFileSync('test-env.json', JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null, second: process.env.EW_QA_AUTH_SECOND ?? null, email: process.env.QA_EMAIL ?? null }));
 const files = process.argv.slice(5);
 const specs = files.map(file => {
   const failed = fs.readFileSync(file, 'utf8').includes('FAIL');

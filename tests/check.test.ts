@@ -260,7 +260,7 @@ describe('the replay of every recorded scenario on the final code', () => {
     expect(c.run('replay', { ...c.qaSettings, qa_login_test: login }, [], { QA_EMAIL: 'qa@example.com' }).output).toEqual({ ran: true, passed: true, failed: 0 });
     expect(c.read('qa/runs.log')).toBe('sign-in\ntests/AE1.spec.ts\n');
     const seen = JSON.parse(c.read('qa/test-env.json'));
-    expect(seen).toEqual({ auth: expect.stringMatching(/\S/), email: null });
+    expect(seen).toEqual({ auth: expect.stringMatching(/\S/), second: '', email: null });
   });
   test("main scenarios are recorded on video; a failing test leaves a screenshot and a remark; one with no test is said", () => {
     const c = checkout();

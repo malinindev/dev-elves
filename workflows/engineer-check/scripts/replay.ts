@@ -20,7 +20,7 @@ const main = new Set(scenarios.filter(s => s.main).map(s => s.id));
 for (const file of existsSync(dir) ? readdirSync(dir) : []) if (/\.(webm|png)$/.test(file)) rmSync(join(dir, file));
 rmSync(join(dir, 'tested-tree'), { force: true });
 
-const settings = { apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: input('base'), login: input('qa_login_test') };
+const settings = { apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: input('base'), login: input('qa_login_test'), users: input('qa_users') };
 const { replayed, error } = await replay(settings, recorded, main);
 const name = (r: Recorded, ext: string) => `${r.id}${r.device === 'desktop' ? '' : `-${r.device}`}.${ext}`;
 for (const r of replayed) {

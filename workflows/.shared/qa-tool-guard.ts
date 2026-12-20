@@ -1,13 +1,17 @@
 // Stands between the QA tester and its browser server (Playwright's test MCP server) and gives
-// every tool call a limit: `bun qa-tool-guard.ts <limit-ms> <server command...>`. A call over it
+// every tool call a limit: `bun qa-tool-guard.ts <limit-ms> <root> <server command...>`. A call over it
 // is answered with an error the tester reads, and the server, which may be stuck in it, is ended
 // and started again on the next call, with the tester's own handshake. Archon holds a step's idle
-// limit while a tool call is open, so without this one hung call holds the whole run.
+// limit while a tool call is open, so without this one hung call holds the whole run. The guard
+// also answers the server's question for the workspace itself, with `root`, the QA project: the
+// server writes tests and reads the files the tester adds only inside it, and the tester's client
+// would give its own working folder, the checkout, where neither is.
 import { type ChildProcess, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 type Message = { id?: string | number; method?: string; params?: { requestId?: string | number }; result?: unknown; error?: unknown };
 
-const [limit, ...command] = process.argv.slice(2);
+const [limit, root, ...command] = process.argv.slice(2);
 const LIMIT_MS = Number(limit);
 const INIT_ID = 'ew-qa-guard-init';
 
@@ -81,6 +85,10 @@ function startServer(restart: boolean) {
   lines(child.stdout as NodeJS.ReadableStream, line => {
     if (server !== child) return;
     const message = parse(line);
+    if (message.method === 'roots/list' && message.id !== undefined) {
+      child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { roots: [{ uri: pathToFileURL(root).href, name: 'qa' }] } })}\n`);
+      return;
+    }
     if (message.id === INIT_ID && !message.method) {
       // The restarted server took the handshake: what the tester sent meanwhile goes on.
       if (initialized) child.stdin?.write(`${JSON.stringify(initialized)}\n`);

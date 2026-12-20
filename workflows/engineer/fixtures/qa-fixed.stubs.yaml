@@ -19,7 +19,7 @@ verify: { ran: true, passed: true, log: "/v.log" }
 build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
 check__context: { ui: true }
 check__requirements: { items: [{ id: R1, status: met, evidence: "x" }, { id: R2, status: unclear, evidence: "no test" }], unrequested: [], deviations: [] }
-check__qa__start: { apps: "web: http://localhost:3000", projects: desktop, scenarios: "## AE1", login: "await page.goto('/');", fixtures: "", problem: "", error: "" }
+check__qa__start: { apps: "web: http://localhost:3000", projects: desktop, scenarios: "## AE1", login: "await page.goto('/');", users: "", fixtures: "", problem: "", error: "" }
 check__qa__qa: { results: [{ id: AE1, device: desktop, status: fail, observed: "the report is empty", test: tests/AE1.spec.ts }], summary: "one failed" }
 check__qa__stop: { stopped: true }
 check__qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed, reason: "" }

@@ -25,11 +25,11 @@ export async function replay(settings: Settings, recorded: Recorded[], withVideo
   const started = await startApps(settings, Date.now() + 25 * 60_000);
   if ('problem' in started) return { replayed: [], error: `The apps did not start for the replay (${started.problem}): ${started.error}` };
   try {
-    const { auth, error: signInError } = signIn(settings.login);
+    const { error: signInError, ...sessions } = signIn(settings.login, settings.users);
     if (signInError) return { replayed: [], error: signInError };
     const runs = [
-      runTests(runnable.filter(r => withVideo.has(r.id)).map(r => r.test), true, 'results-video', settings.login, auth),
-      runTests(runnable.filter(r => !withVideo.has(r.id)).map(r => r.test), false, 'results', settings.login, auth),
+      runTests(runnable.filter(r => withVideo.has(r.id)).map(r => r.test), true, 'results-video', settings.login, sessions),
+      runTests(runnable.filter(r => !withVideo.has(r.id)).map(r => r.test), false, 'results', settings.login, sessions),
     ];
     const error = runs.map(r => r.error).filter(Boolean).join('\n');
     const results: TestResult[] = runs.flatMap(r => r.results);
