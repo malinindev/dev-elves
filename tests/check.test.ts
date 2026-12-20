@@ -31,7 +31,7 @@ function checkout() {
   const qaSettings = { qa_apps: '', qa_start_command: server, qa_ready_path: '/', qa_seed_command: '', base };
   /** Runs a script of the check; `nodes` is what the run's node-outcome listing holds. */
   const run = (script: string, inputs: Record<string, string> = {}, nodes: unknown[] = [], env: Record<string, string> = {}) =>
-    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes), ...env } });
+    runScript(`engineer-check/scripts/${script}.ts`, inputs, { artifacts, cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: outcomes(artifacts, nodes), ARCHON_NODE_EXECUTION: JSON.stringify({ path: `check__${script}` }), ...env } });
   const read = (path: string) => readFileSync(join(artifacts, path), 'utf8');
   const remarks = () => (existsSync(join(artifacts, 'remarks.json')) ? (JSON.parse(read('remarks.json')) as { scope: string; text: string }[]).map(r => r.text) : []);
   return { dir, artifacts, qa, git, base, commit, recordTest, qaSettings, run, read, remarks };
@@ -117,7 +117,7 @@ test('a requirement or example of the plan the check did not judge is a remark',
   const c = checkout();
   writeFileSync(join(c.artifacts, 'doc.md'), '# Plan\n\n## Requirements\n\n- R1. Totals round.\n- R2. Totals show.\n\n### AE1: totals\n');
   const items = [{ id: 'R1', status: 'met', evidence: 'src/a.ts:1' }];
-  expect(c.run('findings', { ui: 'false' }, [node('requirements', { items })]).output).toMatchObject({ any: false });
+  expect(c.run('findings', { ui: 'false' }, [node('check__requirements', { items })]).output).toMatchObject({ any: false });
   expect(c.remarks()).toEqual(['The requirements check (Codex) did not judge R2, AE1, so they were not checked against the code.']);
 });
 
@@ -184,6 +184,14 @@ describe('the fixes of what validation found', () => {
     writeJson(join(c.qa, 'repair.json'), [result('AE2', 'fail')]);
     expect(c.run('attempt', { fixer: 'fix', ...c.qaSettings, qa_start_command: '' }, [node('check__fix', fixed('complete'))]).output).toMatchObject({ done: false, failing: 1 });
     expect(c.read('qa/replay.md')).toContain('The apps did not start for the replay (not-configured)');
+  });
+  test("a fixer that failed outright leaves the answer before it, whose unfixed findings stay open", () => {
+    const c = checkout();
+    buildState(c);
+    writeJson(join(c.qa, 'repair.json'), []);
+    c.run('attempt', { fixer: 'fix', ...c.qaSettings }, [node('check__fix', fixed('failed', { unfixed: ['R2: needs a migration'] }))]);
+    c.run('attempt', { fixer: 'retries.refix', ...c.qaSettings }, [node('check__retries.refix', null)]);
+    expect(JSON.parse(c.read('check/fix-last.json'))).toMatchObject({ status: 'failed', unfixed: ['R2: needs a migration'] });
   });
   test('what the fixes left unsettled becomes remarks, and their review starts where they started', () => {
     const c = checkout();
@@ -364,6 +372,10 @@ describe('what a delivery ended with', () => {
     const c = checkout();
     delivered(c, shipped('refused', { problem: 'no changelog' }));
     expect(delivered(c, null).state).toMatchObject({ outcome: 'failed', pr_urls: ['https://github.com/o/r/pull/1'] });
+    // An adopted run's pull requests, which this run has not recorded yet.
+    const adopted = checkout();
+    writeJson(join(adopted.artifacts, 'ship', 'prs.json'), [{ url: 'https://github.com/o/r/pull/7', base: 'main', head: 'a' }]);
+    expect(delivered(adopted, null).state).toMatchObject({ pr_urls: ['https://github.com/o/r/pull/7'] });
   });
   test('the head names the commit the final checks accepted, which a later fix moves away from', () => {
     const c = checkout();
@@ -372,6 +384,13 @@ describe('what a delivery ended with', () => {
     writeFileSync(join(c.artifacts, 'check', 'validated'), validated);
     const sha = c.commit('a fix after validation');
     expect(c.run('head').output).toEqual({ sha, validated, refused: false });
+    // Final checks that stopped before accepting a commit: the code delivery first saw stands in.
+    const stopped = checkout();
+    const first = stopped.git('rev-parse', 'HEAD');
+    expect(stopped.run('head').output).toMatchObject({ validated: first });
+    expect(stopped.run('head').output).toMatchObject({ sha: first, validated: first });
+    const gateFix = stopped.commit('a fix of what a gate found');
+    expect(stopped.run('head').output).toEqual({ sha: gateFix, validated: first, refused: false });
   });
 });
 

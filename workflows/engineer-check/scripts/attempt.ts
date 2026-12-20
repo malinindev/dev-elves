@@ -20,8 +20,10 @@ const fixed = latestOutput(input('fixer')) as Fixed;
 const counter = join(process.env.ARTIFACTS_DIR ?? '', 'check', 'fix-attempts');
 const attempt = (existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0) + 1;
 writeFileSync(counter, String(attempt));
-// The last attempt's answer, which the step after the loop reads.
-writeFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'check', 'fix-last.json'), JSON.stringify(fixed));
+// The last answer, which the step after the loop reads: a fixer that gave none (it failed) leaves
+// the one before it, whose unfixed findings stay open.
+const last = join(process.env.ARTIFACTS_DIR ?? '', 'check', 'fix-last.json');
+if (fixed || !existsSync(last)) writeFileSync(last, JSON.stringify(fixed));
 
 const state = read();
 addMoves(state, fixed?.moves ?? []);

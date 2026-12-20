@@ -4,11 +4,18 @@
 // final checks accepted (`validated`), which delivery compares the published code with: a gate's
 // fix changes the code after validation, and the pull requests say so.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { emit } from 'archon:script';
 import { refusalOf, VALIDATED_FILE } from '../../.shared/refusals.ts';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const sha = git('rev-parse', 'HEAD');
-const validated = existsSync(VALIDATED_FILE()) ? readFileSync(VALIDATED_FILE(), 'utf8').trim() : sha;
+// Final checks that stopped before accepting a commit leave none: the code delivery first saw
+// stands in, so a gate's later fix of it is still said.
+if (!existsSync(VALIDATED_FILE())) {
+  mkdirSync(dirname(VALIDATED_FILE()), { recursive: true });
+  writeFileSync(VALIDATED_FILE(), sha);
+}
+const validated = readFileSync(VALIDATED_FILE(), 'utf8').trim();
 emit({ sha, validated, refused: refusalOf(git('rev-parse', 'HEAD^{tree}')) !== '' });

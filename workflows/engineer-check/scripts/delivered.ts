@@ -5,7 +5,7 @@
 // a fix of what the gate found; after one, the fix left the code as the gate refused it, and the
 // change is not published, as it is past the fixes too: the pack never gets around a gate.
 // Anything else that kept the pull requests from GitHub failed the delivery. The pull requests an
-// earlier attempt opened stay on record when a later one publishes nothing.
+// earlier attempt, or an adopted run, opened stay on record when a later one publishes nothing.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -23,7 +23,10 @@ mkdirSync(dir, { recursive: true });
 const counter = join(dir, 'gate-fixes');
 const fixesSoFar = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0;
 const stateFile = join(dir, 'state.json');
-const earlier = existsSync(stateFile) ? ((JSON.parse(readFileSync(stateFile, 'utf8')) as { pr_urls?: string[] }).pr_urls ?? []) : [];
+const prsFile = join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'prs.json');
+const recorded = existsSync(stateFile) ? ((JSON.parse(readFileSync(stateFile, 'utf8')) as { pr_urls?: string[] }).pr_urls ?? []) : [];
+const opened = existsSync(prsFile) ? (JSON.parse(readFileSync(prsFile, 'utf8')) as { url: string }[]).map(pr => pr.url) : [];
+const earlier = recorded.length ? recorded : opened;
 const finish = (outcome: 'published' | 'not-published' | 'failed', reason: string, fix = '') => {
   const prUrls = shipped?.pr_urls.length ? shipped.pr_urls : earlier;
   writeFileSync(stateFile, JSON.stringify({ outcome, reason, pr_urls: prUrls }, null, 2));

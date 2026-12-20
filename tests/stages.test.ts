@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -375,8 +375,13 @@ describe('the decision after a round of a plan or validation review loop, by rev
   test('a loop a failed step stopped leaves its open findings and the failure as remarks; one that completed, nothing', () => {
     const l = stageLoop();
     l.review([major, minor]);
+    // Check's validation review is a group of the same id, listed (pending) from the start.
     const ended = (nodes: unknown[]) =>
-      runScript('.shared/scripts/loop-ended.ts', { group: 'review', label: 'Plan review', key: 'plan' }, { artifacts: join(l.dir, 'artifacts'), cwd: l.dir, env: { NODE_OUTCOMES_FILE: outcomes(l.dir, nodes) } }).output;
+      runScript('.shared/scripts/loop-ended.ts', { group: 'review', label: 'Plan review', key: 'plan' }, {
+        artifacts: join(l.dir, 'artifacts'),
+        cwd: l.dir,
+        env: { NODE_OUTCOMES_FILE: outcomes(l.dir, [...nodes, { node_id: 'check__review', state: 'pending' }]), ARCHON_NODE_EXECUTION: JSON.stringify({ path: 'plan__review-ended' }) },
+      }).output;
     expect(ended([{ node_id: 'plan__review', state: 'completed' }])).toEqual({ failed: false });
     expect(l.remarks()).toEqual([]);
     expect(ended([{ node_id: 'plan__review', state: 'failed' }, { node_id: 'plan__review.revise', state: 'failed', error: 'timed out' }])).toEqual({ failed: true });
@@ -428,6 +433,21 @@ describe("Engineering's result", () => {
   test('a plan that could not be made, or a check that never delivered, fails the run', () => {
     expect(finish({ plan: { status: 'blocked', reason: 'U3 cannot work' } })).toMatchObject({ outcome: 'failed', summary: 'Planning failed: U3 cannot work' });
     expect(finish({ plan: approved })).toMatchObject({ outcome: 'failed', summary: 'The run ended without publishing its pull requests.', pr_urls: [] });
+  });
+});
+
+describe('open remarks', () => {
+  test('steps that add remarks at once lose none of them; a lock a dead step left is taken over', async () => {
+    const artifacts = scratch();
+    const writer = join(scratch(), 'writer.ts');
+    writeFileSync(writer, `import { addRemarks } from '${join(PACK, '.shared', 'remarks.ts')}';\nfor (let i = 0; i < 30; i++) addRemarks('whole change', [process.argv[2] + ' ' + i]);\n`);
+    mkdirSync(join(artifacts, 'remarks.json.lock'));
+    utimesSync(join(artifacts, 'remarks.json.lock'), new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+    const env = { ...process.env, ARTIFACTS_DIR: artifacts };
+    const writers = ['a', 'b', 'c'].map(name => Bun.spawn(['bun', writer, name], { env }));
+    expect(await Promise.all(writers.map(w => w.exited))).toEqual([0, 0, 0]);
+    expect(JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8'))).toHaveLength(90);
+    expect(readFileSync(join(artifacts, 'remarks.md'), 'utf8').split('\n- ')).toHaveLength(91);
   });
 });
 
