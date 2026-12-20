@@ -149,6 +149,7 @@ nodes:
       group: review
       label: Plan review
       key: plan
+      open: ""
     output_format:
       type: object
       additionalProperties: false

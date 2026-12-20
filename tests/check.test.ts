@@ -208,11 +208,18 @@ describe('the fixes of what validation found', () => {
     c.commit('fix');
     expect(c.run('settle', { start }).output).toEqual({ changed: true, start });
   });
-  test('when no fixer answered, every finding of validation stays open, a failing scenario said once', () => {
+  test('when no fixer answered, every finding of validation stays open; a scenario goes by its replay, said once', () => {
     const c = checkout();
     mkdirSync(join(c.artifacts, 'check'), { recursive: true });
     writeJson(join(c.artifacts, 'check', 'fix-last.json'), null);
-    writeFileSync(join(c.artifacts, 'check', 'findings.md'), '- Requirement R2 is not met: rounds down\n- Blind QA: scenario AE2 fails on mobile: shows 36.6. Its recorded test, which must pass after the fix: `x` (project mobile).\n');
+    writeFileSync(join(c.artifacts, 'check', 'findings.md'), [
+      '- Requirement R2 is not met: rounds down',
+      '- Blind QA: scenario AE2 fails on mobile: shows 36.6. Its recorded test, which must pass after the fix: `x` (project mobile).',
+      '- Blind QA: scenario AE3 fails on desktop: no total. Its recorded test, which must pass after the fix: `y` (project desktop).',
+      '',
+    ].join('\n'));
+    // AE3's recorded test passed on the replay after the fix: settled.
+    writeJson(join(c.qa, 'repair.json'), [result('AE2', 'fail', 'tests/AE2.spec.ts', 'mobile', 'shows 36.6'), result('AE3', 'fail', 'tests/AE3.spec.ts', 'desktop', 'no total')]);
     writeJson(join(c.qa, 'failing.json'), [result('AE2', 'fail', 'tests/AE2.spec.ts', 'mobile', 'shows 36.6')]);
     c.run('settle', { start: c.base });
     expect(c.remarks()).toEqual([
@@ -320,6 +327,20 @@ describe('the final checks', () => {
     for (let i = 0; i < 5; i++) expect(finalChecks(c, { check_rounds: '9', commit_checks: 'exit 1' })).toMatchObject({ done: false });
     expect(finalChecks(c, { check_rounds: '9', commit_checks: 'exit 1' })).toMatchObject({ done: true });
     expect(c.remarks()[0]).toContain('after 5 fixes');
+  });
+  test('red checks a fix then failed on stay open: a final loop stopped by it says they were red, and where the log is', () => {
+    const c = checkout();
+    const output = finalChecks(c, { commit_checks: 'echo type error; exit 1' });
+    expect(output).toMatchObject({ done: false });
+    const open = join(c.artifacts, 'check', 'final-open.md');
+    const listing = [node('check__final', null), { node_id: 'check__final.fix-checks', state: 'failed', error: 'timed out' }];
+    expect(c.run('../../.shared/scripts/loop-ended', { group: 'final', label: 'The final checks', key: '', open }, listing).output).toEqual({ failed: true });
+    expect(c.remarks()).toEqual([
+      'The final checks stopped: fix-checks (timed out) failed, so what it had not settled stays as it was.',
+      expect.stringMatching(/^The final checks: They were red when the fix of them started: see .+\.log$/),
+    ]);
+    finalChecks(c, { final_checks: 'true', commit_checks: 'true' });
+    expect(existsSync(open)).toBe(false);
   });
   test('past the fixes check_rounds allows, the change is published with them red, as a remark', () => {
     const c = checkout();

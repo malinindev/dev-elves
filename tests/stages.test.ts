@@ -377,7 +377,7 @@ describe('the decision after a round of a plan or validation review loop, by rev
     l.review([major, minor]);
     // Check's validation review is a group of the same id, listed (pending) from the start.
     const ended = (nodes: unknown[]) =>
-      runScript('.shared/scripts/loop-ended.ts', { group: 'review', label: 'Plan review', key: 'plan' }, {
+      runScript('.shared/scripts/loop-ended.ts', { group: 'review', label: 'Plan review', key: 'plan', open: '' }, {
         artifacts: join(l.dir, 'artifacts'),
         cwd: l.dir,
         env: { NODE_OUTCOMES_FILE: outcomes(l.dir, [...nodes, { node_id: 'check__review', state: 'pending' }]), ARCHON_NODE_EXECUTION: JSON.stringify({ path: 'plan__review-ended' }) },

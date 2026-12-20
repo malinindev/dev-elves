@@ -481,6 +481,7 @@ nodes:
       group: retries
       label: The fixes of what validation found
       key: ""
+      open: ""
     output_format:
       type: object
       additionalProperties: false
@@ -498,6 +499,7 @@ nodes:
       group: review
       label: Review of the validation fixes
       key: check-fixes
+      open: ""
     output_format:
       type: object
       additionalProperties: false
@@ -515,6 +517,8 @@ nodes:
       group: final
       label: The final checks
       key: ""
+      # What final-checks leaves while a fix of red checks runs.
+      open: "$ARTIFACTS_DIR/check/final-open.md"
     output_format:
       type: object
       additionalProperties: false
@@ -532,6 +536,7 @@ nodes:
       group: deliver
       label: Delivery
       key: ""
+      open: ""
     output_format:
       type: object
       additionalProperties: false

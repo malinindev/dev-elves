@@ -2,7 +2,9 @@
 // 0.19: no further round runs, and nothing the loop would write when it ends is written. When the
 // group failed, this says so as an open remark of the whole change, and a review loop (`key`, its
 // state under loops/) is ended with its open findings as remarks, so the run goes on with what
-// the loop left. Anything else (completed, skipped) says nothing.
+// the loop left; so is `open`, a file a body step keeps with what is open while the loop runs.
+// Anything else (completed, skipped) says nothing.
+import { existsSync, readFileSync } from 'node:fs';
 import { emit, input } from 'archon:script';
 import { groupRun } from '../outcomes.ts';
 import { addRemarks, WHOLE } from '../remarks.ts';
@@ -21,6 +23,8 @@ if (failed) {
     open.push(...abandon(loop, `stopped: ${steps} failed`));
     writeLoop(key, loop);
   }
+  const file = input('open');
+  if (file && existsSync(file)) open.push(...readFileSync(file, 'utf8').split('\n').filter(Boolean));
   addRemarks(WHOLE, [`${label} stopped: ${steps} failed, so what it had not settled stays as it was.`, ...open.map(r => `${label}: ${r}`)]);
 }
 emit({ failed });
