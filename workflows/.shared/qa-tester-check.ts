@@ -68,7 +68,7 @@ function client(server: ChildProcess) {
 /** The test the check writes and replays: the start page, signed in, for each user. */
 function checkTest(second: boolean): string {
   const users = second ? '{ page, secondPage }' : '{ page }';
-  const visit = (page: string) => `  await ${page}.goto('/');\n  await expect(${page}.locator('body')).toBeVisible();\n`;
+  const visit = (page: string) => `  await ${page}.goto('/');\n  await expect(${page}.locator('body')).toBeAttached();\n`;
   return `import { test, expect } from 'ew-qa';\n\ntest('${LABEL}', async (${users}) => {\n${visit('page')}${second ? visit('secondPage') : ''}});\n`;
 }
 
@@ -91,7 +91,8 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     const file = fixture ? stageFixtures([fixture], files)[0] : join(files, 'upload-check.txt');
     if (!fixture) await Bun.write(file, 'upload check\n');
     const started = await startApps(settings, Date.now() + 15 * 60_000, false);
-    if ('problem' in started) return { problem: `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`, inApp: true };
+    // The apps or the seed failing may be the checkout's code; a missing tool or wrong settings are not.
+    if ('problem' in started) return { problem: `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`, inApp: started.problem === 'app-failed' || started.problem === 'environment' };
     const second = Boolean(settings.login.trim()) && users.length === 2;
     writeTestProject(started.apps, false, settings.login, playwright, second, project);
     const { error: signInError, ...sessions }: Sessions & { error: string } = signIn(settings.login, settings.users, project);

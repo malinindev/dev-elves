@@ -462,6 +462,10 @@ describe('the preflight of a run', () => {
     expect(continued.output).toEqual({ ready: true });
     expect(continued.stderr).toContain("Warning: Blind QA's tester could not do its work here, checked on the way a scenario goes: The apps did not start for the check");
     expect(preflight('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1', ADOPTED_RUN_DIR: '/old-run' }, qa).output).toBeNull();
+    // Settings that are wrong are not the earlier work's: a continued run is refused for them too.
+    const unset = preflight('true', { ADOPTED_RUN_DIR: '/old-run' }, { qa_apps: 'web: [unclosed' });
+    expect(unset.output).toBeNull();
+    expect(unset.stderr).toContain('The apps did not start for the check (not-configured)');
     // With no fixtures, a file of the check's own.
     expect(preflight('true', {}, { qa_start_command: server }).output).toEqual({ ready: true });
     expect(preflight('true', {}, { ...qa, qa_start_command: '' }).output).toEqual({ ready: true });

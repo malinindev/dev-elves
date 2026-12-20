@@ -687,8 +687,8 @@ test('two users', async ({ page, secondPage }) => {
     expect(problem).toBeUndefined();
     expect(readFileSync(join(project, 'tests', 'ew-tester-check.spec.ts'), 'utf8')).toContain('secondPage');
   }, 180_000);
-  test.skipIf(!real)("Playwright: a modal dialog on the app's start page does not stop the file going in", async () => {
-    const modal = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("<h1>Bills</h1><dialog id=d>Accept cookies</dialog><script>d.showModal()</script>", { headers: { "content-type": "text/html" } }) })'`;
+  test.skipIf(!real)("Playwright: a modal dialog, or a body of no height, on the app's start page does not stop the check", async () => {
+    const modal = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("<style>body{margin:0;height:0}</style><h1>Bills</h1><dialog id=d>Accept cookies</dialog><script>d.showModal()</script>", { headers: { "content-type": "text/html" } }) })'`;
     expect((await walk(String(real), { command: modal, login: '' })).problem).toBeUndefined();
   }, 180_000);
 });
