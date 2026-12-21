@@ -251,7 +251,31 @@ describe('a run that goes on from an earlier one', () => {
     oldBuild(run, true);
     const result = run.start('go on');
     expect(result.output).toBeNull();
-    expect(result.stderr).toContain('no record of the commit');
+    expect(result.stderr).toContain('has no commit it started on');
+  });
+
+  test('follows a chain of adopted runs to its first run however long it is, and names a loop or a missing record', () => {
+    // old-run adopted r1, r1 adopted r2, … r23 adopted r24, the first run: 25 runs.
+    const chain = (last: string) =>
+      `#!/bin/sh\ncase "$3" in\n  old-run) n=1 ;;\n  r*) n=$(( \${3#r} + 1 )) ;;\n  *) echo '{"item":{"key":"PPW-373"}}'; exit 0 ;;\nesac\n` +
+      `if [ "$2" = get ] && [ "$n" -le 24 ]; then echo "{\\"adopted_from_run_id\\":\\"r$n\\",\\"metadata\\":{\\"continuation\\":{\\"mode\\":\\"adopt\\"}}}"; ` +
+      `elif [ "$2" = get ]; then ${last}; else echo '{"item":{"key":"PPW-373"}}'; fi\n`;
+    const run = earlierRun();
+    oldBuild(run, true);
+    writeFileSync(join(run.bin, 'archon'), chain(`echo '{"checkout_baseline":{"commit":"${run.base}"},"metadata":{"inputs":{"task":"Fix the sidebar"}}}'`), { mode: 0o755 });
+    expect(run.start('go on').output).toMatchObject({ base: run.base, adopted: true });
+    const looped = earlierRun();
+    oldBuild(looped, true);
+    writeFileSync(join(looped.bin, 'archon'), chain(`echo '{"adopted_from_run_id":"r3"}'`), { mode: 0o755 });
+    const loop = looped.start('go on');
+    expect(loop.output).toBeNull();
+    expect(loop.stderr).toContain('comes back to run r3 after 25 runs');
+    const lost = earlierRun();
+    oldBuild(lost, true);
+    writeFileSync(join(lost.bin, 'archon'), chain('echo "run r24 not found" >&2; exit 1'), { mode: 0o755 });
+    const missing = lost.start('go on');
+    expect(missing.output).toBeNull();
+    expect(missing.stderr).toContain('no record of run r24, run 25 of the chain of adopted runs (run r24 not found)');
   });
 
   test('is refused when the earlier run has no plan', () => {

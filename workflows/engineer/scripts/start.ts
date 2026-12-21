@@ -28,10 +28,15 @@ type RunRecord = {
   metadata?: { inputs?: Record<string, string>; continuation?: { mode?: string } };
 };
 
-/** Archon's record of a run, or null. */
-function record(id: string): RunRecord | null {
+/** Archon's record of a run, or what Archon answered instead. */
+function record(id: string): { run: RunRecord } | { error: string } {
   const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
-  return (answer.status === 0 ? JSON.parse(answer.stdout) : null) as RunRecord | null;
+  if (answer.status !== 0) return { error: (answer.stderr || answer.stdout || answer.error?.message || `exit ${answer.status}`).trim().split('\n')[0] ?? '' };
+  try {
+    return { run: JSON.parse(answer.stdout) as RunRecord };
+  } catch {
+    return { error: `not JSON: ${answer.stdout.trim().slice(0, 200)}` };
+  }
 }
 
 /**
@@ -39,24 +44,30 @@ function record(id: string): RunRecord | null {
  * no other run's record): a run that adopted another started on that run's work, with a note for a
  * task. Its start commit is the base, never taken from artifacts or git refs, which agents could
  * rewrite: hooks and review rules are read from it. A `--supersedes` run records its predecessor
- * the same way but started on a fresh checkout, so the chain ends there.
+ * the same way but started on a fresh checkout, so the chain ends there. The chain is followed to
+ * its end however long it is; `problem` says why no base was found.
  */
-function firstRun(): { base: string; task: string } {
+function firstRun(): { base: string; task: string; problem: string } {
+  const seen: string[] = [];
   let id = basename(adopted);
-  for (let hops = 0; hops < 20; hops += 1) {
-    const run = record(id);
-    if (run?.adopted_from_run_id && (run.metadata?.continuation?.mode ?? 'adopt') === 'adopt') {
+  while (!seen.includes(id)) {
+    seen.push(id);
+    const got = record(id);
+    if ('error' in got) return { base: '', task: '', problem: `Archon gave no record of run ${id}, ${seen.length === 1 ? 'the run to adopt' : `run ${seen.length} of the chain of adopted runs`} (${got.error})` };
+    const { run } = got;
+    if (run.adopted_from_run_id && (run.metadata?.continuation?.mode ?? 'adopt') === 'adopt') {
       id = run.adopted_from_run_id;
       continue;
     }
-    const commit = run?.checkout_baseline?.commit ?? '';
-    return { base: /^[0-9a-f]{40}$/.test(commit) ? commit : '', task: run?.metadata?.inputs?.task ?? '' };
+    const commit = run.checkout_baseline?.commit ?? '';
+    const base = /^[0-9a-f]{40}$/.test(commit) ? commit : '';
+    return { base, task: run.metadata?.inputs?.task ?? '', problem: base ? '' : `Archon's record of run ${id}, the first of the ${seen.length} adopted runs, has no commit it started on` };
   }
-  return { base: '', task: '' };
+  return { base: '', task: '', problem: `The chain of adopted runs comes back to run ${id} after ${seen.length} runs` };
 }
 
 /** Why the adopted run cannot be continued, or '' when it can. */
-function unadoptable(base: string): string {
+function unadoptable(base: string, problem: string): string {
   const run = basename(adopted);
   if (!existsSync(join(adopted, 'plan', 'units.json')) || !existsSync(join(adopted, 'plan', 'approved-doc.md'))) {
     return `Run ${run} has no plan to go on from: start a new run instead of adopting it.`;
@@ -65,7 +76,7 @@ function unadoptable(base: string): string {
   if (existsSync(join(adopted, 'ship', 'prs.json')) && !existsSync(join(adopted, 'check', 'state.json'))) {
     return `Run ${run} already opened its pull requests: continue the work in them instead of adopting the run.`;
   }
-  if (!base) return `Archon has no record of the commit run ${run} started on: start a new run instead of adopting it.`;
+  if (!base) return `${problem}: start a new run instead of adopting it.`;
   return '';
 }
 
@@ -196,7 +207,7 @@ function adopt(note: string, base: string) {
 }
 
 const skipped = await writeStepMcp();
-if (skipped.length) console.error(`MCP servers left out: ${skipped.join(', ')}`);
+if (skipped.length) console.error(`Warning, not an error: these MCP servers are left out of the agent steps: ${skipped.join(', ')}`);
 
 type Spec = { outcome?: string; document?: string; approved?: boolean } | null;
 const text = input('spec');
@@ -204,8 +215,8 @@ const spec = (text && text !== 'null' ? JSON.parse(text) : null) as Spec;
 const usable = (spec?.outcome === 'continue' || spec?.outcome === 'ready') && Boolean(spec?.document?.trim());
 const key = item()?.item.key ?? '';
 const taskKey = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(key) ? key : '';
-const first = adopted ? firstRun() : { base: git('rev-parse', 'HEAD'), task: input('task') };
-const why = adopted ? unadoptable(first.base) : '';
+const first = adopted ? firstRun() : { base: git('rev-parse', 'HEAD'), task: input('task'), problem: '' };
+const why = adopted ? unadoptable(first.base, first.problem) : '';
 recordRunBranch();
 
 if (why) {
