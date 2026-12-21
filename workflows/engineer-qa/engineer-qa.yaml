@@ -69,8 +69,9 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
-          # Takes a group the last loop left in hand, and may start a stopped app again.
-          timeout: 1800000
+          # Takes a group the last loop left in hand, and may start the apps again: a stopped one, or
+          # all of them to replay the passing tests on fresh data (up to 25 minutes, then the tests).
+          timeout: 5400000
           with:
             lanes: $start.output.lanes
           output_format:
@@ -192,8 +193,9 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
-          # A stopped app is started again here: the seed takes up to 5 minutes, each app up to 5 more.
-          timeout: 1800000
+          # The apps start again here, a stopped one or all to replay the passing tests on fresh data:
+          # the seed takes up to 5 minutes, each app up to 5 more, then the tests run.
+          timeout: 5400000
           with:
             lanes: $start.output.lanes
             group: testers
@@ -221,8 +223,9 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
-          # Takes a group the last loop left in hand, and may start a stopped app again.
-          timeout: 1800000
+          # Takes a group the last loop left in hand, and may start the apps again: a stopped one, or
+          # all of them to replay the passing tests on fresh data (up to 25 minutes, then the tests).
+          timeout: 5400000
           with:
             lanes: $start.output.lanes
           output_format:
@@ -295,8 +298,9 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
-          # A stopped app is started again here: the seed takes up to 5 minutes, each app up to 5 more.
-          timeout: 1800000
+          # The apps start again here, a stopped one or all to replay the passing tests on fresh data:
+          # the seed takes up to 5 minutes, each app up to 5 more, then the tests run.
+          timeout: 5400000
           with:
             lanes: $start.output.lanes
             group: testers-resumed

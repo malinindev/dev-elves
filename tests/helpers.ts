@@ -173,6 +173,8 @@ const specs = files.map(file => {
   return { file: file.replace(/^tests\\//, ''), tests: [{ projectName: file.startsWith('tests/mobile/') ? 'mobile' : 'desktop', results: [result] }] };
 });
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ suites: [{ specs }] }));
+// Runs may go side by side, one per lane: each keeps the session it had in its own output.
+fs.writeFileSync(path.join(out, 'test-env.json'), JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null }));
 fs.appendFileSync('runs.log', (process.env.EW_QA_VIDEO === 'on' ? 'video: ' : '') + files.join(' ') + '\\n');
 `);
 }

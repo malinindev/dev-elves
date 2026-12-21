@@ -3,8 +3,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { runTests, type Settings, signIn, writeTestProject } from '../workflows/.shared/qa-app.ts';
-import { type Answer, type Check, judge, lanesFinished, MAX_ATTEMPTS, pickGroup, planLanes, recordLane } from '../workflows/.shared/qa-lanes.ts';
+import { runTests, type Settings, signIn, stopApp, writeTestProject } from '../workflows/.shared/qa-app.ts';
+import { type Answer, type Check, judge, lanesFinished, MAX_ATTEMPTS, pickGroup, planLanes, recordLane, recordSessions } from '../workflows/.shared/qa-lanes.ts';
 import { ownCode } from '../workflows/.shared/qa-guard-tools.ts';
 import { testerPathProblem } from '../workflows/.shared/qa-tester-check.ts';
 import { fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
@@ -688,7 +688,7 @@ describe('blind QA lanes', () => {
     // Errors of an earlier session do not count.
     writeFileSync(join(dir, 'lanes', '1', 'tool-errors.jsonl'), `${JSON.stringify({ at: 500, tool: 'browser_navigate', text: 'Error: page crashed while loading' })}\n`);
     recordLane(1, { results: [answer('AE1', 'pass'), answer('AE2', 'blocked', { blocked_by: 'tool', evidence: 'page crashed while loading' })], summary: 'one' }, false, dir);
-    expect(lane(dir, 1, 'results.json')).toEqual([{ id: 'AE1', device: 'desktop', status: 'pass', observed: 'seen', test: 'tests/AE1.spec.ts', lane: 1 }]);
+    expect(lane(dir, 1, 'results.json')).toEqual([{ id: 'AE1', device: 'desktop', status: 'pass', observed: 'seen', test: 'tests/AE1.spec.ts', lane: 1, attempt: 1 }]);
     expect(lane(dir, 1, 'queue.json')).toEqual([{ id: 'AE2', device: 'desktop', attempt: 2, note: expect.stringContaining('page crashed while loading') }]);
     expect(lanesFinished(1, dir)).toBe(false);
     for (const attempt of [2, 3]) {
@@ -874,7 +874,7 @@ test('two users', async ({ page, secondPage }) => {
 `;
       writeFileSync(join(dir, 'qa', 'tests', 'slow.spec.ts'), timed(true));
       writeFileSync(join(dir, 'qa', 'tests', 'fast.spec.ts'), timed(false));
-      const { results } = runTests(['tests/slow.spec.ts', 'tests/fast.spec.ts'], false, 'results', login, sessions);
+      const { results } = await runTests(['tests/slow.spec.ts', 'tests/fast.spec.ts'], false, 'results', login, sessions);
       expect(results.map(r => [r.file, r.status, r.error])).toEqual([['tests/fast.spec.ts', 'passed', ''], ['tests/slow.spec.ts', 'passed', '']]);
     } finally {
       process.env.ARTIFACTS_DIR = artifacts;
@@ -993,6 +993,63 @@ describe('an app that stops during QA', () => {
     expect(results[1].observed).toContain('emulator crashed');
     expect(results[2]).toMatchObject({ test: 'tests/AE2.spec.ts', observed: expect.stringMatching(/^seen \(Seen while the app \(shop\) stopped during QA and did not start again: .*emulator crashed/s) });
   }, 60_000);
+});
+
+describe('passing tests replayed on freshly started apps', () => {
+  const installed = Bun.which('playwright-mcp');
+  const real = installed ? [join(dirname(realpathSync(installed)), 'node_modules', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) : undefined;
+
+  test.skipIf(!real)('a pass whose test relies on what the tester made by hand goes back to its lane, on a running app; one that makes its own data is kept', async () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    const qa = join(artifacts, 'qa');
+    // An app whose folders live in memory: a start begins with none, as a reset emulator does.
+    const app = join(dir, 'app.ts');
+    writeFileSync(app, `const folders: string[] = [];
+Bun.serve({ port: Number(process.env.PORT), fetch: request => {
+  const url = new URL(request.url);
+  if (url.pathname === '/make') folders.push(url.searchParams.get('name') ?? '');
+  if (url.pathname === '/crash') setTimeout(() => process.exit(1), 50);
+  return new Response('<ul>' + folders.map(f => '<li>' + f + '</li>').join('') + '</ul>', { headers: { 'content-type': 'text/html' } });
+} });
+`);
+    const free = Bun.serve({ port: 0, fetch: () => new Response('') });
+    const url = `http://localhost:${free.port}`;
+    free.stop(true);
+    const previous = process.env.ARTIFACTS_DIR;
+    process.env.ARTIFACTS_DIR = artifacts;
+    try {
+      mkdirSync(join(qa, 'tests'), { recursive: true });
+      writeJson(join(artifacts, 'qa-runtime', 'apps.json'), [{ name: 'notes', url, ready: '/' }]);
+      writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: notes\n  paths: [app.ts]\n  start: ${process.execPath} ${app}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' });
+      writeTestProject([{ name: 'notes', url }], false, '', String(real));
+      const spec = (body: string) => `import { test, expect } from 'ew-qa';\ntest('t', async ({ page }) => {\n${body}\n});\n`;
+      writeFileSync(join(qa, 'tests', 'AE2.spec.ts'), spec("  await page.goto('/crash');\n  await expect(page.getByText('Board')).toBeVisible({ timeout: 2000 });"));
+      writeFileSync(join(qa, 'tests', 'AE1.spec.ts'), spec("  await page.goto('/make?name=AE1 Notes');\n  await expect(page.getByText('AE1 Notes')).toBeVisible();"));
+      planLanes(['AE1', 'AE2'], ['desktop'], 1, qa);
+      pickGroup(1, qa);
+      writeFileSync(join(qa, 'lanes', '1', 'accounts.json'), '[]');
+      const pass = (id: string): Answer => ({ id, device: 'desktop', status: 'pass', observed: 'seen', test: `tests/${id}.spec.ts`, blocked_by: '', evidence: '' });
+      await recordSessions(1, () => ({ results: [pass('AE1'), pass('AE2')], summary: '' }), join(PACK, '.shared', 'qa-tool-guard.ts'), qa);
+      const lane = (file: string) => JSON.parse(readFileSync(join(qa, 'lanes', '1', file), 'utf8'));
+      expect(lane('results.json')).toEqual([expect.objectContaining({ id: 'AE1', status: 'pass', test: 'tests/AE1.spec.ts', fresh: true })]);
+      expect(lane('queue.json')).toEqual([expect.objectContaining({ id: 'AE2', attempt: 2, note: expect.stringContaining('failed when replayed on the apps started again after the seed') })]);
+      // The replay of AE2 stopped the app; the tester the check goes back to gets it running again.
+      expect(await fetch(url).then(r => r.ok, () => false)).toBe(true);
+      // On the last attempt the pass stands without its test, with why.
+      pickGroup(1, qa);
+      writeFileSync(join(qa, 'lanes', '1', 'current.json'), JSON.stringify({ checks: [{ id: 'AE2', device: 'desktop', attempt: MAX_ATTEMPTS, note: '' }], started: 0 }));
+      await recordSessions(1, () => ({ results: [pass('AE2')], summary: '' }), join(PACK, '.shared', 'qa-tool-guard.ts'), qa);
+      expect(lane('queue.json')).toEqual([]);
+      expect(lane('results.json')).toEqual([
+        expect.objectContaining({ id: 'AE1', fresh: true }),
+        expect.objectContaining({ id: 'AE2', status: 'pass', test: '', observed: expect.stringContaining('failed when replayed on the apps started again, so it is not kept') }),
+      ]);
+    } finally {
+      stopApp();
+      process.env.ARTIFACTS_DIR = previous;
+    }
+  }, 180_000);
 });
 
 describe("the tester's browser tool has a limit per call", () => {

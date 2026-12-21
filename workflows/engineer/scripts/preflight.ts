@@ -3,7 +3,7 @@
 // exactly what to fix. Every tool is called the way the run calls it: the check commands and
 // `claude` through `bash -c`, not a login shell, which could put another `claude` first on PATH.
 // It also finds the gates a push passes (git hooks, Claude Code and Codex hooks), which the
-// settings must name once /setup-repo folded their checks into final_checks, checks that blind QA
+// settings must name, each with the check of final_checks that covers it, checks that blind QA
 // can sign in and has its files, and refuses settings that still lean on a key 0.12.0 retired.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -135,12 +135,27 @@ export function publishGates(root = '.'): Gate[] {
   return gates;
 }
 
-/** The gates publish_gates does not name, one line each. */
-export function unlistedGates(listed: string, root = '.'): string[] {
-  const named = listed.split(/[,\s]+/).filter(Boolean);
-  return publishGates(root)
-    .filter(gate => !named.includes(gate.id))
-    .map(gate => `The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`);
+/**
+ * What keeps the push gates from being met before the push, one line each: a gate publish_gates
+ * does not name, or names without the check of final_checks that covers it (`id=<words of that
+ * check>`, or `id=none` for a gate that stops nothing). final_checks reads the whole branch, as a
+ * gate on the push does; a check only in commit_checks sees one commit at a time.
+ */
+export function gateProblems(listed: string, finalChecks: string, root = '.'): string[] {
+  const named = new Map(
+    listed
+      .split(',')
+      .map(entry => entry.trim())
+      .filter(Boolean)
+      .map(entry => [entry.split('=')[0].trim(), entry.includes('=') ? entry.slice(entry.indexOf('=') + 1).trim() : ''] as const),
+  );
+  return publishGates(root).flatMap(gate => {
+    const check = named.get(gate.id);
+    if (check === undefined) return [`The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`];
+    if (!check) return [`publish_gates names the gate ${gate.id} without the check that covers it: write it as ${gate.id}=<words of the final_checks command that runs its check over the whole branch>, or ${gate.id}=none when its script stops nothing (/setup-repo does this).`];
+    if (check === 'none' || finalChecks.includes(check)) return [];
+    return [`publish_gates says the gate ${gate.id} is covered by "${check}", which final_checks does not run: put that check into final_checks, over the whole branch as the gate reads it (a check in commit_checks sees one commit at a time), or run /setup-repo.`];
+  });
 }
 
 /** What blind QA lacks to run, sign in and add files, one line each; nothing when QA is not set up. */
@@ -209,7 +224,7 @@ if (import.meta.main) {
   // or a user from signing in: the run is there to fix it, so it is named and the run goes on.
   if (path?.inApp && process.env.ADOPTED_RUN_DIR) console.error(`Warning: ${path.problem}`);
   else if (path) problems.push(path.problem);
-  const gates = unlistedGates(input('publish_gates'));
+  const gates = gateProblems(input('publish_gates'), input('final_checks'));
   // A machine that is not ready refuses at once; the commands are tried only on a ready one.
   if (!problems.length) {
     const failing = await failingChecks(commands);

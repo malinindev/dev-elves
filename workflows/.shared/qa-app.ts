@@ -348,20 +348,21 @@ export async function appsDown(): Promise<string[]> {
 /**
  * Starts the apps of this QA again, on their ports and after the seed, signs in again (a restarted
  * emulator may not know the earlier sessions) and points the testers' configs at the new sessions.
- * Run between the testers' sessions, never during one. Returns why it failed, or ''.
+ * Run between the testers' sessions, never during one. Returns why it failed, or the new sessions
+ * and the login test, which the tests run with.
  */
-export async function restartApps(guard: string, deadline: number): Promise<string> {
-  if (!existsSync(SETTINGS_FILE())) return 'QA kept no record of how it started the apps.';
+export async function restartApps(guard: string, deadline: number): Promise<{ error: string } | { lanes: Sessions[]; login: string }> {
+  if (!existsSync(SETTINGS_FILE())) return { error: 'QA kept no record of how it started the apps.' };
   const settings = JSON.parse(readFileSync(SETTINGS_FILE(), 'utf8')) as Settings;
   const started = await startApps(settings, deadline);
-  if ('problem' in started) return started.error;
+  if ('problem' in started) return { error: started.error };
   const signed = signIn(settings.login, settings.users);
   if (signed.error) {
     stopApp();
-    return signed.error;
+    return { error: signed.error };
   }
   writeTesterConfigs(signed.lanes, settings.login, playwrightDir(), guard);
-  return '';
+  return { lanes: signed.lanes, login: settings.login };
 }
 
 /**
@@ -559,18 +560,34 @@ export type TestResult = { file: string; project: string; status: 'passed' | 'fa
  * an output folder of their own, signed in by the saved session `auth` and without the sign-in
  * secrets. Returns each test's result, or the runner's error when it reported none.
  */
-export function runTests(files: string[], video: boolean, out: string, login: string, sessions: Sessions, dir = QA_DIR()): { results: TestResult[]; error: string } {
+export async function runTests(files: string[], video: boolean, out: string, login: string, sessions: Sessions, dir = QA_DIR()): Promise<{ results: TestResult[]; error: string }> {
   if (!files.length) return { results: [], error: '' };
   rmSync(join(dir, out), { recursive: true, force: true });
-  const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'playwright.config.mjs', ...files], {
-    cwd: dir,
-    encoding: 'utf8',
-    timeout: 60 * 60_000,
-    maxBuffer: 64 * 1024 * 1024,
-    env: testEnv(login, sessions, { EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' }),
+  // Not spawnSync: the lanes' runs go side by side, each with its own accounts.
+  const run = await new Promise<{ status: number | null; signal: string | null; output: string }>(resolve => {
+    const child = spawn('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'playwright.config.mjs', ...files], {
+      cwd: dir,
+      env: testEnv(login, sessions, { EW_QA_OUT: `./${out}`, EW_QA_VIDEO: video ? 'on' : 'off' }),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    const keep = (chunk: Buffer) => {
+      output = (output + chunk.toString()).slice(-64 * 1024);
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const timer = setTimeout(() => child.kill('SIGKILL'), 60 * 60_000);
+    child.on('error', error => {
+      clearTimeout(timer);
+      resolve({ status: null, signal: null, output: `${output}${error.message}` });
+    });
+    child.on('close', (status, signal) => {
+      clearTimeout(timer);
+      resolve({ status, signal, output });
+    });
   });
   const report = join(dir, out, 'report.json');
-  if (!existsSync(report)) return { results: [], error: `The Playwright runner wrote no report (exit ${run.status ?? run.signal}): ${`${run.stdout ?? ''}${run.stderr ?? ''}`.slice(-3000)}` };
+  if (!existsSync(report)) return { results: [], error: `The Playwright runner wrote no report (exit ${run.status ?? run.signal}): ${run.output.slice(-3000)}` };
   type Spec = { file: string; tests: { projectName: string; results: { status: string; error?: { message?: string }; attachments?: { name: string; path?: string }[] }[] }[] };
   type Suite = { specs?: Spec[]; suites?: Suite[] };
   const specs = (suite: Suite): Spec[] => [...(suite.specs ?? []), ...(suite.suites ?? []).flatMap(specs)];

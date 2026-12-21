@@ -67,6 +67,12 @@ An action waits up to 5 s for the data requests it starts before it answers, so 
 it brings (a spinner, "Loading…") may be gone by the time you look. Check it in the test: an
 `expect(...).toBeVisible()` right after the action, and its run is your answer.
 
+A test must pass on its own after the apps start again with the seed and the signed-in accounts:
+the pack replays each passing test that way before it takes the pass, and again on the final code. So when a scenario needs data (a folder, a file, an upload, a share), create it within
+the scenario's own recording, named after the scenario (`AE12 Board`, not `Board`), and check only
+what it created. Nothing the test relies on comes from your exploration, an earlier scenario or
+another test.
+
 ## For each of your checks
 
 1. `generator_setup_page` with `plan` set to the scenario's ID, title and steps, `project` set to

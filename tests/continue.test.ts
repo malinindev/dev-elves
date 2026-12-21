@@ -412,12 +412,18 @@ describe('the preflight of a run', () => {
     const id = `claude-pretooluse:${createHash('sha256').update('scripts/gate.sh').digest('hex').slice(0, 8)}`;
     expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, a PreToolUse command hook)`);
     expect(refused.stderr).toContain('does not name as git-pre-push');
-    expect(preflight('true', {}, { publish_gates: `${id},git-pre-push` }).output).toEqual({ ready: true });
+    expect(preflight('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, final_checks: 'true || gate-check --all' }).output).toEqual({ ready: true });
+    // Each gate names the check of final_checks that covers it: one only in commit_checks sees one commit at a time.
+    const bare = preflight('true', {}, { publish_gates: `${id},git-pre-push=none` }).stderr;
+    expect(bare).toContain(`publish_gates names the gate ${id} without the check that covers it`);
+    const perCommit = preflight('true', {}, { publish_gates: `${id}=gate-check,git-pre-push=none`, commit_checks: 'true # gate-check', final_checks: 'true' });
+    expect(perCommit.output).toBeNull();
+    expect(perCommit.stderr).toContain(`publish_gates says the gate ${id} is covered by "gate-check", which final_checks does not run`);
     // A second hook of a kind already named is a gate of its own.
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
     const other = `claude-pretooluse:${createHash('sha256').update('GATE_TOKEN=x scripts/other.sh').digest('hex').slice(0, 8)}`;
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'GATE_TOKEN=x scripts/other.sh' }] }] } });
-    const second = preflight('true', {}, { publish_gates: `${id},git-pre-push` }).stderr;
+    const second = preflight('true', {}, { publish_gates: `${id}=none,git-pre-push=none` }).stderr;
     expect(second).toContain(`as ${other} (.claude/settings.json, a PreToolUse command hook)`);
     // A command may hold a token: it is never shown.
     expect(second).not.toContain('GATE_TOKEN');
@@ -425,7 +431,7 @@ describe('the preflight of a run', () => {
     const http = { type: 'http', url: 'https://gate.example/check', headers: { Authorization: 'Bearer s3cret' } };
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [http] }] } });
     const httpId = `claude-pretooluse:${createHash('sha256').update(JSON.stringify(http)).digest('hex').slice(0, 8)}`;
-    const unnamed = preflight('true', {}, { publish_gates: 'git-pre-push' }).stderr;
+    const unnamed = preflight('true', {}, { publish_gates: 'git-pre-push=none' }).stderr;
     expect(unnamed).toContain(`as ${httpId} (.claude/settings.json, a PreToolUse http hook)`);
     expect(unnamed).not.toContain('s3cret');
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }] } });

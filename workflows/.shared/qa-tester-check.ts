@@ -119,7 +119,7 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     await tool.tool('the recording', 'generator_read_log', {});
     await tool.tool('writing the test', 'generator_write_test', { fileName: TEST, code: checkTest(second) });
     server.kill('SIGTERM');
-    const { results, error } = runTests([TEST], false, 'check-results', settings.login, sessions, project);
+    const { results, error } = await runTests([TEST], false, 'check-results', settings.login, sessions, project);
     const result = results[0];
     if (!result) return { problem: `The recorded test did not replay: ${error.slice(-1500)}`, inApp: false };
     if (result.status !== 'passed') return { problem: `The recorded test failed when replayed without the tester: ${result.error.slice(0, 1500)}`, inApp: false };

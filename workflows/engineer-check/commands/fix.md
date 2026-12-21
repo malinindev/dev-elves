@@ -42,7 +42,9 @@ Rules for this run, on top of the skill's own:
   `$ARTIFACTS_DIR/deviations.md`, and change the recorded test to assert the new wording. A change
   may make an example truthful; it may never just make a failing check pass.
 - A gate of the repository that refused a push (a git hook, a hook of Claude Code or Codex) is
-  never turned off or got around: fix what it found.
+  never turned off or got around: fix what it found. The next push runs the gate again over the
+  whole branch, so never run its check over the whole branch yourself: the commit checks before
+  each commit are enough.
 - Never commit the plan or anything under `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`.
 
 Return `status`: `complete` when every finding is fixed or kept as above, `blocked` when Codex
