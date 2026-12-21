@@ -213,11 +213,13 @@ export async function recordSessions(lanes: number, answerOf: (lane: number) => 
 }
 
 /**
- * Replays the test of each pass not replayed yet on freshly started apps, which hold only the seed
- * and the signed-in accounts, the lanes side by side. A test that passed in its session on what
- * the tester made by hand fails at every later replay and proves nothing. A pass whose test passes
+ * Replays the test of each pass not replayed yet on apps started again after the seed, as every
+ * later replay starts them, the lanes side by side. A test that passed in its session on what the
+ * tester made by hand fails at every later replay and proves nothing. A pass whose test passes
  * again is marked fresh; one whose test fails goes back to its lane with why, and after
- * MAX_ATTEMPTS stands as a pass without a test.
+ * MAX_ATTEMPTS stands as a pass without a test. A lane's tests share one run, so a test that leans
+ * on an earlier test of its lane is not caught here. A check sent back goes to a tester next, so
+ * an app the replay stopped is started again first.
  */
 export async function checkFresh(lanes: number, guard: string, dir = QA_DIR()) {
   const numbers = Array.from({ length: Math.min(lanes, MAX_LANES) }, (_, i) => i + 1);
@@ -243,18 +245,23 @@ export async function checkFresh(lanes: number, guard: string, dir = QA_DIR()) {
       if (found?.status === 'passed') return [{ ...result, fresh: true }];
       const why = (found?.error || 'The runner did not run this test.').slice(0, 1500);
       const attempt = result.attempt ?? MAX_ATTEMPTS;
-      if (attempt >= MAX_ATTEMPTS) return [{ ...result, test: '', observed: `${result.observed} (Its test passed in the tester's session but failed on freshly started apps, so it is not kept: ${why.slice(0, 300)})` }];
+      if (attempt >= MAX_ATTEMPTS) return [{ ...result, test: '', observed: `${result.observed} (Its test passed in the tester's session but failed when replayed on the apps started again, so it is not kept: ${why.slice(0, 300)})` }];
       queue.push({
         id: result.id,
         device: result.device,
         attempt: attempt + 1,
-        note: `Its test passed in that session but failed when replayed on freshly started apps, which hold only the seed and the signed-in accounts: ${why}. Write the test so it creates everything it relies on (folders, files, uploads, shares) under names unique to the run, and checks only what it created.`,
+        note: `Its test passed in that session but failed when replayed on the apps started again after the seed, with only what the seed makes and the signed-in accounts: ${why}. Write the test so it creates everything it relies on (folders, files, uploads, shares) under names unique to the run, and checks only what it created.`,
       });
       return [];
     });
     write(join(folder, 'results.json'), results);
     write(join(folder, 'queue.json'), queue);
   }
+  if (lanesFinished(lanes, dir)) return;
+  const stopped = (await appsDown()).join(', ');
+  if (!stopped) return;
+  const again = await restartApps(guard, Date.now() + 25 * 60_000);
+  if ('error' in again) abandonLanes(lanes, `the app (${stopped}) stopped while QA replayed the passing tests and did not start again: ${again.error.slice(0, 1000)}`, dir);
 }
 
 /** Whether every lane's queue is empty. */
