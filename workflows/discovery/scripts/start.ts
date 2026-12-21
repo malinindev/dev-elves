@@ -4,5 +4,5 @@ import { emit } from 'archon:script';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 
 const skipped = await writeStepMcp();
-if (skipped.length) console.error(`MCP servers left out: ${skipped.join(', ')}`);
+if (skipped.length) console.error(`Warning, not an error: these MCP servers are left out of the agent steps: ${skipped.join(', ')}`);
 emit({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
