@@ -272,10 +272,10 @@ describe('a run that goes on from an earlier one', () => {
     expect(loop.stderr).toContain('comes back to run r3 after 25 runs');
     const lost = earlierRun();
     oldBuild(lost, true);
-    writeFileSync(join(lost.bin, 'archon'), chain('exit 1'), { mode: 0o755 });
+    writeFileSync(join(lost.bin, 'archon'), chain('echo "run r24 not found" >&2; exit 1'), { mode: 0o755 });
     const missing = lost.start('go on');
     expect(missing.output).toBeNull();
-    expect(missing.stderr).toContain('no record of run r24, run 25 of the chain');
+    expect(missing.stderr).toContain('no record of run r24, run 25 of the chain of adopted runs (run r24 not found)');
   });
 
   test('is refused when the earlier run has no plan', () => {

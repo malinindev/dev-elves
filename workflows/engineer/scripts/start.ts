@@ -28,10 +28,15 @@ type RunRecord = {
   metadata?: { inputs?: Record<string, string>; continuation?: { mode?: string } };
 };
 
-/** Archon's record of a run, or null. */
-function record(id: string): RunRecord | null {
+/** Archon's record of a run, or what Archon answered instead. */
+function record(id: string): { run: RunRecord } | { error: string } {
   const answer = spawnSync('archon', ['workflow', 'get', id, '--json'], { encoding: 'utf8' });
-  return (answer.status === 0 ? JSON.parse(answer.stdout) : null) as RunRecord | null;
+  if (answer.status !== 0) return { error: (answer.stderr || answer.stdout || answer.error?.message || `exit ${answer.status}`).trim().split('\n')[0] ?? '' };
+  try {
+    return { run: JSON.parse(answer.stdout) as RunRecord };
+  } catch {
+    return { error: `not JSON: ${answer.stdout.trim().slice(0, 200)}` };
+  }
 }
 
 /**
@@ -47,8 +52,9 @@ function firstRun(): { base: string; task: string; problem: string } {
   let id = basename(adopted);
   while (!seen.includes(id)) {
     seen.push(id);
-    const run = record(id);
-    if (!run) return { base: '', task: '', problem: `Archon has no record of run ${id}, ${seen.length === 1 ? 'the run to adopt' : `run ${seen.length} of the chain of adopted runs`}` };
+    const got = record(id);
+    if ('error' in got) return { base: '', task: '', problem: `Archon gave no record of run ${id}, ${seen.length === 1 ? 'the run to adopt' : `run ${seen.length} of the chain of adopted runs`} (${got.error})` };
+    const { run } = got;
     if (run.adopted_from_run_id && (run.metadata?.continuation?.mode ?? 'adopt') === 'adopt') {
       id = run.adopted_from_run_id;
       continue;
