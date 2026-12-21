@@ -42,8 +42,9 @@ key 0.12.0 retired, which a run refuses while its replacement is empty:
   the tool could scope to the change: offer the targeted version.
 - A check command whose tool exits 0 on findings (see "Checks fail on what they find"): offer
   the wrapped version.
-- A gate on the push that `publish_gates` does not name, or whose check neither check command
-  runs (see "Gates on the push"): offer both.
+- A gate on the push that `publish_gates` does not name, names without `=<check>` (before
+  0.12.8), or whose check `final_checks` does not run over the whole branch (see "Gates on the
+  push"): offer the check in `final_checks` and the entry.
 - `qa_login`: since 0.12.0 it does nothing. Offer `qa_login_test` in its place (see "What blind
   QA needs").
 - A web UI whose QA settings lack `qa_login_test`, `qa_fixtures` or `qa_seed_command` though the
@@ -98,15 +99,19 @@ is caught by CI: delivery waits for CI on every pull request and fixes a red one
   them: husky, lefthook, pre-commit), and `PreToolUse` hooks on the shell tool in
   `.claude/settings.json`, `.claude/settings.local.json` and `.codex/hooks.json`. A gate the run
   first meets at the push refuses it after hours of work, so put each gate's check into
-  `commit_checks` when it is quick and scoped to a diff (so every commit already passes it), or
-  else into `final_checks`, scoped to the change as the gate scopes it (wrapped as above when its
-  tool exits 0 on findings), and name every hook in `publish_gates`, comma-separated, also one
-  whose script turned out to stop nothing: `git-pre-commit`, `git-pre-push`, and for each hook
+  `final_checks`, scoped to the whole branch as the gate scopes it (wrapped as above when its tool
+  exits 0 on findings), and also into `commit_checks` when it is quick and scoped to a diff (so
+  every commit already passes it): a check in `commit_checks` alone sees one commit at a time and
+  misses what the gate finds across the branch. Name every hook in `publish_gates`,
+  comma-separated, each as `<id>=<words of the final_checks command that runs its check>`, such as
+  `claude-pretooluse:1a2b3c4d=pnpm check-rules`, or `<id>=none` for one whose script turned out to
+  stop nothing. The ids: `git-pre-commit`, `git-pre-push`, and for each hook
   command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
   id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
   (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`); for a hook with
   no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. A run refuses
-  to start while the repository has a hook this list does not name, and its message gives the id.
+  to start while the repository has a hook this list does not name, or names with words
+  `final_checks` does not hold, and its message gives the id.
   Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it

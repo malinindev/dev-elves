@@ -8,7 +8,7 @@
 // and then stands as unchecked.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { appsDown, MAX_LANES, QA_DIR, restartApps, toolErrorsFile } from './qa-app.ts';
+import { appsDown, MAX_LANES, QA_DIR, restartApps, runTests, toolErrorsFile } from './qa-app.ts';
 
 /** Checks a tester gets in one session, all on one project. */
 export const GROUP_SIZE = 3;
@@ -29,7 +29,8 @@ export type Answer = {
   blocked_by: '' | 'tool' | 'no-second-user' | 'no-such-file';
   evidence: string;
 };
-export type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string; lane: number };
+/** `attempt` is the session it came from; `fresh` that its test passed again on freshly started apps. */
+export type Result = { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string; lane: number; attempt?: number; fresh?: boolean };
 /** An error answer the guard logged; `by: 'guard'` when the guard gave it (a call it ended, a server that stopped). */
 type ToolError = { at: number; tool: string; text: string; by?: 'guard' };
 
@@ -149,7 +150,7 @@ export function recordLane(lane: number, answer: { results: Answer[]; summary: s
     if (seen && check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: `The app (${stopped}) stopped during that session and was started again: check it again.`, seen });
     else if (seen) results.push(withStop(seen, lane, `the app (${stopped}) stopped during this session`));
     else if ('result' in judged && judged.result.status === 'blocked' && check.seen && outranked(judged.result, check)) results.push(withStop(check.seen, lane, `the app stopped during that session; a later one was blocked: ${judged.result.observed}`));
-    else if ('result' in judged) results.push({ ...judged.result, lane });
+    else if ('result' in judged) results.push({ ...judged.result, lane, attempt: check.attempt });
     else if (check.attempt < MAX_ATTEMPTS) queue.push({ ...check, attempt: check.attempt + 1, note: judged.retry });
     else if (check.seen) results.push(withStop(check.seen, lane, `the app stopped during that session, and no later one gave a result: ${judged.retry}`));
     else results.push({ id: check.id, device: check.device, status: 'blocked', observed: `Not checked: after ${MAX_ATTEMPTS} sessions QA had no result it could take. The last: ${judged.retry}`, test: '', lane });
@@ -196,17 +197,64 @@ export function abandonLanes(lanes: number, why: string, dir = QA_DIR()) {
 /**
  * Takes the answers of every lane's group in hand, `answerOf(lane)` (null when its tester gave
  * none), noting an app that stopped during the session; then starts such an app again, between
- * sessions, and when it does not start, ends the lanes' work.
+ * sessions, and when it does not start, ends the lanes' work. Once every lane is finished, the
+ * passing tests are replayed on freshly started apps (checkFresh).
  */
 export async function recordSessions(lanes: number, answerOf: (lane: number) => { results: Answer[]; summary: string } | null, guard: string, dir = QA_DIR()) {
   const stopped = (await appsDown()).join(', ');
   for (let lane = 1; lane <= Math.min(lanes, MAX_LANES); lane += 1) {
     if (groupInHand(lane, dir)) recordLane(lane, answerOf(lane), hasSecondUser(lane, dir), dir, stopped);
   }
-  if (!stopped || lanesFinished(lanes, dir)) return;
-  // Under the step's 30 minutes: the seed takes up to 5, each app up to 5 more.
-  const failed = await restartApps(guard, Date.now() + 25 * 60_000);
-  if (failed) abandonLanes(lanes, `the app (${stopped}) stopped during QA and did not start again: ${failed.slice(0, 1000)}`, dir);
+  if (lanesFinished(lanes, dir)) return checkFresh(lanes, guard, dir);
+  if (!stopped) return;
+  // Under the step's time: the seed takes up to 5 minutes, each app up to 5 more.
+  const restarted = await restartApps(guard, Date.now() + 25 * 60_000);
+  if ('error' in restarted) abandonLanes(lanes, `the app (${stopped}) stopped during QA and did not start again: ${restarted.error.slice(0, 1000)}`, dir);
+}
+
+/**
+ * Replays the test of each pass not replayed yet on freshly started apps, which hold only the seed
+ * and the signed-in accounts, the lanes side by side. A test that passed in its session on what
+ * the tester made by hand fails at every later replay and proves nothing. A pass whose test passes
+ * again is marked fresh; one whose test fails goes back to its lane with why, and after
+ * MAX_ATTEMPTS stands as a pass without a test.
+ */
+export async function checkFresh(lanes: number, guard: string, dir = QA_DIR()) {
+  const numbers = Array.from({ length: Math.min(lanes, MAX_LANES) }, (_, i) => i + 1);
+  const pending = numbers.map(lane => read<Result[]>(join(laneDir(lane, dir), 'results.json'), []).filter(r => r.status === 'pass' && r.test && !r.fresh));
+  if (!pending.some(results => results.length)) return;
+  const said = (text: string) => appendFileSync(join(laneDir(1, dir), 'summary.md'), `${text}\n\n`);
+  const restarted = await restartApps(guard, Date.now() + 25 * 60_000);
+  if ('error' in restarted) return said(`QA did not replay the passing tests on freshly started apps: the apps did not start (${restarted.error.slice(0, 1000)}).`);
+  const runs = await Promise.all(
+    numbers.map(lane => runTests(pending[lane - 1].map(r => r.test), false, `fresh-lane-${lane}`, restarted.login, restarted.lanes[lane - 1] ?? { auth: '', second: '' }, dir)),
+  );
+  for (const lane of numbers) {
+    const run = runs[lane - 1];
+    if (run.error) {
+      said(`QA did not replay the passing tests of lane ${lane} on freshly started apps: ${run.error.slice(0, 1000)}`);
+      continue;
+    }
+    const folder = laneDir(lane, dir);
+    const queue = read<Check[]>(join(folder, 'queue.json'), []);
+    const results = read<Result[]>(join(folder, 'results.json'), []).flatMap(result => {
+      if (!pending[lane - 1].some(p => p.id === result.id && p.device === result.device && p.test === result.test)) return [result];
+      const found = run.results.find(t => t.file === result.test && t.project === result.device);
+      if (found?.status === 'passed') return [{ ...result, fresh: true }];
+      const why = (found?.error || 'The runner did not run this test.').slice(0, 1500);
+      const attempt = result.attempt ?? MAX_ATTEMPTS;
+      if (attempt >= MAX_ATTEMPTS) return [{ ...result, test: '', observed: `${result.observed} (Its test passed in the tester's session but failed on freshly started apps, so it is not kept: ${why.slice(0, 300)})` }];
+      queue.push({
+        id: result.id,
+        device: result.device,
+        attempt: attempt + 1,
+        note: `Its test passed in that session but failed when replayed on freshly started apps, which hold only the seed and the signed-in accounts: ${why}. Write the test so it creates everything it relies on (folders, files, uploads, shares) under names unique to the run, and checks only what it created.`,
+      });
+      return [];
+    });
+    write(join(folder, 'results.json'), results);
+    write(join(folder, 'queue.json'), queue);
+  }
 }
 
 /** Whether every lane's queue is empty. */

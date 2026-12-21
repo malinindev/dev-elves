@@ -28,15 +28,19 @@ export async function replay(settings: Settings, recorded: Recorded[], withVideo
   try {
     const { error: signInError, lanes } = signIn(settings.login, settings.users);
     if (signInError) return { replayed: [], error: signInError };
-    // Each test with the accounts of the lane it was recorded in: what it did is in their data.
-    const runs = lanes.flatMap((sessions, index) => {
-      const lane = index + 1;
-      const own = runnable.filter(r => (r.lane ?? 1) === lane || (lane === 1 && (r.lane ?? 1) > lanes.length));
-      return [
-        runTests(own.filter(r => withVideo.has(r.id)).map(r => r.test), true, `results-video-lane-${lane}`, settings.login, sessions),
-        runTests(own.filter(r => !withVideo.has(r.id)).map(r => r.test), false, `results-lane-${lane}`, settings.login, sessions),
-      ];
-    });
+    // Each test with the accounts of the lane it was recorded in: what it did is in their data. The
+    // lanes run side by side, as their testers did; a lane's video and plain runs one after another.
+    const runs = (
+      await Promise.all(
+        lanes.map(async (sessions, index) => {
+          const lane = index + 1;
+          const own = runnable.filter(r => (r.lane ?? 1) === lane || (lane === 1 && (r.lane ?? 1) > lanes.length));
+          const filmed = await runTests(own.filter(r => withVideo.has(r.id)).map(r => r.test), true, `results-video-lane-${lane}`, settings.login, sessions);
+          const plain = await runTests(own.filter(r => !withVideo.has(r.id)).map(r => r.test), false, `results-lane-${lane}`, settings.login, sessions);
+          return [filmed, plain];
+        }),
+      )
+    ).flat();
     const error = runs.map(r => r.error).filter(Boolean).join('\n');
     const results: TestResult[] = runs.flatMap(r => r.results);
     const replayed = runnable.map(r => {
