@@ -2,11 +2,12 @@
 // that ran in a loop sums its runs, failed ones too), written to timing.md, added to the report and
 // posted on the bottom pull request when the run has them. Loop groups are left out: their steps
 // are counted. Tokens are what the agents' providers report: input (cache reads included) and
-// output. A step whose provider reports no cost or tokens (Codex, and the review rounds revmux
-// runs) shows that, never a guess. The steps after this one (the result and the completion hook) take
+// output. A step whose provider reports no cost or tokens (Codex) shows that, never a guess. A second
+// table has the review rounds, from revmux's own files: Archon sees none of what they use, and
+// those of the pull requests run in the background, in no step at all. The steps after this one (the result and the completion hook) take
 // seconds and are not in it.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emit, runId } from 'archon:script';
 
@@ -89,14 +90,33 @@ export function timingTable(rows: Row[]): string {
     ...lines,
     `| **Total** | ${rows.reduce((n, r) => n + r.runs, 0)} | ${minutes(total.ms)} | ${tokens(total)} | ${price(total)} |`,
     '',
-    'Steps run one after another, except where a stage runs checks side by side. "not reported" and "—": Codex and the revmux review rounds report no cost or tokens to Archon.',
+    'Steps run one after another, except where a stage runs checks side by side. "not reported" and "—": Codex reports no cost or tokens to Archon.',
     '',
   ].join('\n');
 }
 
+/** The rounds of each revmux loop, a retried one counted twice, with their time and tokens; no table without any. */
+export function reviewsTable(tasks: string): string {
+  const folders = (dir: string) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort() : []);
+  const lines = folders(tasks).flatMap(task => {
+    const rounds = folders(join(tasks, task)).map(round => join(tasks, task, round, 'manifest.json')).filter(existsSync).flatMap(file => {
+      try {
+        return [JSON.parse(readFileSync(file, 'utf8')) as { duration_ms?: number; tokens?: number }];
+      } catch {
+        // A round that was cut off counts for nothing here; its loop says what became of it.
+        return [];
+      }
+    });
+    const total = (of: 'duration_ms' | 'tokens') => rounds.reduce((n, r) => n + (r[of] ?? 0), 0);
+    return rounds.length ? [`| ${task} | ${rounds.length} | ${minutes(total('duration_ms'))} | ${count(total('tokens'))} |`] : [];
+  });
+  if (!lines.length) return '';
+  return ['### Review rounds (revmux)', '', '| Review | Rounds | Time | Tokens |', '| --- | --- | --- | --- |', ...lines, '', 'Not in the total above: revmux reports tokens without a cost. The reviews of the pull requests ran in the background, beside the steps.', ''].join('\n');
+}
+
 if (import.meta.main) {
   const rows = existsSync(log) ? timingRows(readFileSync(log, 'utf8')) : null;
-  const table = rows ? timingTable(rows) : `## Time, tokens and cost by step\n\nArchon's run log was not found at ${log}.\n`;
+  const table = [rows ? timingTable(rows) : `## Time, tokens and cost by step\n\nArchon's run log was not found at ${log}.\n`, reviewsTable(join(artifacts, 'revmux', 'tasks'))].filter(Boolean).join('\n');
   writeFileSync(join(artifacts, 'timing.md'), table);
   if (existsSync(join(artifacts, 'report.md'))) appendFileSync(join(artifacts, 'report.md'), `\n${table}`);
   const prs = join(artifacts, 'ship', 'prs.json');

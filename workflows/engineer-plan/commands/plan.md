@@ -1,6 +1,7 @@
 /compound-engineering:ce-plan Pipeline mode. This is the Engineering stage of an automated
 pipeline: nobody answers questions during this step, so never ask; decide and write each
-assumption down. Skip ce-doc-review: the pipeline reviews the plan against the code with Claude
+assumption down. One author then writes the whole change in one session, unit by unit, from this
+plan. Skip ce-doc-review: the pipeline reviews the plan against the code with Claude
 and Codex right after this step, so the skip is not a gap and no reason to return `blocked`.
 Research the code yourself, as the skill does: no step before this one read it.
 
@@ -40,6 +41,15 @@ requirements and its Key Decisions: treat every Key Decision as
      decisions: no code blocks or snippets, no function signatures or type definitions, no
      handler, event, import or variable names, no line numbers, no line-by-line edits. The
      implementer reads the code and makes those choices; the build's checks and review catch them.
+   - Look for what is ready before you plan something of your own: the design system, the installed
+     packages, the code around. A unit that builds what one of them has says why that does not fit.
+   - No prototype unit, unless the specification asks for one.
+   - Read the specification for places that contradict each other: an acceptance example against a
+     requirement, two requirements, a requirement against a Key Decision. Settle each once, with
+     Codex (`codex exec --sandbox read-only "<both places, the options, your proposal>" </dev/null`;
+     without `</dev/null` it waits for input forever), make the document say one thing, and write it to `$ARTIFACTS_DIR/qa/decisions.md`, a line each: what
+     contradicted what, and what holds. The testers, the requirements check and the code review
+     judge by that file. No contradiction: no file.
    - Each Implementation Unit is one step that ends green (it builds, its tests pass) and can be
      reviewed on its own: its tests and the code that makes them pass are in the same unit, never
      a unit of failing tests followed by a unit of code. For a bug, the unit that fixes it starts
@@ -52,23 +62,33 @@ requirements and its Key Decisions: treat every Key Decision as
    - Write a `QA scenarios` section: for every acceptance example, how it is proven, marked
      `browser` or `test`. `browser`: a user does it in the running app and sees the result (open,
      click, see); every requirement a user can see has at least one, its main path. `test`: races,
-     network failures, the state after an error, what only code can reach, and what the interface
-     does not show (such as an analytics event); the unit that builds it writes the test. Say
-     there whether the specification gives the mobile version requirements of its own, with
-     behaviour of its own: only then is the phone checked too.
+     network failures, the state after an error, what only code can reach (damaged or blocked
+     site data, another date), what another program shows (a file opened in Excel), and what the
+     interface does not show (such as an analytics event); the unit that builds it writes the
+     test. The tester has the page alone, without developer tools or browser settings, and sees
+     what a downloaded file holds. Give each `browser` scenario:
+     - the devices it makes sense on, `desktop`, `mobile` or both: dragging with a mouse or a
+       click with Cmd is for the desktop; the phone, for what the specification says of it;
+     - the data it starts from (a folder, a file, another user), which the tester makes in the app
+       before the scenario itself, or `none`;
+     - the units it exercises;
+     - at most 15 minutes of a tester's work, the data included: split a longer one.
    - When a requirement can be met in a better way than written, change it in the document and
      mark it `(changed at planning: <why>)`. The reviewer of the pull requests sees the marks.
    - When a requirement or a settled decision cannot be built, asks for the wrong thing or would
      break something (the skill's `settled-decision-invalidated`), do not plan around it and do
      not stop: get an independent opinion with `codex exec --sandbox read-only "<the requirement,
-     the evidence and your proposed wording>"`. With Codex's agreement, change the requirement in
+     the evidence and your proposed wording>" </dev/null`. With Codex's agreement, change the requirement in
      the document, mark it `(changed at planning: <why>, agreed with Codex)` and add a line to
      `$ARTIFACTS_DIR/deviations.md`; otherwise plan it as written.
-   - Delivery: when the change will exceed about 750 changed lines of code (tests, translations
-     and lockfiles not counted), plan it as a stack of 2 to 6 pull requests. Group the units into
-     slices of about 300 changed lines, each green and reviewable on its own, in a
-     `Delivery slices` section.
+   - Delivery: a `Delivery slices` section with the pull requests, bottom first; one when the
+     change fits in one. When it will exceed about 750 changed lines of code (tests, translations
+     and lockfiles not counted), plan a stack: slices of about 300 changed lines, each green and
+     reviewable on its own. Give each a short kebab-case name, its units, the title of its pull
+     request and its branch, both named by the repository's rules and history. The title is in
+     $INPUTS.title_language (empty: the language of the titles in the history). Both carry the task
+     key when there is one: `$INPUTS.task_key`
    - The Verification Contract names the project's commit checks, which run before every commit
-     of the build (empty: the tests the unit changed): `$INPUTS.commit_checks`
+     (empty: the tests the unit changed): `$INPUTS.commit_checks`
 4. Return `status: planned`, `needs-spec` as rule 0 says, or `blocked` with `reason` only when no
    plan can be written at all.

@@ -1,16 +1,16 @@
 name: engineer
 description: |
   Engineering: takes a specification, a bug or a technical task to a reviewed pull request or
-  stack of pull requests, without waiting for a person. Checks the machine first; Opus plans with
-  ce-plan and revmux's "fix until clean" loop over the plan; ce-work builds each pull request,
-  which then gets ce-simplify-code and its own revmux loop; validation runs once (Codex on the
-  requirements, blind QA that records each scenario as a Playwright test), its fixes get one
-  revmux loop and a replay of the recorded tests, the final checks run, and the pull requests are
-  published whatever they found, then the review bots and CI. What it cannot settle becomes an
-  open remark of the pull requests. Ends with a table of time and tokens by step.
-  Inputs: task (text); the item's specification is read automatically. Started with
-  `--adopt <run>`, it goes on from that run's plan and finished work: task is then the person's
-  note, and the later steps work on the first run's task followed by that note.
+  stack of pull requests on its own. Checks the machine first; Opus plans with ce-plan and
+  revmux's "fix until clean" loop over the plan; one author, a single session, writes all the code
+  and every later fix, while revmux reviews each finished pull request in the background; then blind
+  QA records each scenario as a Playwright test and Codex checks the requirements, with up to three
+  rounds of fixes; the pull requests are published, and the author answers CI and the review bots.
+  Every circle has a limit, and what the run cannot settle becomes an open remark of the pull
+  requests. After 48 hours it asks a person whether to go on, its only question. A run that failed on
+  the machine's or the network's fault goes on from where it was with `archon workflow resume`.
+  Ends with a table of time and tokens by step.
+  Inputs: task (text); the item's specification is read automatically.
   Result: { outcome, pr_urls, document, summary }.
 
 provider: claude
@@ -18,14 +18,14 @@ provider: claude
 display:
   label: Engineering
   short: Plan, code, PR
-  blurb: Plans, implements unit by unit, reviews each pull request until clean, validates and delivers a pull request or a stack.
+  blurb: Plans, writes the code with one author, reviews each pull request until clean, checks it in the running app and delivers a pull request or a stack.
   outcomes:
     pr-ready: { label: "PR ready", story: "The change is validated and its pull requests are ready for review" }
     pr-with-remarks: { label: "PR with open remarks", story: "The pull requests are published; their descriptions list what the run could not settle" }
     needs-spec: { label: "needs a spec", story: "The feature needs a specification first, so Specification runs" }
-    not-published: { label: "not published", story: "A gate kept refusing the push after the run fixed what it found; the code is on local branches and the result names why" }
+    not-published: { label: "not published", story: "The push did not go through after the run fixed what a hook found; the code is on local branches and the result names why" }
     failed: { label: "failed", story: "The run could not plan or publish the change; the result says why" }
-    stopped: { label: "stopped by you", story: "A person stopped Engineering" }
+    stopped: { label: "stopped by you", story: "A person stopped Engineering at its pause, before a pull request was ready" }
 
 inputs:
   task:
@@ -48,6 +48,8 @@ nodes:
     display: { label: "Check the machine" }
     script: preflight
     runtime: bun
+    # The check commands get 10 minutes, the apps and the tester's way through them the rest.
+    timeout: 3600000
     output_format:
       type: object
       additionalProperties: false
@@ -65,44 +67,33 @@ nodes:
       additionalProperties: false
       properties:
         base: { type: string }
-        task: { type: string }
         has_spec: { type: boolean }
         spec_approved: { type: boolean }
         task_key: { type: string }
-        adopted: { type: boolean }
-      required: [base, task, has_spec, spec_approved, task_key, adopted]
+      required: [base, has_spec, spec_approved, task_key]
 
-  # A run adopted from an earlier one (`--adopt`) goes on from its plan: no new plan.
   - id: plan
     depends_on: [start]
-    when: "$start.output.adopted == 'false'"
     include: engineer-plan
     with:
-      task: $start.output.task
+      task: $INPUTS.task
+      task_key: $start.output.task_key
       spec_approved: $start.output.spec_approved
       base: $start.output.base
 
-  - id: build
+  - id: deliver
     depends_on: [start, plan]
-    trigger_rule: none_failed_min_one_success
-    when: "$start.output.adopted == 'true' || $plan.output.status == 'approved'"
-    include: engineer-build
+    when: "$plan.output.status == 'approved'"
+    include: engineer-deliver
     with:
-      base: $start.output.base
-
-  - id: check
-    depends_on: [build]
-    when: "$build.output.status == 'done'"
-    include: engineer-check
-    with:
-      task: $start.output.task
+      task: $INPUTS.task
       base: $start.output.base
       task_key: $start.output.task_key
 
   # Runs however the stages ended, failed ones too.
   - id: timing
     display: { label: "Time, tokens and cost" }
-    depends_on: [plan, build, check]
+    depends_on: [plan, deliver]
     trigger_rule: all_done
     script: timing
     runtime: bun
@@ -116,13 +107,13 @@ nodes:
 
   - id: finish
     display: { label: "Result" }
-    depends_on: [start, plan, build, check, timing]
+    depends_on: [start, plan, deliver, timing]
     trigger_rule: none_failed_min_one_success
     script: finish
     runtime: bun
     with:
       plan: { from: $plan.output, if_skipped: null }
-      check: { from: $check.output, if_skipped: null }
+      deliver: { from: $deliver.output, if_skipped: null }
       timing: { from: $timing.output, if_skipped: null }
     output_format:
       type: object

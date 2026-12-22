@@ -1,5 +1,11 @@
 // What the QA guard adds to Playwright's test MCP server: the browser tools that server lists but
-// does not run, which the guard runs as fixed Playwright code or hides, and the longest bare pause.
+// does not run, which the guard runs as fixed Playwright code or hides, what a downloaded file
+// holds, and the longest bare pause.
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+
+/** How much of a downloaded text file a tester is shown. */
+const SHOWN_CHARS = 4000;
 /** The longest bare pause a tester gets, in seconds; a wait for text ends when the text shows. */
 export const MAX_PAUSE_S = 5;
 /**
@@ -58,4 +64,30 @@ export function ownCode(name: string, args: Record<string, unknown> = {}): strin
     }
   })();
   return body && `async (page) => { ${body} }`;
+}
+
+/** What the files an answer says were downloaded hold: the tester has no other way to look into them. */
+export function downloads(answer: string, root: string): string {
+  return [...answer.matchAll(/^- Downloaded file .* to "(.+)"$/gm)]
+    .map(([, path = '']) => {
+      // Only a file the browser saved in the QA project.
+      if (relative(root, resolve(root, path)).startsWith('..')) return '';
+      try {
+        return `The downloaded file ${path} ${held(readFileSync(resolve(root, path)))}`;
+      } catch (error) {
+        return `The downloaded file ${path} could not be read: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+function held(bytes: Buffer): string {
+  const size = `has ${bytes.length} bytes`;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!text.includes('\0')) return `${size}${text.length > SHOWN_CHARS ? `; its first ${SHOWN_CHARS} characters` : ''}:\n${text.slice(0, SHOWN_CHARS)}`;
+  } catch {
+    // Not text: said below.
+  }
+  return `${size}, is not text and begins with ${JSON.stringify(bytes.subarray(0, 8).toString('latin1'))}.`;
 }

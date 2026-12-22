@@ -1,0 +1,347 @@
+name: engineer-deliver
+description: |
+  Building block of Engineering; not for a standalone run. Takes a reviewed plan to published pull
+  requests with one author: a single Claude Code session that writes every unit and every later
+  fix. One loop takes one step at a time, chosen by a script from the run's journal
+  (.shared/journal.ts, the rules in .shared/flow.ts): a unit, the project's checks of a finished
+  pull request, a fix of what its background revmux review found, blind QA beside Codex's
+  requirements check, up to three rounds of fixes for what they found with a recheck of only
+  that, a replay of QA's recordings, a push of the stack, a wait for CI and the review bots, and
+  one fix of all they said. Limits end every circle; what stays open becomes an open remark. After
+  48 hours the run asks a person whether to go on, its only question.
+
+provider: claude
+
+inputs:
+  task: { required: true, description: The task text. }
+  base: { required: true, description: The commit the run started on. }
+  task_key: { required: true, description: "The tracker key branch names and PR titles carry; empty when there is none." }
+
+returns: result
+
+nodes:
+  - id: init
+    display: { label: "Prepare the journal" }
+    script: init
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        started: { type: boolean }
+      required: [started]
+
+  - id: work
+    display: { label: "Build, check and publish" }
+    depends_on: [init]
+    loop_group:
+      # A guard only: flow.ts limits every circle of its own.
+      max_iterations: 1000
+      until_bash: 'f=$record.output.finished; [ "$f" = true ]'
+      nodes:
+        - id: pick
+          display: { label: "Next step" }
+          script: pick
+          runtime: bun
+          with:
+            answered: $LOOP_PREV.ask.output.decision
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              number: { type: number }
+              kind: { type: string, enum: [author, check, consult, wait-review, validate, replay, watch, ask, finish] }
+              step: { type: string }
+              task: { type: string }
+              prs: { type: string }
+              scenarios: { type: string }
+              qa: { type: boolean }
+              judge: { type: boolean }
+              requirements: { type: string }
+              base: { type: string }
+            required: [number, kind, step, task, prs, scenarios, qa, judge, requirements, base]
+
+        # The one author: `same` goes on with its own session in every round, after the pause and
+        # after a crash. The other agents have sessions of their own and never see this one.
+        - id: author
+          display: { label: "Author" }
+          depends_on: [pick]
+          when: "$pick.output.kind == 'author'"
+          context: same
+          command: author
+          mcp: { path: .ew-mcp.json, optional: true }
+          model: ['@ew-builder', sonnet]
+          plugins: [compound-engineering@engineering-workflows, revmux@engineering-workflows]
+          skills: [compound-engineering:ce-debug, compound-engineering:ce-compound, revmux:revmux]
+          # A test run or a push with its hooks may take this long without a word.
+          idle_timeout: 2700000
+          retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              status: { type: string, enum: [done, stuck, failed] }
+              summary: { type: string }
+              stop: { type: boolean }
+              prose_only: { type: boolean }
+              widened: { type: boolean }
+              unconfirmed:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    why: { type: string }
+                  required: [id, why]
+              not_ours:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    name: { type: string }
+                    pr: { type: number }
+                  required: [name, pr]
+              rerun: { type: boolean }
+              remarks: { type: array, items: { type: string } }
+            required: [status, summary, stop, prose_only, widened, unconfirmed, not_ours, rerun, remarks]
+
+        - id: check
+          display: { label: "Checks of the pull request" }
+          depends_on: [pick]
+          when: "$pick.output.kind == 'check'"
+          script: check
+          runtime: bun
+          # The commands get 45 minutes per pull request, the app's start 25.
+          timeout: 14400000
+          with:
+            prs: $pick.output.prs
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              results:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    pr: { type: number }
+                    passed: { type: boolean }
+                    app_started: { type: boolean }
+                    log: { type: string }
+                  required: [pr, passed, app_started, log]
+            required: [results]
+
+        - id: consult
+          display: { label: "Independent decision (Codex)" }
+          depends_on: [pick]
+          when: "$pick.output.kind == 'consult'"
+          context: fresh
+          command: consult
+          provider: codex
+          effort: high
+          # It changes no file, so any failed attempt is safe to repeat.
+          retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              decision: { type: string, enum: [continue, stop] }
+              guidance: { type: string }
+              spec_amendment: { type: string }
+            required: [decision, guidance, spec_amendment]
+
+        - id: wait-review
+          display: { label: "Wait for the review" }
+          depends_on: [pick]
+          when: "$pick.output.kind == 'wait-review'"
+          script: wait-review
+          runtime: bun
+          # A round ends itself within an hour.
+          timeout: 5400000
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              over: { type: boolean }
+            required: [over]
+
+        - id: qa
+          depends_on: [pick]
+          when: "$pick.output.qa == 'true'"
+          include: engineer-qa
+          with:
+            base: $pick.output.base
+            checks: $pick.output.scenarios
+
+        - id: requirements
+          display: { label: "Requirements (Codex)" }
+          depends_on: [pick]
+          when: "$pick.output.judge == 'true'"
+          context: fresh
+          command: requirements
+          provider: codex
+          effort: high
+          retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              items:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    status: { type: string, enum: [met, not-met, unclear] }
+                    evidence: { type: string }
+                  required: [id, status, evidence]
+              unrequested: { type: array, items: { type: string } }
+              deviations: { type: array, items: { type: string } }
+            required: [items, unrequested, deviations]
+
+        - id: replay
+          display: { label: "Replay of QA's recordings" }
+          depends_on: [pick]
+          when: "$pick.output.kind == 'replay'"
+          script: replay
+          runtime: bun
+          # The seed and the apps' start, then every recorded test.
+          timeout: 7200000
+          with:
+            scenarios: $pick.output.scenarios
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              error: { type: string }
+              passed: { type: array, items: { type: string } }
+              failed:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    key: { type: string }
+                    error: { type: string }
+                  required: [key, error]
+            required: [error, passed, failed]
+
+        - id: watch
+          display: { label: "CI and the review bots" }
+          depends_on: [pick]
+          when: "$pick.output.kind == 'watch'"
+          script: watch
+          runtime: bun
+          timeout: 5400000
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              red:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    name: { type: string }
+                    pr: { type: number }
+                    at: { type: number }
+                    url: { type: string }
+                  required: [name, pr, at, url]
+              comments: { type: number }
+              unsure: { type: array, items: { type: string } }
+              remarks: { type: array, items: { type: string } }
+            required: [red, comments, unsure, remarks]
+
+        - id: record
+          display: { label: "Record the step" }
+          depends_on: [pick, author, check, consult, wait-review, qa, requirements, replay, watch]
+          trigger_rule: none_failed_min_one_success
+          script: record
+          runtime: bun
+          with:
+            number: $pick.output.number
+            author: { from: $author.output, if_skipped: null }
+            checked: { from: $check.output, if_skipped: null }
+            decided: { from: $consult.output, if_skipped: null }
+            qa: { from: $qa.output, if_skipped: null }
+            requirements: { from: $requirements.output, if_skipped: null }
+            replayed: { from: $replay.output, if_skipped: null }
+            watched: { from: $watch.output, if_skipped: null }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              finished: { type: boolean }
+            required: [finished]
+
+        - id: ask
+          display: { label: "Go on after 48 hours?" }
+          depends_on: [pick, record]
+          when: "$pick.output.kind == 'ask'"
+          wait:
+            attention: "This task has run for 48 hours and is not finished. Go on? Its branches and journal stay as they are until you answer."
+            form: select
+            options:
+              - { id: continue, label: Go on, does: Works on from the same place for 48 hours more. }
+              - { id: stop, label: Stop here, does: Publishes the pull requests that are ready and writes the report. }
+
+  - id: settle
+    display: { label: "Open remarks and QA video" }
+    depends_on: [work]
+    script: settle
+    runtime: bun
+    timeout: 1800000
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        published: { type: boolean }
+        failed: { type: array, items: { type: string } }
+      required: [published, failed]
+
+  - id: report
+    display: { label: "Report" }
+    depends_on: [settle]
+    command: report
+    mcp: { path: .ew-mcp.json, optional: true }
+    model: ['@ew-assistant', sonnet]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        summary: { type: string }
+      required: [summary]
+
+  - id: on-qa-completed
+    display: { label: "Hook: QA completed" }
+    depends_on: [settle]
+    script: hook
+    runtime: bun
+    with:
+      script: $INPUTS.on_qa_completed
+      event: on_qa_completed
+      base: $INPUTS.base
+      result_node: ""
+      files: '{"report": "qa/report.md"}'
+
+  - id: result
+    display: { label: "Result" }
+    depends_on: [work, settle, report]
+    trigger_rule: all_done
+    script: result
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [pr-ready, pr-with-remarks, not-published, stopped, failed] }
+        pr_urls: { type: array, items: { type: string } }
+        remarks: { type: number }
+        reason: { type: string }
+        summary: { type: string }
+      required: [status, pr_urls, remarks, reason, summary]

@@ -62,7 +62,12 @@ Keep the current run's ID; it changes when one stage starts the next.
    - approve: `archon workflow approve <runId> --occurrence <occ> --detach`
    - changes: `archon workflow reject <runId> "<the user's words>" --occurrence <occ> --detach`
    - stop: `archon workflow respond <runId> stop "<reason>" --occurrence <occ> --detach`
-3. **Paused with a question** (`form` is `message`): put the question to the user and answer with
+3. **Paused after 48 hours** (Engineering; `form` is `select` with `continue` and `stop`): say what
+   is done and what is left, from the `journal.json` artifact (`prs` with their units and status,
+   `stage`), and ask whether to go on. `continue` works on for 48 hours more, `stop` publishes the
+   pull requests that are ready: `archon workflow respond <runId> <continue|stop> --occurrence <occ>
+   --detach`. Then wait again on the same run.
+   **Paused with a question** (`form` is `message`): put the question to the user and answer with
    `archon workflow approve <runId> "<their answer>" --occurrence <occ> --detach`.
 4. **Finished**: read the result with `archon workflow get <runId> --json`
    (`terminal_record.returns.value`; the outcome is also `completed_outcome`) and say what
@@ -87,45 +92,31 @@ Keep the current run's ID; it changes when one stage starts the next.
    - `pr-with-remarks`: the same, and say how many open remarks the run left: they are in the
      "Open remarks" section of each pull request's description and in the report. Stop following.
    - `stopped`: say so. Stop following.
-   - `not-published`: a gate of the repository on the push (a git hook, a Claude Code or Codex
-     hook) still refused after the run's fixes of what it found, or a fix left the code as the
-     gate had refused it. Show the reason, the number of fixes and the findings from the result's
-     `summary`, and say the code is on the local branches of the run's checkout. It goes on like
-     a `failed` run below, with `--adopt`: code the gate refused is fixed first, and a note in
-     `task` adds to that fix. Stop following.
-   - `failed`: show the reason from the result's `summary`. An Engineering run that has a plan and
-     opened no pull request goes on from that plan once the cause is fixed: start `engineer` again
-     on the same item with `--adopt <runId>` added and `task` set to the user's note for the work
-     ahead, or `--input task=" "` when there is none. It keeps the plan, the checkout as it is
-     and everything finished: done units, pull requests whose review loop ended, a validation of
-     the same code. A fix made outside that branch (on the base branch) reaches it only when the
-     note asks to merge it. It also keeps the settings copied into that checkout when it was
-     made: compare `.archon/packs/malinindev.engineering-workflows.yaml` there (the
-     `working_path` of `archon workflow get <runId> --json`) with `<repo>`'s, and pass each
-     setting that differs with `--input <name>=<value>`. When Archon refuses because that checkout
-     is on another branch (a pack before 0.11.1 left it on the top pull request's branch) or on a
-     detached HEAD (the run was stopped while it checked a lower pull request of the stack), switch
-     it back to the branch the message names, `git -C
-     <working_path> switch <branch>`, and start again. A run of a pack before 0.10.0 that already
-     opened pull requests is not continued this way: the work goes on in those pull requests; one
-     of 0.10.0 or later goes on from its final check with its pull requests. Any other failed run:
-     after the cause is fixed, start the stage again on the same item. Stop following.
-   - The run itself `failed` (no outcome): show the error from `archon workflow get <runId>`.
-     Archon fails a run any of whose steps failed, also when the pack went on past it: a step that
-     failed inside a loop of Engineering (a fix, a review, delivery) stops that loop, and the run
-     still validates and publishes, with that failure among the open remarks. So first look for
-     what it published: when `archon workflow artifacts <runId> report.md`, or the `pr_urls` of
-     `archon workflow artifacts <runId> check/state.json` when there is no report, lists pull
-     requests, show their links and the open remarks as for `pr-with-remarks`, and say Archon recorded the
-     run as failed because of that step. After fixing the cause, `archon workflow resume <runId>` continues it from where it stopped,
-     on the pack version it started with; an Engineering run goes on with a newer pack through
-     `--adopt` as above. A run that refused to start names what to fix on the machine (a login,
-     PATH, a check command that fails): fix it and start again. Stop following.
+   - `not-published`: the push did not go through, such as a hook that still refuses after the
+     author fixed what it named. Show the reason from the result's `summary`, and say the finished
+     code is on the local branches of the run's checkout (`working_path` of
+     `archon workflow get <runId> --json`; the branches are in its `journal.json` artifact). Once
+     the cause is gone the user can push those branches, or start the stage again. Stop following.
+   - `failed`: there is nothing to publish, such as a plan that could not be written. Show the
+     reason from the result's `summary`; after the cause is fixed, start the stage again on the
+     same item. Stop following.
+   - The run itself `failed` (no outcome): show the error from `archon workflow get <runId> --json`.
+     - It refused to start: the message names what to fix on the machine (a login, PATH, a check
+       command that fails, an MCP server). It is the user's to fix; then start again. Stop
+       following.
+     - A step failed on the infrastructure (the model's service, the network, a timeout, a restart
+       of the machine): continue it yourself with `archon workflow resume <runId> --detach`, say so in one
+       line, and wait again on the same run. The run keeps its journal and does nothing twice.
+       When it fails again at the same place, resume once more after 10 minutes; a third time,
+       show the error and stop following. A usage limit is not such a failure until it resets:
+       say when that is and resume then.
+     - Before you stop, look for what it published: `archon workflow artifacts <runId> ship/prs.json`
+       lists the pull requests, `remarks.md` the open remarks. Show them.
 5. **Needs attention for another reason** (an overdue tool, a lost owner): show it and stop.
 
 Never approve on the user's behalf, and never answer a question yourself, unless the user told you
 to run without approvals (then the run was started with the approval settings off). Engineering
-asks nothing: once it starts, follow it to its result.
+asks nothing but whether to go on after 48 hours: once it starts, follow it to its result.
 
 ## 5. Finish
 

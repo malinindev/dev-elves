@@ -3,6 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { emit } from 'archon:script';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 
-const skipped = await writeStepMcp();
-if (skipped.length) console.error(`Warning, not an error: these MCP servers are left out of the agent steps: ${skipped.join(', ')}`);
+const without = writeStepMcp();
+if (without) console.error(`Warning, not an error: ${without}`);
 emit({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });

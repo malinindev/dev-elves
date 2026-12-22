@@ -1,13 +1,13 @@
 // Engineering's result. Sends the item back to Specification when the planner found the input not
-// enough, at most max_returns times per item. Nothing waits for a person: the run ends
-// with its pull requests published (ready, or with open remarks), not published when a gate of the
-// repository kept refusing the push, or failed when it could not plan or publish the change.
+// enough, at most max_returns times per item. Otherwise the run ends with its pull requests
+// published (ready, or with open remarks), not published when the push did not go through, stopped
+// when a person said so at the pause before anything was ready, or failed.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, item, runId } from 'archon:script';
 
 type Plan = { status: string; reason: string } | null;
-type Check = { status: string; pr_urls: string[]; remarks: number; reason: string; summary: string } | null;
+type Delivered = { status: string; pr_urls: string[]; remarks: number; reason: string; summary: string } | null;
 type Timing = { total: string } | null;
 const parse = <T>(name: string): T => {
   const text = input(name);
@@ -15,7 +15,7 @@ const parse = <T>(name: string): T => {
 };
 
 const plan = parse<Plan>('plan');
-const check = parse<Check>('check');
+const delivered = parse<Delivered>('deliver');
 const timing = parse<Timing>('timing');
 const docPath = join(process.env.ARTIFACTS_DIR ?? '', 'doc.md');
 const document = existsSync(docPath) ? readFileSync(docPath, 'utf8') : '';
@@ -35,10 +35,9 @@ function sendBack(why: string) {
 let result: { outcome: string; summary: string };
 if (plan?.status === 'needs-spec') result = sendBack(plan.reason);
 else if (plan && plan.status !== 'approved') result = { outcome: 'failed', summary: `Planning failed: ${plan.reason}` };
-else if (check?.status === 'pr-ready') result = { outcome: 'pr-ready', summary: check.summary };
-else if (check?.status === 'pr-with-remarks') result = { outcome: 'pr-with-remarks', summary: `${check.summary}\n${check.remarks} open remarks, in remarks.md and in the pull requests' descriptions unless noted above.` };
-else if (check?.status === 'not-published') result = { outcome: 'not-published', summary: `${check.reason}\n${check.summary}`.trim() };
-else result = { outcome: 'failed', summary: check?.reason || 'The run ended without publishing its pull requests.' };
+else if (delivered?.status === 'pr-ready') result = { outcome: 'pr-ready', summary: delivered.summary };
+else if (delivered?.status === 'pr-with-remarks') result = { outcome: 'pr-with-remarks', summary: `${delivered.summary}\n${delivered.remarks} open remarks, in remarks.md and in the pull requests' descriptions unless noted above.` };
+else result = { outcome: delivered?.status ?? 'failed', summary: [delivered?.reason ?? 'The run ended without publishing its pull requests.', delivered?.summary].filter(Boolean).join('\n') };
 if (timing?.total) result.summary = `${result.summary}\nTime, tokens and cost: ${timing.total}; by step in timing.md.`;
 
-emit({ ...result, pr_urls: check?.pr_urls ?? [], document });
+emit({ ...result, pr_urls: delivered?.pr_urls ?? [], document });

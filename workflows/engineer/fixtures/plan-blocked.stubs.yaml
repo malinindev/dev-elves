@@ -1,9 +1,9 @@
 # The planner cannot write a plan the specification allows: the run fails with its reason, and
 # nothing is built.
 preflight: { ready: true }
-start: { base: abc123, task: "Add a usage report", has_spec: true, spec_approved: true, task_key: "", adopted: false }
+start: { base: abc123, has_spec: true, spec_approved: true, task_key: "" }
 plan__plan: { status: blocked, reason: "R3 needs an API the product does not have, and Codex found no amendment that keeps R3" }
-plan__result: { status: blocked, reason: "R3 needs an API the product does not have, and Codex found no amendment that keeps R3", units: 0, stack: false, ui: false, digest: "" }
+plan__result: { status: blocked, reason: "R3 needs an API the product does not have, and Codex found no amendment that keeps R3", units: 0, prs: 0, scenarios: 0 }
 timing: { total: "6 min over 8 steps, $0.90", file: "/a/timing.md" }
 finish: { outcome: failed, pr_urls: [], document: "", summary: "Planning failed: R3 needs an API the product does not have" }
 on-workflow-completed: { status: skipped }

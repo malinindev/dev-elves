@@ -17,7 +17,7 @@ bun install --frozen-lockfile >/dev/null
 bun run typecheck || bad "typecheck"
 archon script types --out types/archon-script.d.ts --check >/dev/null || bad "types/archon-script.d.ts is stale: run 'archon script types --out types/archon-script.d.ts'"
 archon script preload --out tests/archon-script.preload.ts >/dev/null
-bun test --preload ./tests/archon-script.preload.ts tests/ || bad "unit tests"
+bun test --parallel=4 --preload ./tests/archon-script.preload.ts tests/ || bad "unit tests"
 
 step "Archon loads every workflow of the pack"
 # Plugin skills (plugin:skill) resolve in Claude Code, not on disk: validate cannot see them and

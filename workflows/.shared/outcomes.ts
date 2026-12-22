@@ -13,14 +13,14 @@ function nodes(): NodeEntry[] {
   return (JSON.parse(readFileSync(process.env.NODE_OUTCOMES_FILE ?? '', 'utf8')) as { nodes: NodeEntry[] }).nodes;
 }
 
-export const iteration = (n: NodeEntry) => n.loop_group_path?.at(-1)?.iteration ?? 0;
-
-const named = (n: NodeEntry, suffix: string) =>
-  n.node_id === suffix || n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`);
-
-/** Every recorded run of a node whose id ends with `suffix`, in any state, by loop iteration. */
-export function runsOf(suffix: string): NodeEntry[] {
-  return nodes().filter(n => named(n, suffix)).sort((a, b) => iteration(a) - iteration(b));
+/** Orders two runs of a node by their loops' iterations, the outer loop first. */
+function byIteration(a: NodeEntry, b: NodeEntry): number {
+  const [left, right] = [a.loop_group_path ?? [], b.loop_group_path ?? []];
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const difference = (left[i]?.iteration ?? 0) - (right[i]?.iteration ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
 }
 
 /**
@@ -30,17 +30,12 @@ export function runsOf(suffix: string): NodeEntry[] {
 export function lastOutput(suffix: string, exact = false): Record<string, unknown> | null {
   const matches = nodes()
     .filter(n => n.state === 'completed' && n.output && (n.node_id === suffix || (!exact && (n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`)))))
-    .sort((a, b) => iteration(a) - iteration(b));
+    .sort(byIteration);
   return matches.at(-1)?.output ?? null;
 }
 
-/** Whether any node whose id ends with `suffix` completed. */
-export function ran(suffix: string): boolean {
-  return nodes().some(n => n.state === 'completed' && (n.node_id === suffix || n.node_id.endsWith(`.${suffix}`) || n.node_id.endsWith(`__${suffix}`)));
-}
-
 /**
- * The include prefix of the running node (`check__` for `check__deliver.delivered`, '' at the top
+ * The include prefix of the running node (`plan__` for `plan__review.round`, '' at the top
  * level), from the engine's own record of it; null when the engine gives none.
  */
 function ownPrefix(): string | null {
@@ -50,16 +45,15 @@ function ownPrefix(): string | null {
 }
 
 /**
- * The recorded runs of the node at this step path of the running node's own workflow: `fix`, or
- * `retries.refix` for a loop body node, under the prefix an including workflow gave it
- * (`check__fix`). Plan's `review` group is not Check's (`plan__review`, `check__review`), and a
- * body node of the same id in another loop (`build__units.fix`) is not it. Without the engine's
+ * The recorded runs of the node at this step path of the running node's own workflow: `draft`, or
+ * `review.round` for a loop body node, under the prefix an including workflow gave it
+ * (`plan__draft`). A body node of the same id in another loop is not it. Without the engine's
  * record of the running node, any include prefix matches.
  */
 function runsAt(path: string): NodeEntry[] {
   const prefix = ownPrefix();
   const at = (n: NodeEntry) => (prefix === null ? n.node_id === path || n.node_id.endsWith(`__${path}`) : n.node_id === `${prefix}${path}`);
-  return nodes().filter(at).sort((a, b) => iteration(a) - iteration(b));
+  return nodes().filter(at).sort(byIteration);
 }
 
 /**

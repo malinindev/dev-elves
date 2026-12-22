@@ -50,7 +50,10 @@ key 0.12.0 retired, which a run refuses while its replacement is empty:
 - A web UI whose QA settings lack `qa_login_test`, `qa_fixtures` or `qa_seed_command` though the
   project's e2e suite has accounts, files or seed data: offer them (see "What blind QA needs").
 - `review_bots` missing: find the bots as in step 3 and offer the line.
-- `approve_plan`: since 0.10.0 the plan has no approval and it does nothing; remove the line.
+- `approve_plan` (since 0.10.0) and `check_rounds` (since 0.13.0) do nothing; remove the line.
+- `review_rounds: 5`, the default before 0.13.0: offer to remove it, so a pull request gets up to 8.
+- Tasks that need an MCP server or a sign-in nothing checks (see `required_mcp` and `start_checks`
+  in step 3): offer the lines.
 
 Write what the user takes into the file where it is: a file tracked by git then needs a commit,
 so say so. With nothing to offer, say the repository is ready and stop here.
@@ -66,26 +69,36 @@ Settings. Both check commands run only lint, types, other static checks and the 
 files the task changed. Never a test suite: not the repository's, not a package's or an app's
 (such as `turbo run test --affected`), and never a browser or end-to-end suite. CI runs those,
 split across machines. On one machine they take hours. A test the task breaks without changing it
-is caught by CI: delivery waits for CI on every pull request and fixes a red one there.
+is caught by CI: after the push the run waits for CI on every pull request and fixes a red one.
 
 - `commit_checks`: the fast checks before every commit the run makes, seconds to a minute: lint of
   the changed files and types of the package they are in, the way the project runs them, plus a
   gate's check that is scoped to a diff and quick (see "Gates on the push"). The changed files are
   those of `git diff --name-only --diff-filter=d HEAD` and the untracked ones, passed NUL-separated
   (`-z` into `xargs -0 -r`); with none, skip the tool. A failing `git diff` must fail the command
-  (`set -o pipefail`), not run nothing. No tests: the implementer runs the tests of the files it
+  (`set -o pipefail`), not run nothing. No tests: the author runs the tests of the files it
   touched itself.
-- `final_checks`: the checks of the whole change, once before it is published, with up to
-  `check_rounds` fixes: what CI runs beyond the tests, scoped to what the change reaches (in a
+- `final_checks`: the checks of a whole pull request, on its branch, once it is written and after
+  every fix that touches it (never twice on the same code): what CI runs beyond the tests, scoped to what the change reaches (in a
   monorepo, the affected packages and those that depend on them, as CI does: for example
   `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`): lint,
-  format, types, dead code, project rule checks, and the test files the branch changed: the files
+  format, types, dead code, the size of a pull request, project rule checks, and the test files the branch changed: the files
   of `git diff --name-only --diff-filter=d origin/$BASE_BRANCH...HEAD` (three dots: since the
   branch forked) that are tests, passed to the test runner NUL-separated. Never a test run that
   pulls in every test importing a changed file (Vitest `--changed` or `related`): on a shared
   module that is hundreds of slow tests. A check that only runs over the whole repository (a
   dead-code check of exports, say) stays as it is only when it takes a few minutes at most. Leave
-  it out when there is nothing beyond `commit_checks`; `commit_checks` then runs instead.
+  it out when there is nothing beyond `commit_checks`.
+- `start_checks`: what else must work before a run starts, one command per line, when some tasks
+  need a sign-in or a service that would otherwise fail hours in. A line `/<regex>/ <command>`
+  runs only for a task or specification the regex matches, such as
+  `/amplitude|analytics/ pnpm exec ampli pull --help`. Only commands that change no file. Leave it
+  out when there is none.
+- `required_mcp`: the MCP servers the project's tasks cannot do without, one per line as
+  `<server>: <a request that only reads>`, such as `amplitude: list the events of project 123456`. Find
+  them in what `AGENTS.md` and the docs tell agents to use; `claude mcp list` shows which are
+  connected here. The run makes each request before it starts. The agents get every connected
+  server either way, so name only those without which the work would be wrong.
 - **Checks fail on what they find.** For each tool a check command runs, find out from its
   documentation (`--help`, its README, the project's docs about it) whether it exits non-zero
   when it finds something. A tool that exits 0 either way counts as passed whatever it found, so
@@ -167,11 +180,11 @@ is caught by CI: delivery waits for CI on every pull request and fixes a red one
     copies of the first 200 files, without hidden files and symbolic links.
   - `qa_seed_command`: the command that makes the data the scenarios need (accounts, shared
     folders), when the e2e suite has one; it runs before each QA round, for at most 5 minutes.
-- `qa_devices`: `desktop,mobile` when the project has a mobile version: QA then checks the phone
-  too, but only for a plan whose specification gives the mobile version requirements of its own.
+- `qa_devices`: `desktop,mobile` when the project has a mobile version: QA then checks
+  each scenario on the devices the plan says it makes sense on.
   Otherwise leave it out, and QA checks the desktop.
-- `review_bots`: the bots that review pull requests here, which delivery asks to review each
-  pull request and every fix it pushes. Find them in the last 20 merged pull requests
+- `review_bots`: the bots that review pull requests here, which the run asks to review each
+  pull request after each of its first three pushes. Find them in the last 20 merged pull requests
   (`gh pr list --state merged --limit 20 --json number`): the logins ending in `[bot]` in each one's
   reviews and review comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews` and `…/comments`),
   and the comments people wrote to start them (`gh api repos/{owner}/{repo}/issues/<n>/comments`),
@@ -214,7 +227,7 @@ Leave out what you cannot find. Never invent a script the project does not have.
 Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
 files, and the full test suites stay in CI; name each check you wrapped because its tool exits 0
 on findings, and each gate on the push folded into a check command. For each setting left out,
-say what that means: without `commit_checks`, only the implementer checks its own work; without a
+say what that means: without `commit_checks`, only the author checks its own work; without a
 way to start the app, blind QA does not run and a UI change's pull requests say so in their open
 remarks; without `qa_login_test`, QA tests as a guest; without `review_bots`, no bot is
 asked to review.

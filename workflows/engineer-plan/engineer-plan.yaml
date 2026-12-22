@@ -1,18 +1,21 @@
 name: engineer-plan
 description: |
   Building block of Engineering; not for a standalone run. Opus plans the change with ce-plan into
-  $ARTIFACTS_DIR/doc.md (the same document as the specification), after reading the code itself;
-  a feature with no specification whose product behaviour is still open goes back to
-  Specification instead. Then revmux's "fix until clean" loop over the plan: a review round by
+  $ARTIFACTS_DIR/doc.md (the same document as the specification), after reading the code itself:
+  what is ready to use, the contradictions of the specification, each settled once with Codex,
+  the pull requests with their branches, and the QA scenarios with their devices and data. A
+  feature with no specification whose product behaviour is still open goes back to Specification
+  instead. Then revmux's "fix until clean" loop over the plan: a review round by
   Opus and Codex, and the planner's own session, forked, fixes its critical and major findings,
-  until a round is clean, the findings stop going down, or five rounds. No person approves the
-  plan: what the loop leaves open becomes an open remark. Writes the execution data the build and
+  until a round is clean, revmux's rules end the loop, or five rounds. No person approves the
+  plan: what the loop leaves open becomes an open remark. Writes the execution data the author and
   QA read.
 
 provider: claude
 
 inputs:
   task: { required: true, description: The task text. }
+  task_key: { required: true, description: "The tracker key branches and titles carry; empty when there is none." }
   spec_approved: { required: true, description: "true when a person approved the specification." }
   base: { required: true, description: The commit the run started on. }
 
@@ -50,15 +53,15 @@ nodes:
           display: { label: "Review round (revmux)" }
           script: revmux
           runtime: bun
-          # A guard against a hung process only: revmux watches its own reviewers for stalls.
-          timeout: 14400000
+          # A round ends itself within an hour.
+          timeout: 4200000
           with:
             task: plan
             profile: ew-plan
             base: $INPUTS.base
             scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
-            goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document. What the document puts out of scope (its scope boundaries, non-goals or out-of-scope list) is binding: a finding that asks for it is no finding. Report a code-level detail the build's checks and review will catch as minor."
-            context_files: doc.md
+            goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document. What the document puts out of scope (its scope boundaries, non-goals or out-of-scope list) is binding: a finding that asks for it is no finding. So are the settled contradictions in context/decisions.md, when it is there. Report a code-level detail the build's checks and review will catch as minor."
+            context_files: doc.md,qa/decisions.md
           output_format:
             type: object
             additionalProperties: false
@@ -69,10 +72,7 @@ nodes:
               minor: { type: number }
               report: { type: string }
               list: { type: string }
-              serious: { type: string }
-              round: { type: number }
-              last: { type: boolean }
-            required: [complete, clean, blocking, minor, report, list, serious, round, last]
+            required: [complete, clean, blocking, minor, report, list]
 
         - id: decide
           display: { label: "Go on or stop" }
@@ -80,8 +80,6 @@ nodes:
           script: review-decide
           runtime: bun
           with:
-            key: plan
-            label: Plan review
             reviewed: $round.output
           output_format:
             type: object
@@ -103,17 +101,13 @@ nodes:
           with:
             findings: $round.output.report
             previous: $LOOP_PREV.round.output.list
-            code: $LOOP_PREV.revise.output.code
           output_format:
             type: object
             additionalProperties: false
             properties:
-              status: { type: string, enum: [fixed, stalled, failed] }
+              status: { type: string, enum: [fixed, stop, failed] }
               summary: { type: string }
-              code: { type: number }
-              repeated: { type: array, items: { type: string } }
-              excluded: { type: array, items: { type: string } }
-            required: [status, summary, code, repeated, excluded]
+            required: [status, summary]
 
         - id: revised
           display: { label: "Did the fix hold?" }
@@ -125,10 +119,6 @@ nodes:
           runtime: bun
           with:
             ended: $decide.output.done
-            key: plan
-            label: Plan review
-            fixer: review.revise
-            revert: "false"
           output_format:
             type: object
             additionalProperties: false
@@ -143,13 +133,8 @@ nodes:
     depends_on: [review]
     when: "$plan.output.status == 'planned'"
     trigger_rule: all_done
-    script: loop-ended
+    script: review-ended
     runtime: bun
-    with:
-      group: review
-      label: Plan review
-      key: plan
-      open: ""
     output_format:
       type: object
       additionalProperties: false
@@ -187,6 +172,8 @@ nodes:
               criterion: { type: string }
               main: { type: boolean }
               title: { type: string }
+              devices: { type: array, items: { type: string, enum: [desktop, mobile] } }
+              units: { type: array, items: { type: string } }
               steps: { type: string }
               files:
                 type: array
@@ -197,8 +184,7 @@ nodes:
                     name: { type: string }
                     content: { type: string }
                   required: [name, content]
-            required: [id, criterion, main, title, steps, files]
-        mobile: { type: boolean }
+            required: [id, criterion, main, title, devices, units, steps, files]
         slices:
           type: array
           items:
@@ -206,10 +192,12 @@ nodes:
             additionalProperties: false
             properties:
               name: { type: string }
+              title: { type: string }
+              branch: { type: string }
               units: { type: array, items: { type: string } }
-            required: [name, units]
-        summary: { type: string }
-      required: [units, scenarios, mobile, slices, summary]
+            required: [name, title, branch, units]
+        requirements: { type: array, items: { type: string } }
+      required: [units, scenarios, slices, requirements]
 
   - id: result
     display: { label: "Result" }
@@ -227,10 +215,9 @@ nodes:
         status: { type: string, enum: [approved, needs-spec, blocked] }
         reason: { type: string }
         units: { type: number }
-        stack: { type: boolean }
-        ui: { type: boolean }
-        digest: { type: string }
-      required: [status, reason, units, stack, ui, digest]
+        prs: { type: number }
+        scenarios: { type: number }
+      required: [status, reason, units, prs, scenarios]
 
   - id: on-plan-approved
     display: { label: "Hook: plan approved" }

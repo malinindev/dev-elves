@@ -1,9 +1,9 @@
 // Runs a pack script the way a `script:` node does: Bun with the archon:script preload, inputs as
 // INPUTS_* environment variables, in a scratch artifacts directory.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 export const PACK = resolve(import.meta.dir, '..', 'workflows');
 const PRELOAD = resolve(import.meta.dir, 'archon-script.preload.ts');
@@ -20,11 +20,47 @@ export function writeJson(path: string, value: unknown) {
   writeFileSync(path, JSON.stringify(value));
 }
 
+/** A home whose login profile puts a folder of its own first on PATH. */
+export function profileHome(): string {
+  const home = scratch();
+  for (const file of ['.profile', '.bash_profile']) writeFileSync(join(home, file), 'PATH="/from-profile:$PATH"\n');
+  return home;
+}
+
 /** Writes a node-outcome listing as the engine would, and returns its path. */
 export function outcomes(dir: string, nodes: unknown[]): string {
   const file = join(dir, 'node-outcomes.json');
   writeJson(file, { run_id: 'run-1', first_failed_node: null, nodes });
   return file;
+}
+
+type Schema = { type?: string | string[]; enum?: unknown[]; properties?: Record<string, Schema>; required?: string[]; additionalProperties?: boolean; items?: Schema };
+type Node = { script?: string; output_format?: Schema; nodes?: Node[]; loop_group?: { nodes?: Node[] } };
+
+/** Where a value breaks a schema, in the part of JSON Schema the workflows use. */
+function breaches(value: unknown, schema: Schema, at = 'the output'): string[] {
+  const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) && [schema.type].flat().includes('integer') ? 'integer' : typeof value;
+  if (schema.type && ![schema.type].flat().includes(type)) return [`${at} is ${type}, not ${schema.type}`];
+  if (schema.enum && !schema.enum.includes(value)) return [`${at} is ${JSON.stringify(value)}, not one of its values`];
+  if (Array.isArray(value)) return schema.items ? value.flatMap((each, i) => breaches(each, schema.items as Schema, `${at}[${i}]`)) : [];
+  if (typeof value !== 'object' || value === null) return [];
+  const { properties = {}, required = [], additionalProperties } = schema;
+  return [
+    ...required.filter(key => !(key in value)).map(key => `${at} has no ${key}`),
+    ...Object.entries(value).flatMap(([key, each]) => (properties[key] ? breaches(each, properties[key], `${at}.${key}`) : additionalProperties === false ? [`${at} has ${key}, which is not declared`] : [])),
+  ];
+}
+/** Archon stops a run whose script answers anything but what its node declares, so a test does too. */
+function checkOutput(script: string, output: unknown) {
+  const folder = script.startsWith('.shared/') ? '*' : script.split('/')[0];
+  const all = (nodes: Node[] = []): Node[] => nodes.flatMap(node => [node, ...all(node.nodes), ...all(node.loop_group?.nodes)]);
+  for (const file of new Bun.Glob(`${folder}/*.yaml`).scanSync(PACK)) {
+    const { nodes } = Bun.YAML.parse(readFileSync(join(PACK, file), 'utf8')) as { nodes?: Node[] };
+    for (const node of all(nodes)) {
+      const wrong = node.script === basename(script, '.ts') && node.output_format ? breaches(output, node.output_format) : [];
+      if (wrong.length) throw new Error(`${script} does not answer what ${file} declares: ${wrong.join('; ')}`);
+    }
+  }
 }
 
 export function runScript(
@@ -52,6 +88,7 @@ export function runScript(
   } catch {
     output = null;
   }
+  if (result.status === 0) checkOutput(script, output);
   return { status: result.status, output, stderr: result.stderr };
 }
 
@@ -177,4 +214,50 @@ fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ suites: [{ spec
 fs.writeFileSync(path.join(out, 'test-env.json'), JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null }));
 fs.appendFileSync('runs.log', (process.env.EW_QA_VIDEO === 'on' ? 'video: ' : '') + files.join(' ') + '\\n');
 `);
+}
+
+/**
+ * Puts a stand-in for GitHub's CLI into `bin`. Its pull requests are in `state`, a JSON file, as
+ * GitHub would give them; a head commit is the one the branch has in the bare repository `origin`.
+ * Every call that changes something is appended to `<state>.log`.
+ */
+export function fakeGitHub(bin: string, state: string, origin: string) {
+  mkdirSync(bin, { recursive: true });
+  writeJson(state, { prs: [] });
+  writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bun
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+const state = ${JSON.stringify(state)};
+const github = JSON.parse(readFileSync(state, 'utf8'));
+const args = process.argv.slice(2);
+const flag = name => args[args.indexOf(name) + 1];
+const head = pr => execFileSync('git', ['-C', ${JSON.stringify(origin)}, 'rev-parse', 'refs/heads/' + pr.head], { encoding: 'utf8' }).trim();
+const save = () => { writeFileSync(state, JSON.stringify(github)); appendFileSync(state + '.log', args.join(' ') + '\\n'); };
+const at = url => github.prs.find(pr => pr.url === url);
+const [area, action, url] = args;
+if (area === 'pr' && action === 'list') {
+  console.log(JSON.stringify(github.prs.filter(pr => pr.head === flag('--head')).map(pr => ({ url: pr.url, number: pr.number, title: pr.title, baseRefName: pr.base, headRefOid: head(pr), isDraft: pr.draft, isCrossRepository: false }))));
+} else if (area === 'pr' && action === 'ready') {
+  at(url).draft = args.includes('--undo');
+  save();
+} else if (area === 'pr' && action === 'view') {
+  const pr = at(url);
+  if (args.includes('.body')) console.log(pr.body);
+  else if (args.includes('.isDraft')) console.log(pr.draft);
+  else console.log(JSON.stringify({ headRefOid: head(pr), mergeable: pr.mergeable ?? 'MERGEABLE', statusCheckRollup: pr.checks ?? [] }));
+} else if (area === 'pr' && action === 'edit') {
+  if (args.includes('--body-file')) at(url).body = readFileSync(flag('--body-file'), 'utf8');
+  save();
+} else if (area === 'api' && action === 'user') {
+  console.log('runner');
+} else if (area === 'api' && action === 'graphql') {
+  const number = Number(args.find(arg => arg.startsWith('number=')).slice(7));
+  const pr = github.prs.find(each => each.number === number);
+  if (pr.silent) process.exit(1);
+  console.log(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: pr.threads ?? [] }, reviews: { nodes: pr.reviews ?? [] }, comments: { nodes: pr.comments ?? [] }, reviewRequests: { nodes: [] } } } } }));
+} else {
+  console.error('fake gh does not know: ' + args.join(' '));
+  process.exit(1);
+}
+`, { mode: 0o755 });
 }

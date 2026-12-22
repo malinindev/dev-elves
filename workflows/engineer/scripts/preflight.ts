@@ -1,23 +1,26 @@
-// What a run needs from the machine, checked before it starts and within its first minute: a run
-// that would fail an hour in on a missing login or a broken check command does not start, and says
-// exactly what to fix. Every tool is called the way the run calls it: the check commands and
-// `claude` through `bash -c`, not a login shell, which could put another `claude` first on PATH.
-// It also finds the gates a push passes (git hooks, Claude Code and Codex hooks), which the
-// settings must name, each with the check of final_checks that covers it, checks that blind QA
-// can sign in and has its files, and refuses settings that still lean on a key 0.12.0 retired.
+// What a run needs from the machine, checked before it starts: a run that would fail an hour in on
+// a missing login or a broken check command does not start, and says exactly what to fix. Every
+// tool is called the way the run calls it: the check commands and `claude` through `bash -c`, not a
+// login shell, which could put another `claude` first on PATH. It also finds the gates a push
+// passes (git hooks, Claude Code and Codex hooks), which the settings must name, each with the
+// check of final_checks that covers it, checks that blind QA can sign in and has its files, makes a
+// real request to each MCP server the project cannot do without, and refuses settings that still
+// lean on a key 0.12.0 retired.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
+import { MCP_FILE, stepServers, writeStepMcp } from '../../.shared/mcp.ts';
+import { paced } from '../../.shared/pace.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
-import { type PathProblem, testerPathProblem } from '../../.shared/qa-tester-check.ts';
+import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
 
-// The check commands run side by side for this long. One still running then is stopped with all it
-// started and passes: it resolved its tools, which is what the trial is for. Diff-based checks on
-// the start commit see no change and end sooner.
-const TRIAL_MS = 40_000;
+// The check commands run side by side to their end, so the run knows they pass before it changes
+// anything. One still running after this is stopped with all it started and passes: it resolved
+// its tools. Diff-based checks on the start commit see no change and end sooner.
+const TRIAL_MS = paced('EW_TRIAL_MS', 10 * 60_000);
 const PLUGINS = ['compound-engineering@engineering-workflows', 'revmux@engineering-workflows'];
 const GIT_MIN = [2, 40];
 
@@ -68,7 +71,7 @@ function trial(command: string): Promise<string> {
 /** What is wrong with the machine for this run, one line each; empty when it may start. */
 export async function machineProblems(): Promise<string[]> {
   const problems: string[] = [];
-  // At most 15 s each, all at once: the probes and the check trials fit in the first minute.
+  // At most 15 s each, all at once.
   const [gitVersion, head, email, gh, claude, codex, revmux, plugins] = await Promise.all([
     probe('git', ['--version']),
     probe('git', ['rev-parse', 'HEAD']),
@@ -184,8 +187,8 @@ function changeBase(): string {
  * the sign-in, the tester's page, a file added (the first of qa_fixtures), a test written with
  * generator_write_test and replayed. Only on a machine where QA is otherwise ready.
  */
-export async function qaTesterPathProblem(): Promise<PathProblem | undefined> {
-  if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return undefined;
+export async function qaTesterPathProblem(): Promise<string> {
+  if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return '';
   const settings = {
     apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'),
     base: changeBase(), login: input('qa_login_test'), users: input('qa_users'),
@@ -193,7 +196,7 @@ export async function qaTesterPathProblem(): Promise<PathProblem | undefined> {
   const [first] = fixtureFiles(input('qa_fixtures').trim()).files;
   const project = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
   const problem = await testerPathProblem(settings, playwrightDir(), first, project, join(packDir(), '.shared', 'qa-tool-guard.ts'));
-  return problem && { ...problem, problem: `Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem.problem}` };
+  return problem && `Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem}`;
 }
 
 // Keys 0.12.0 retired, each with the one that replaced it.
@@ -213,26 +216,58 @@ export function retiredKeyProblems(): string[] {
 /** The check commands that fail, each with its output. */
 export async function failingChecks(commands: string[]): Promise<string[]> {
   const results = await Promise.all(commands.map(trial));
-  return commands.flatMap((command, index) => (results[index] ? [`The check command fails on the commit the run starts from: \`${command}\`:\n${results[index]}\nFix it, or the command, in the pack's settings (/setup-repo).`] : []));
+  return commands.flatMap((command, index) => (results[index] ? [`This command fails on the commit the run starts from: \`${command}\`:\n${results[index]}\nFix it, or the command, in the pack's settings (/setup-repo).`] : []));
+}
+
+/** The servers of required_mcp, each with a request that only reads: `<server>: <request>`, one per line. */
+export const requiredMcp = (setting: string) =>
+  setting.split('\n').map(line => /^\s*(\S+):\s+(.+?)\s*$/.exec(line)).filter(m => m !== null).map(m => ({ server: m[1] ?? '', request: m[2] ?? '' }));
+
+/** What is wrong with the MCP servers the project cannot do without: each gets its request, through a small model. */
+export async function mcpProblems(setting: string, servers: string[], without = ''): Promise<string[]> {
+  const asked = requiredMcp(setting).map(async ({ server, request }) => {
+    const name = servers.find(s => s === server || s.endsWith(`:${server}`));
+    if (!name) return `The MCP server ${server}, which required_mcp names, is not connected on this machine: \`claude mcp list\` shows its state; sign in with \`claude\` (/mcp).${without && ` ${without}`}`;
+    const tools = `mcp__${name.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    const prompt = `Use the tools of the MCP server ${name} for this request, which only reads: ${request}\nChange nothing. Answer with the one word WORKS when the server answered it with data, and otherwise with FAILED and what it said.`;
+    const said = await probe('claude', ['-p', prompt, '--model', 'haiku', '--strict-mcp-config', '--mcp-config', MCP_FILE, '--allowedTools', tools, 'ToolSearch'], 180_000);
+    return said.ok && /\bWORKS\b/.test(said.stdout) && !/\bFAILED\b/.test(said.stdout) ? '' : `The MCP server ${name} did not answer the request of required_mcp (“${request}”): ${tail(said.out) || 'nothing came back'}.`;
+  });
+  return (await Promise.all(asked)).filter(Boolean);
+}
+
+/**
+ * The commands of start_checks for this task, and the lines that cannot be read. A line
+ * `/regex/ command` counts only when the task matches it; a slash inside the regex is written `\\/`,
+ * which tells it from a command that is a path.
+ */
+export function startChecks(setting: string, task: string): { commands: string[]; problems: string[] } {
+  const commands: string[] = [];
+  const problems: string[] = [];
+  for (const line of setting.split('\n').map(each => each.trim()).filter(Boolean)) {
+    const [, when, command] = /^\/((?:\\.|[^/\\])+)\/i?\s+(.+)$/.exec(line) ?? [];
+    try {
+      if (!when || !command) commands.push(line);
+      else if (new RegExp(when, 'i').test(task)) commands.push(command);
+    } catch (error) {
+      problems.push(`start_checks has a line whose regex cannot be read, \`${line}\`: ${error instanceof Error ? error.message : String(error)}.`);
+    }
+  }
+  return { commands, problems };
 }
 
 if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
-  const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems()];
-  const path = problems.length ? undefined : await qaTesterPathProblem();
-  // A continued run's apps hold the earlier run's work, which may be what keeps them from starting
-  // or a user from signing in: the run is there to fix it, so it is named and the run goes on.
-  if (path?.inApp && process.env.ADOPTED_RUN_DIR) console.error(`Warning: ${path.problem}`);
-  else if (path) problems.push(path.problem);
-  const gates = gateProblems(input('publish_gates'), input('final_checks'));
-  // A machine that is not ready refuses at once; the commands are tried only on a ready one.
+  const forTask = startChecks(input('start_checks'), `${input('task')}\n${input('spec')}`);
+  const problems = [...retiredKeyProblems(), ...forTask.problems, ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), input('final_checks'))];
+  const without = writeStepMcp();
+  if (without) console.error(`Warning, not an error: ${without}`);
+  problems.push(...(await mcpProblems(input('required_mcp'), stepServers(), without)));
+  // A machine that is not ready refuses at once; the slow trials run only on a ready one.
   if (!problems.length) {
-    const failing = await failingChecks(commands);
-    // A continued run's checkout holds the earlier run's work, which may be why it stopped: a check
-    // that fails there is the run's to fix, and a gate it meets is fixed at the push, so both are
-    // named and the run goes on.
-    if (process.env.ADOPTED_RUN_DIR) [...failing, ...gates].forEach(f => console.error(`Warning: ${f.replace('on the commit the run starts from', 'on the work the run goes on from')}`));
-    else problems.push(...failing, ...gates);
+    const path = await qaTesterPathProblem();
+    if (path) problems.push(path);
+    problems.push(...(await failingChecks([...commands, ...forTask.commands])));
   }
   // The PATH the run's shell steps see, which is the one that found or missed each tool above.
   if (problems.length) problems.push(`PATH of the run: ${(await probe('bash', ['-c', 'printf %s "$PATH"'])).stdout}`);

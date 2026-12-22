@@ -18,7 +18,7 @@ inputs:
     section: Approvals
     description: >-
       Not used since 0.10.0: Engineering does not wait for a person to approve its plan. Kept so
-      settings files and adopted runs of earlier versions still load; remove it from yours.
+      settings files of earlier versions still load; remove it from yours.
 
   doc_language:
     default: ""
@@ -38,21 +38,22 @@ inputs:
     default: ""
     section: Checks
     description: >-
-      The checks before every commit the run makes, seconds to a minute: lint of the changed
-      files, types of their package, and a gate's check that is quick and scoped to the diff. No
-      tests: the implementer runs those of the files it touched. ce-work runs them before each
-      commit (the plan's Verification Contract), and the run between the rounds of a review.
-      Runs in the run's checkout. Empty: the implementer's own verification only.
+      The quick checks the author runs before every commit, seconds to a minute: lint of the
+      changed files, types of their package, and a gate's check that is quick and scoped to the
+      diff. No tests: the author runs those of the files it touched. The run itself also runs them
+      before final_checks. Empty: the author's own verification only.
   final_checks:
     default: ""
     section: Checks
     description: >-
-      The checks of the whole change, once, after QA and its fixes and before publishing: lint,
-      types and the tests the change touched, plus the static checks CI runs on the whole
-      repository, such as dead code. Never a browser or end-to-end suite. Red after the fixes
-      check_rounds allows: the pull requests are published anyway and say what failed. Each
-      command fails on what it finds: a tool that exits 0 with findings is wrapped so it does not
-      (/setup-repo). Empty: commit_checks runs instead.
+      The checks of a whole pull request, on its branch: once it is written, before its review, and
+      after every later fix that touches it. Lint, types and the tests the change touched, plus
+      the static checks CI runs on the whole repository, such as dead code or the size of a pull
+      request, and the browser tests of the user paths it changes when they take minutes; never a
+      whole browser or end-to-end suite. The author gets five runs per pull request, then a
+      decision by Codex; what stays red is an open remark. Each command fails on what it finds: a
+      tool that exits 0 with findings is wrapped so it does not (/setup-repo). Empty:
+      commit_checks runs instead.
   verify_command:
     default: ""
     section: Checks
@@ -65,6 +66,23 @@ inputs:
     description: >-
       Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions
       still load; a run refuses while its replacement is empty, and /setup-repo moves it.
+  start_checks:
+    default: ""
+    section: Checks
+    description: >-
+      Commands that must pass before a run starts, beside commit_checks and final_checks, one per
+      line: whatever would otherwise fail hours in, such as a sign-in only some tasks need. A line
+      `/<regex>/ <command>` runs only when the task or its specification matches the regex in any case, such
+      as `/amplitude|analytics/ pnpm exec ampli pull --help`. Each command leaves the checkout as
+      it was. Empty: none.
+  required_mcp:
+    default: ""
+    section: Checks
+    description: >-
+      The MCP servers the project's tasks cannot do without, one per line as `<server>: <a request
+      that only reads>`, such as `amplitude: list the events of project 123456`. The run makes each
+      request before it starts, through a small model, and refuses when a server does not answer it.
+      The agents get every MCP server Claude Code reaches on the machine either way. Empty: none.
   publish_gates:
     type: list
     default: ""
@@ -96,8 +114,8 @@ inputs:
     section: QA
     description: >-
       Devices blind QA may use: desktop, mobile (an emulated phone with touch and a mobile user
-      agent), or both. Desktop always; the phone only for a plan whose specification gives the
-      mobile version requirements of its own.
+      agent), or both. The plan says for each scenario which of them it makes sense on; one that
+      fits none of these is checked on the desktop.
   qa_apps:
     default: ""
     section: QA
@@ -164,24 +182,25 @@ inputs:
     default: ""
     section: Delivery
     description: >-
-      The review bots that review every pull request after it is published and after each pushed
-      fix, one per line as `<bot login>: <request command>`, with {number} for the pull request,
+      The review bots asked for a review of every pull request after each of the first three
+      pushes, one per line as `<bot login>: <request command>`, with {number} for the pull request,
       such as `chatgpt-codex-connector[bot]: gh pr comment {number} --body '@codex review'`.
       /setup-repo finds them in the repository's past pull requests. Empty: no bot reviews are
       requested.
 
   review_rounds:
-    default: "5"
+    default: "8"
     section: Limits
     description: >-
-      Review rounds of each revmux "fix until clean" loop (the plan, each pull request, the fixes
-      after QA), at most 5 as revmux's loop allows.
+      The most review rounds a revmux "fix until clean" loop gets: at most 8 for each pull request
+      and for each round of fixes after QA, and at most 5 for the plan. revmux's own rules usually
+      end a loop earlier.
   check_rounds:
     default: "2"
     section: Limits
     description: >-
-      Fixes the final checks get when they fail, at most 5; past them the pull requests are
-      published with what still fails in their open remarks.
+      Not used since 0.13.0: the checks of a pull request get five runs and then a decision by
+      Codex. Kept so settings files of earlier versions still load; remove it from yours.
   max_returns:
     default: "2"
     section: Limits
@@ -202,7 +221,7 @@ inputs:
   on_qa_completed:
     default: ""
     section: Hooks
-    description: Executable run once after the last blind QA round. Path relative to the project.
+    description: Executable run once after the last blind QA round and replay. Path relative to the project.
   on_workflow_completed:
     default: ""
     section: Hooks
@@ -245,6 +264,8 @@ bindings:
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
+      start_checks: { input: start_checks }
+      required_mcp: { input: required_mcp }
       doc_language: { input: doc_language }
       title_language: { input: title_language }
   engineer-after-specify:
@@ -278,6 +299,8 @@ bindings:
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
+      start_checks: { input: start_checks }
+      required_mcp: { input: required_mcp }
       doc_language: { input: doc_language }
       title_language: { input: title_language }
   specify-for-engineer:
@@ -313,6 +336,8 @@ bindings:
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
+      start_checks: { input: start_checks }
+      required_mcp: { input: required_mcp }
       doc_language: { input: doc_language }
       title_language: { input: title_language }
   discovery-for-specify:
@@ -348,5 +373,7 @@ bindings:
       qa_fixtures: { input: qa_fixtures }
       qa_seed_command: { input: qa_seed_command }
       publish_gates: { input: publish_gates }
+      start_checks: { input: start_checks }
+      required_mcp: { input: required_mcp }
       doc_language: { input: doc_language }
       title_language: { input: title_language }

@@ -4,19 +4,23 @@ description: |
   (qa_start_command), or the apps of qa_apps the change touches, and has an agent with browser
   tools only (Playwright's test MCP server, no file, shell or code access) check the acceptance
   scenarios frozen when the plan was extracted. What the tester does is recorded as Playwright
-  code: each scenario becomes a test in the run's artifacts, which the check replays without a
-  model, to prove fixes and to record the videos. qa_login_test signs in once, without a model,
+  code: each scenario becomes a test in the run's artifacts, which the pipeline replays
+  without a model: all of them once on the finished code, which records the videos, and later those
+  a change may have broken. qa_login_test signs in once, without a model,
   and every page and test starts from that saved session, so no secret reaches the tester; it
   adds only the files of qa_fixtures and those the scenarios name. When it could carry
   out no scenario, the environment failed, not the change. Up to three testers work at once, one
   per line of qa_users, each session on a group of three checks; the pipeline takes an answer
   only with what the tester saw and its test, or a block it can prove from the tool's own error,
-  and gives any other check to a new session, three sessions at most.
+  and gives any other check to a new session once. A scenario gets 15 minutes. Testers work in
+  waves of up to an hour; between them the apps start again, once for all, and the wave's passes
+  replay on them. A round cut off by a crash goes on with what it recorded.
 
 provider: claude
 
 inputs:
-  base: { required: true, description: The commit the run started on. }
+  base: { required: true, description: The commit the change starts from. }
+  checks: { required: true, description: "What to check, comma-separated: `<scenario ID>@<device>`. Results and recordings of other checks stay." }
 
 returns: finish
 
@@ -37,20 +41,20 @@ nodes:
       fixtures: $INPUTS.qa_fixtures
       seed: $INPUTS.qa_seed_command
       base: $INPUTS.base
+      checks: $INPUTS.checks
     output_format:
       type: object
       additionalProperties: false
       properties:
         apps: { type: string }
-        projects: { type: string }
-        scenarios: { type: string }
         login: { type: string }
         users: { type: string }
         fixtures: { type: string }
+        decisions: { type: string }
         lanes: { type: number }
         problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment] }
         error: { type: string }
-      required: [apps, projects, scenarios, login, users, fixtures, lanes, problem, error]
+      required: [apps, login, users, fixtures, decisions, lanes, problem, error]
 
   # The checks go out in small groups, a tester per group in a session of its own, to as many
   # lanes as qa_users has lines of accounts (one for a guest); the lanes' testers work at once.
@@ -60,7 +64,7 @@ nodes:
     depends_on: [start]
     when: "$start.output.apps != ''"
     loop_group:
-      # Groups of three over at most three lanes, each check tried up to three times.
+      # Groups of three over at most three lanes, each check tried up to twice.
       max_iterations: 200
       fresh_context: true
       until_bash: 'f=$lane-record.output.finished; [ "$f" = true ]'
@@ -130,8 +134,8 @@ nodes:
           mcp: { path: .ew-qa-mcp-1.json, optional: true }
           # Archon holds it while a tool call is open; qa-tool-guard ends a call after 5 minutes.
           idle_timeout: 600000
-          # A body step that fails ends the loop, every lane with it: one more try first.
-          retry: &tester-retry { max_attempts: 1, on_error: all }
+          # A body step that fails ends the loop, every lane with it: two more tries first.
+          retry: &tester-retry { max_attempts: 2, on_error: all, delay_ms: 30000 }
           output_format: &tester-answer
             type: object
             additionalProperties: false
@@ -147,7 +151,7 @@ nodes:
                     status: { type: string, enum: [pass, fail, blocked] }
                     observed: { type: string }
                     test: { type: string }
-                    blocked_by: { type: string, enum: ["", tool, no-second-user, no-such-file] }
+                    blocked_by: { type: string, enum: ["", tool, setup, no-second-user, no-such-file] }
                     evidence: { type: string }
                   required: [id, device, status, observed, test, blocked_by, evidence]
               summary: { type: string }
@@ -198,136 +202,28 @@ nodes:
           timeout: 5400000
           with:
             lanes: $start.output.lanes
-            group: testers
           output_format:
             type: object
             additionalProperties: false
             properties:
               finished: { type: boolean }
             required: [finished]
-
-  # Archon ends a loop when a body step fails, even after its retry, and every lane's queue with
-  # it. This second loop takes the checks that one left: the groups in hand, then the queues.
-  # When the first loop finished, it stops at its first pick.
-  - id: testers-resumed
-    display: { label: "Blind QA, after a tester failed" }
-    depends_on: [start, testers]
-    trigger_rule: all_done
-    when: "$start.output.apps != ''"
-    loop_group:
-      max_iterations: 200
-      fresh_context: true
-      until_bash: 'f=$lane-record.output.finished; [ "$f" = true ]'
-      nodes:
-        - id: lane-pick
-          display: { label: "Next groups" }
-          script: lane-pick
-          runtime: bun
-          # Takes a group the last loop left in hand, and may start the apps again: a stopped one, or
-          # all of them to replay the passing tests on fresh data (up to 25 minutes, then the tests).
-          timeout: 5400000
-          with:
-            lanes: $start.output.lanes
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              finished: { type: boolean }
-              has1: { type: boolean }
-              has2: { type: boolean }
-              has3: { type: boolean }
-              work1: { type: string }
-              work2: { type: string }
-              work3: { type: string }
-            required: [finished, has1, has2, has3, work1, work2, work3]
-
-        - id: tester-1
-          display: { label: "Tester, lane 1" }
-          depends_on: [lane-pick]
-          when: "$lane-pick.output.has1 == 'true'"
-          context: fresh
-          command: qa
-          with: { lane: "1", work: $lane-pick.output.work1 }
-          model: *tester-model
-          effort: high
-          settingSources: []
-          allowed_tools: []
-          denied_tools: *tester-denied
-          mcp: { path: .ew-qa-mcp-1.json, optional: true }
-          idle_timeout: 600000
-          retry: *tester-retry
-          output_format: *tester-answer
-
-        - id: tester-2
-          display: { label: "Tester, lane 2" }
-          depends_on: [lane-pick]
-          when: "$lane-pick.output.has2 == 'true'"
-          context: fresh
-          command: qa
-          with: { lane: "2", work: $lane-pick.output.work2 }
-          model: *tester-model
-          effort: high
-          settingSources: []
-          allowed_tools: []
-          denied_tools: *tester-denied
-          mcp: { path: .ew-qa-mcp-2.json, optional: true }
-          idle_timeout: 600000
-          retry: *tester-retry
-          output_format: *tester-answer
-
-        - id: tester-3
-          display: { label: "Tester, lane 3" }
-          depends_on: [lane-pick]
-          when: "$lane-pick.output.has3 == 'true'"
-          context: fresh
-          command: qa
-          with: { lane: "3", work: $lane-pick.output.work3 }
-          model: *tester-model
-          effort: high
-          settingSources: []
-          allowed_tools: []
-          denied_tools: *tester-denied
-          mcp: { path: .ew-qa-mcp-3.json, optional: true }
-          idle_timeout: 600000
-          retry: *tester-retry
-          output_format: *tester-answer
-
-        - id: lane-record
-          display: { label: "Take the results" }
-          depends_on: [lane-pick, tester-1, tester-2, tester-3]
-          trigger_rule: all_done
-          script: lane-record
-          runtime: bun
-          # The apps start again here, a stopped one or all to replay the passing tests on fresh data:
-          # the seed takes up to 5 minutes, each app up to 5 more, then the tests run.
-          timeout: 5400000
-          with:
-            lanes: $start.output.lanes
-            group: testers-resumed
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              finished: { type: boolean }
-            required: [finished]
-
 
   - id: stop
     display: { label: "Stop the app" }
-    depends_on: [start, testers, testers-resumed]
+    depends_on: [start, testers]
     trigger_rule: all_done
     script: stop
     runtime: bun
 
   - id: finish
     display: { label: "QA report" }
-    depends_on: [testers, testers-resumed, stop]
+    depends_on: [testers, stop]
     trigger_rule: all_done
     script: finish
     runtime: bun
     with:
       problem: { from: $start.output.problem, if_skipped: "" }
-      projects: { from: $start.output.projects, if_skipped: "" }
       error: { from: $start.output.error, if_skipped: "" }
     output_format:
       type: object
