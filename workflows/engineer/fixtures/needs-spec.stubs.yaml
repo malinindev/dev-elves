@@ -1,9 +1,9 @@
 # A vague feature with no specification: the planner finds the requirements too open to plan, and
 # Engineering sends it to Specification. Nothing is built.
 preflight: { ready: true }
-start: { base: abc123, task: "Save form drafts", has_spec: false, spec_approved: false, task_key: "", adopted: false }
+start: { base: abc123, has_spec: false, spec_approved: false, task_key: "" }
 plan__plan: { status: needs-spec, reason: "What a saved draft keeps is open" }
-plan__result: { status: needs-spec, reason: "What a saved draft keeps is open", units: 0, stack: false, ui: false, digest: "" }
+plan__result: { status: needs-spec, reason: "What a saved draft keeps is open", units: 0, prs: 0, scenarios: 0 }
 timing: { total: "3 min over 4 steps, $0.40", file: "/a/timing.md" }
 finish: { outcome: needs-spec, pr_urls: [], document: "", summary: "What a saved draft keeps is open" }
 on-workflow-completed: { status: skipped }

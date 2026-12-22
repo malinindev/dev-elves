@@ -72,17 +72,14 @@ function checkTest(second: boolean): string {
   return `import { test, expect } from 'ew-qa';\n\ntest('${LABEL}', async (${users}) => {\n${visit('page')}${second ? visit('secondPage') : ''}});\n`;
 }
 
-/** What breaks the tester's path; `inApp` when it broke before the tool: the apps did not start or a user did not sign in. */
-export type PathProblem = { problem: string; inApp: boolean };
-
 /**
- * What breaks the tester's path, or undefined. `fixture` is a file of qa_fixtures to add (the
+ * What breaks the tester's path, or ''. `fixture` is a file of qa_fixtures to add (the
  * check writes one of its own when there is none), `project` a folder for the check's own QA
  * project, `guard` the path of qa-tool-guard.
  */
-export async function testerPathProblem(settings: Settings, playwright: string, fixture: string | undefined, project: string, guard: string): Promise<PathProblem | undefined> {
+export async function testerPathProblem(settings: Settings, playwright: string, fixture: string | undefined, project: string, guard: string): Promise<string> {
   const users = qaUsers(settings.users);
-  if (typeof users === 'string') return { problem: users, inApp: false };
+  if (typeof users === 'string') return users;
   let server: ChildProcess | undefined;
   try {
     // Staged before the seed and the apps run, as QA does: they could change the fixture.
@@ -91,13 +88,12 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     const file = fixture ? stageFixtures([fixture], files)[0] : join(files, 'upload-check.txt');
     if (!fixture) await Bun.write(file, 'upload check\n');
     const started = await startApps(settings, Date.now() + 15 * 60_000, false);
-    // The apps or the seed failing may be the checkout's code; a missing tool or wrong settings are not.
-    if ('problem' in started) return { problem: `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`, inApp: started.problem === 'app-failed' || started.problem === 'environment' };
+    if ('problem' in started) return `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`;
     const second = Boolean(settings.login.trim()) && users[0]?.length === 2;
     writeTestProject(started.apps, false, settings.login, playwright, second, project);
     // Every lane's accounts sign in; the path is walked in the first lane, as the others are the same.
     const { error: signInError, lanes } = signIn(settings.login, settings.users, project);
-    if (signInError) return { problem: signInError, inApp: true };
+    if (signInError) return signInError;
     const [sessions] = lanes;
     mkdirSync(dirname(toolErrorsFile(1, project)), { recursive: true });
     const { command, args } = testerServer(project, sessions, settings.login, playwright, guard);
@@ -115,17 +111,17 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     await tool.tool('a click', 'browser_click', { element: LABEL, target: `input[aria-label="${LABEL}"]` });
     await tool.tool('adding a file', 'browser_file_upload', { paths: [file] });
     const count = await tool.tool('adding a file', 'browser_evaluate', { function: `() => document.querySelector('input[aria-label="${LABEL}"]').files.length` });
-    if (!/### Result\s+1\b/.test(count)) return { problem: `The tester's browser tool did not add ${file}: the file chooser took no file.`, inApp: false };
+    if (!/### Result\s+1\b/.test(count)) return `The tester's browser tool did not add ${file}: the file chooser took no file.`;
     await tool.tool('the recording', 'generator_read_log', {});
     await tool.tool('writing the test', 'generator_write_test', { fileName: TEST, code: checkTest(second) });
     server.kill('SIGTERM');
     const { results, error } = await runTests([TEST], false, 'check-results', settings.login, sessions, project);
     const result = results[0];
-    if (!result) return { problem: `The recorded test did not replay: ${error.slice(-1500)}`, inApp: false };
-    if (result.status !== 'passed') return { problem: `The recorded test failed when replayed without the tester: ${result.error.slice(0, 1500)}`, inApp: false };
-    return undefined;
+    if (!result) return `The recorded test did not replay: ${error.slice(-1500)}`;
+    if (result.status !== 'passed') return `The recorded test failed when replayed without the tester: ${result.error.slice(0, 1500)}`;
+    return '';
   } catch (error) {
-    return { problem: `The tester's path broke at ${error instanceof Error ? error.message : String(error)}`, inApp: false };
+    return `The tester's path broke at ${error instanceof Error ? error.message : String(error)}`;
   } finally {
     server?.kill('SIGKILL');
     stopApp();

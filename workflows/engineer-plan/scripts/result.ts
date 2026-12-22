@@ -1,24 +1,20 @@
-// The plan stage's result, and the execution data later stages read from disk: the units the
-// build loop walks, the frozen acceptance scenarios blind QA checks, and the delivery slices.
-// The plan's review loop wrote what it left open as remarks itself (.shared/scripts/review-decide.ts).
-import { createHash } from 'node:crypto';
+// The plan stage's result, and the execution data later stages read from disk: the pull requests
+// with their branches and units (plan/slices.json), the IDs of the requirements, and the frozen acceptance scenarios blind QA
+// checks. What the plan's review left open is a remark already (review-decide.ts).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { SCENARIO_FILES } from '../../.shared/qa-app.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
-type Scenario = { id: string; criterion: string; main: boolean; title: string; steps: string; files?: { name: string; content: string }[] };
-type Slice = { name: string; units: string[] };
-type Extracted = { units: Unit[]; scenarios: Scenario[]; mobile: boolean; slices: Slice[] };
+type Scenario = { id: string; criterion: string; main: boolean; title: string; devices: string[]; units: string[]; steps: string; files?: { name: string; content: string }[] };
+type Slice = { name: string; title: string; branch: string; units: string[] };
+type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[]; requirements: string[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const planned = JSON.parse(input('planned')) as { status: string; reason: string };
-const parse = <T>(name: string): T | null => {
-  const text = input(name);
-  return (text && text !== 'null' ? JSON.parse(text) : null) as T | null;
-};
-const extracted = parse<Extracted>('extracted');
+const text = input('extracted');
+const extracted = (text && text !== 'null' ? JSON.parse(text) : null) as Extracted | null;
 
 /** The units with each after the ones it depends on, otherwise in the plan's order; a cycle keeps the plan's order. */
 function dependencyOrder(units: Unit[]) {
@@ -34,50 +30,52 @@ function dependencyOrder(units: Unit[]) {
   return ordered;
 }
 
-function approved(plan: Extracted) {
-  const setting = input('stack');
-  const multi = plan.units.length > 1;
-  let stack = multi && setting !== 'never';
-  if (setting === 'auto') stack = plan.slices.length > 1;
-  // The plan's slices are used only when they cover every unit exactly once and no unit depends
-  // on a later slice, which the build and the stack could not honour; otherwise every unit
-  // becomes its own layer, which is always a valid stack.
-  const covered = plan.slices.flatMap(slice => slice.units);
-  const sliceOf = (id: string) => plan.slices.findIndex(slice => slice.units.includes(id));
+/**
+ * The pull requests, bottom first. The plan's slices are used only when they cover every unit
+ * exactly once and no unit depends on a later slice, which a stack could not honour. Otherwise a
+ * plan that wants a stack gets a pull request per unit, which is always a valid one, and any other
+ * plan gets one pull request.
+ */
+export function pullRequests({ units, slices }: Pick<Extracted, 'units' | 'slices'>, setting: string): Slice[] {
+  const ordered = dependencyOrder(units);
+  const [only] = slices.length === 1 ? slices : [];
+  const one: Slice = { name: only?.name || 'change', title: only?.title || slices.at(-1)?.title || units[0]?.title || '', branch: only?.branch ?? '', units: ordered.map(u => u.id) };
+  if (units.length < 2 || setting === 'never') return [one];
+  const covered = slices.flatMap(slice => slice.units);
+  const sliceOf = (id: string) => slices.findIndex(slice => slice.units.includes(id));
   const exact =
-    covered.length === plan.units.length &&
-    plan.units.every(u => covered.includes(u.id)) &&
-    plan.slices.every(slice => slice.units.length > 0) &&
-    plan.units.every(u => u.depends_on.every(d => sliceOf(d) <= sliceOf(u.id)));
-  const slices = !stack ? [] : plan.slices.length > 1 && exact ? plan.slices : dependencyOrder(plan.units).map(u => ({ name: u.id.toLowerCase(), units: [u.id] }));
-
-  const doc = readFileSync(join(artifacts, 'doc.md'), 'utf8');
-  mkdirSync(join(artifacts, 'plan'), { recursive: true });
-  mkdirSync(join(artifacts, 'qa'), { recursive: true });
-  writeFileSync(join(artifacts, 'plan', 'units.json'), JSON.stringify(plan.units, null, 2));
-  writeFileSync(join(artifacts, 'plan', 'slices.json'), JSON.stringify(slices, null, 2));
-  writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), doc);
-  writeFileSync(join(artifacts, 'plan', 'scenario-ids.json'), JSON.stringify(plan.scenarios.map(s => s.id)));
-  writeFileSync(join(artifacts, 'qa', 'scenarios.md'), plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
-  // What the replay and delivery need per scenario: the criterion it proves, and whether its video is the criterion's.
-  writeFileSync(join(artifacts, 'qa', 'scenarios.json'), JSON.stringify(plan.scenarios.map(({ id, criterion, main, title }) => ({ id, criterion, main, title })), null, 2));
-  writeFileSync(join(artifacts, 'qa', 'mobile'), plan.mobile ? 'true' : 'false');
-  const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
-  if (files.length) writeFileSync(join(artifacts, SCENARIO_FILES), JSON.stringify(files, null, 2));
-  emit({ status: 'approved', reason: '', units: plan.units.length, stack, ui: plan.scenarios.length > 0, digest: createHash('sha256').update(doc).digest('hex') });
+    covered.length === units.length &&
+    units.every(u => covered.includes(u.id)) &&
+    slices.every(slice => slice.units.length > 0) &&
+    new Set(slices.map(slice => slice.name)).size === slices.length &&
+    units.every(u => u.depends_on.every(d => sliceOf(d) <= sliceOf(u.id)));
+  if (slices.length > 1 && exact) return slices.map(slice => ({ ...slice, units: ordered.map(u => u.id).filter(id => slice.units.includes(id)) }));
+  return slices.length > 1 || setting === 'always' ? ordered.map(u => ({ name: u.id.toLowerCase(), title: u.title, branch: '', units: [u.id] })) : [one];
 }
 
-const fail = (reason: string, status = 'blocked') => emit({ status, reason, units: 0, stack: false, ui: false, digest: '' });
-if (planned.status === 'needs-spec') {
-  fail(planned.reason, 'needs-spec');
-} else if (planned.status !== 'planned') {
-  fail(planned.reason);
-} else if (!extracted || extracted.units.length === 0) {
-  refuse('the plan has no implementation units');
-} else if (new Set(extracted.units.map(u => u.id)).size !== extracted.units.length) {
-  fail(`The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`);
-} else if (new Set(extracted.scenarios.map(s => s.id)).size !== extracted.scenarios.length) {
-  fail(`The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`);
-} else {
-  approved(extracted);
+function approved(plan: Extracted) {
+  const prs = pullRequests(plan, input('stack'));
+  const title = (id: string) => plan.units.find(u => u.id === id)?.title ?? '';
+  const write = (file: string, content: string) => writeFileSync(join(artifacts, file), content);
+  mkdirSync(join(artifacts, 'plan'), { recursive: true });
+  mkdirSync(join(artifacts, 'qa'), { recursive: true });
+  write('plan/slices.json', JSON.stringify(prs.map(pr => ({ ...pr, units: pr.units.map(id => ({ id, title: title(id) })) })), null, 2));
+  write('plan/requirements.json', JSON.stringify([...new Set(plan.requirements)]));
+  write('plan/approved-doc.md', readFileSync(join(artifacts, 'doc.md'), 'utf8'));
+  write('qa/scenarios.md', plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
+  // Per scenario: the criterion it proves, whether its video is the criterion's, the units it exercises.
+  write('qa/scenarios.json', JSON.stringify(plan.scenarios.map(({ id, criterion, main, title, devices, units }) => ({ id, criterion, main, title, devices, units })), null, 2));
+  const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
+  if (files.length) write(SCENARIO_FILES, JSON.stringify(files, null, 2));
+  emit({ status: 'approved', reason: '', units: plan.units.length, prs: prs.length, scenarios: plan.scenarios.length });
+}
+
+const twice = (ids: string[]) => new Set(ids).size !== ids.length;
+const fail = (reason: string, status = 'blocked') => emit({ status, reason, units: 0, prs: 0, scenarios: 0 });
+if (import.meta.main) {
+  if (planned.status !== 'planned') fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
+  else if (!extracted?.units.length) refuse('the plan has no implementation units');
+  else if (twice(extracted.units.map(u => u.id))) fail(`The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`);
+  else if (twice(extracted.scenarios.map(s => s.id))) fail(`The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`);
+  else approved(extracted);
 }

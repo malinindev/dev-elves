@@ -35,8 +35,13 @@ $start.output.fixtures
 
 Add a file the way a user does: open the app's file chooser (click its upload or attach control),
 then pass one of these paths to `browser_file_upload`. Never drop file data onto the page and
-never use any other file. A scenario that needs a kind of file none of these is: `blocked` with
+never use any other file but one the app downloaded. A scenario that needs a kind of file none of these is: `blocked` with
 `blocked_by` `no-such-file` and that kind of file in `evidence`.
+
+How contradictions of the specification were settled (empty: there were none). It decides over the
+scenario's words where they differ:
+
+$start.output.decisions
 
 ## Pages to start from
 
@@ -62,6 +67,15 @@ Wait for what you expect: `browser_wait_for` with `text`, or `textGone` for a sp
 soon as the page shows it, with `time` as its limit. A bare pause is cut to 5 s. The recorded
 `waitFor` keeps no limit of its own and fails after 10 s, so when your wait gave `time` over 10,
 add `timeout: <time × 1000>` to the options of that `waitFor` in the test.
+
+When the app downloads a file, the answer to that action, or to your next one, says what the file
+holds (a text file) or its size and first bytes. A file the app itself can open, such as a PDF, you
+check by opening it there: pass the path the answer gives to `browser_file_upload`. The recording
+has only the click, so in the test start `const saved = page.waitForEvent('download');` before it
+and read the file at `await (await saved).path()` (`readFile` of `node:fs/promises`) to assert
+what you saw in it. When you opened the file in the app, the test opens that download too, saved
+under its own name (`const file = test.info().outputPath((await saved).suggestedFilename());
+await (await saved).saveAs(file);`), never the path of your session, which stays the old file.
 
 An action waits up to 5 s for the data requests it starts before it answers, so a loading state
 it brings (a spinner, "Loading…") may be gone by the time you look. Check it in the test: an
@@ -94,7 +108,7 @@ another test.
    test takes `async ({ page, secondPage })`: the first user's steps on `page`, the second's on
    `secondPage`, which starts empty (`await secondPage.goto('/')`), in the order you did them; a
    second tab of the same user is `await page.context().newPage()`. Write nothing the recording
-   does not hold, but this: when the app did not do what the scenario expects, the test still
+   does not hold but a download's check (above) and this: when the app did not do what the scenario expects, the test still
    asserts what the scenario expects (the text, element or value it names), so it fails now and
    passes once the app is fixed.
 4. `test_run` with that file and project. A scenario you saw pass whose test fails is a test
@@ -116,13 +130,16 @@ scenarios ask for, and never make a password visible (no "show password" button)
   check, a wait or a test run that fails (`browser_verify_*`, `browser_wait_for`, `test_run`) is
   the app's answer, not a block: that scenario is `fail`. The guard's own errors, that the
   browser tool did not answer or stopped, are blocks whatever the call;
+- `setup`: you could not make the data the scenario starts from (its folder, its upload), so what
+  it is about was never reached; `evidence` says which step of the preparation did not work and how.
+  What the scenario itself is about is never `setup`: when that does not work, it is `fail`;
 - `no-second-user`: the scenario needs a second user and you have none;
 - `no-such-file`: the scenario needs a kind of file none of yours is; `evidence` names it.
 
 The pipeline checks each one against what your tools answered and gives any other back to a
-tester to check, so a scenario is never `blocked` for time, for steps it seems to need, or for a
-second user or a slow network you have pages for. There is no time limit: check every scenario
-above to the end, one after another. For `pass` and `fail`, give `blocked_by` and `evidence`
+tester to check, so a scenario is never `blocked` for steps it seems to need, or for a second user
+or a slow network you have pages for. A scenario has 15 minutes from its first page; when they are
+over, the tool says so. Check every scenario above, one after another. For `pass` and `fail`, give `blocked_by` and `evidence`
 empty.
 
 Return `results`, one per check above: `id`, `device` (its project), `status`, `observed` (what

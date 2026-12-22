@@ -1,24 +1,22 @@
 // Gives each lane's tester its next group of checks, with the scenarios' steps, the lane's
 // accounts and why an earlier answer for a check was not taken. A lane with nothing left gets
-// nothing, and its tester does not run. A group still in hand was never recorded: the first loop's
-// record step did not finish. Its answers are taken first, as that step would, an app that stopped
-// included.
+// nothing, and its tester does not run. A group still in hand was never recorded: the run
+// was cut off. Its answers are taken first, as the record step would, an app that stopped included.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, packDir } from 'archon:script';
 import { latestOutput } from '../../.shared/outcomes.ts';
 import { MAX_LANES, QA_DIR } from '../../.shared/qa-app.ts';
-import { type Answer, type Check, groupInHand, ownFile, pickGroup, recordSessions } from '../../.shared/qa-lanes.ts';
+import { type Answer, type Check, groupInHand, ownFile, pickGroup, recordSessions, roundChecks } from '../../.shared/qa-lanes.ts';
 
 const dir = QA_DIR();
 const lanes = Number(input('lanes'));
 const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8') : '';
-/** A scenario's section of scenarios.md: its `## ID: title` heading and steps. */
-const frozen = join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'scenario-ids.json');
-const ids = existsSync(frozen) ? (JSON.parse(readFileSync(frozen, 'utf8')) as string[]) : [];
+const ids = [...new Set(roundChecks(dir).map(c => c.id))];
 const escape = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Split at the plan's scenario headings only, so a `## ` line inside a scenario's steps stays in it.
 const sections = scenarios.split(ids.length ? new RegExp(`^(?=## (?:${ids.map(escape).join('|')}): )`, 'm') : /^(?=## )/m);
+/** A scenario's section of scenarios.md: its `## ID: title` heading and steps. */
 const section = (id: string) => sections.find(part => part.startsWith(`## ${id}: `))?.trim() ?? `## ${id}`;
 
 function work(lane: number, checks: Check[]): string {

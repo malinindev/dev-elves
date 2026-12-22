@@ -11,7 +11,5 @@ import { type Answer, lanesFinished, recordSessions } from '../../.shared/qa-lan
 
 const dir = QA_DIR();
 const lanes = Number(input('lanes'));
-/** The loop whose testers this step reads: `testers`, or `testers-resumed` after a tester failed. */
-const group = input('group');
-await recordSessions(lanes, lane => latestOutput(`${group}.tester-${lane}`) as { results: Answer[]; summary: string } | null, join(packDir(), '.shared', 'qa-tool-guard.ts'), dir);
+await recordSessions(lanes, lane => latestOutput(`testers.tester-${lane}`) as { results: Answer[]; summary: string } | null, join(packDir(), '.shared', 'qa-tool-guard.ts'), dir);
 emit({ finished: lanesFinished(lanes, dir) });

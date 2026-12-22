@@ -6,9 +6,9 @@ when behaviour changes.
 
 ## Principles
 
-- Ready-made tools first. Compound Engineering skills do the writing, planning, coding and
-  shipping; revmux does reviews and decides when a review loop ends; Playwright's test MCP server
-  is QA's browser and records what the tester does as tests, which Playwright's runner replays
+- Ready-made tools first. Compound Engineering skills write the specification and the plan; revmux
+  does reviews and its own rules decide when a review loop ends; Playwright's test MCP server is
+  QA's browser and records what the tester does as tests, which Playwright's runner replays
   without a model; Archon runs, pauses, retries and stores. Own code only where none of them
   covers a need, and say which need.
 - YAML coordinates, scripts compute, agents judge (Archon's rule). A decision a later node
@@ -17,15 +17,21 @@ when behaviour changes.
   live in `$ARTIFACTS_DIR` and in the run's typed result.
 - What an agent can edit is not trusted: hooks and `.revmux/` rules are read from the run's start
   commit.
-- Engineering never waits for a person. What a run cannot settle within its limits becomes an open
-  remark of its pull requests (`workflows/.shared/remarks.ts`); a run fails only when it has
-  nothing to publish: red checks or failing scenarios are published with the pull requests, which
-  say so. A gate of the repository that refuses the push is fixed like any finding and published
-  again; a run that it still refuses ends `not-published`, never by getting around the gate.
-  Reviews follow revmux's own loop rules (`review-loop.ts`), not ours.
-- A step never sends work back to an earlier one. Inside a retry loop only cheap checks run (the
-  commit checks, a replay of the failed scenarios' tests); the expensive ones (a review, a replay
-  of every scenario) run once, after it, and the final checks again only after a fix of theirs.
+- Engineering needs no person. What a run cannot settle within its limits becomes an open remark
+  of its pull requests (`workflows/.shared/remarks.ts`); a dispute goes to Codex. The one question
+  it asks is whether to go on, 48 hours after the start. It ends `not-published` only when the push
+  does not go through; a gate is fixed for, never got around.
+- One author writes all the code of a run: the `author` node of `engineer-deliver`, one session kept
+  across the loop (`context: same`). Do not add a fixer with a session of its own: it reads the code
+  again and knows none of the reasons. Whoever judges the work (revmux, QA, Codex) never sees the
+  author's session.
+- What happens next is a rule, not an agent's choice: `workflows/.shared/flow.ts` is the whole order
+  and every limit, a pure function of the journal (`journal.ts`, `$ARTIFACTS_DIR/journal.json`),
+  which scripts alone write. `pick` writes a step down before it runs and `record` applies its
+  result, so a crash loses one step at most. A new circle gets its limit in `LIMITS` and a row in
+  the README's table.
+- An agent reports what it did; what passed is what a check says. A result is proof for the commit
+  it was got on: after a later change, check again what the change touched, and only that.
 - A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing
   checks. A change that adds a model call or a loop says what it costs.
 
@@ -34,11 +40,14 @@ when behaviour changes.
 - Archon packs are flat: `workflows/<name>/<name>.yaml`. Entry points are `discovery`,
   `specify`, `engineer`; their parts are named `<entrypoint>-<part>` and included.
 - A step's prompt lives in `<workflow>/commands/<step>.md`, its script in
-  `<workflow>/scripts/<step>.ts`; shared ones in `workflows/.shared/`.
+  `<workflow>/scripts/<step>.ts`; shared ones in `workflows/.shared/`. The author's prompt is one,
+  `engineer-deliver/commands/author.md`; the text of each task it gets is a template in
+  `engineer-deliver/steps/`, filled by `.shared/step-text.ts`.
 - A script reads only `input('<literal name>')`; Archon checks at load that every name is bound.
-  Inline `script:` bodies cannot import modules: use a named script for that.
+  Inline `script:` bodies cannot import modules: use a named script for that. A knob for the tests
+  (a poll, a time limit) goes through `.shared/pace.ts`.
 - Inside an included block, `$INPUTS.x` on the left of a `when:` is refused: compare a node's
-  output instead (see the `context` nodes).
+  output instead, as the steps of `engineer-deliver` compare `pick`'s.
 
 ## Checks
 
@@ -46,6 +55,8 @@ when behaviour changes.
   fixtures (`<workflow>/fixtures/*.stubs.yaml`), the CE skill names against the pinned commit,
   the marketplace. It calls no model.
 - A change to a script comes with a test in `tests/`; a change to routing comes with a fixture.
+  `tests/flow.test.ts` drives the rules alone, `tests/deliver.test.ts` the real scripts on a real
+  repository with stand-ins for GitHub and revmux.
 - A behaviour change is proven by a live run on
   [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo).
 

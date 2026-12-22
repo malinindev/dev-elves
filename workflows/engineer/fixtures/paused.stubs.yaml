@@ -1,0 +1,38 @@
+# After 48 hours the run asks a person whether to go on. The answer is no, before a pull request was
+# ready: the run ends stopped.
+preflight: { ready: true }
+start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1 }
+plan__plan: { status: planned, reason: "" }
+round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
+decide: { fix: false, done: true }
+revised: { done: true }
+plan__review-ended: { failed: false }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1] }
+plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
+plan__on-plan-approved: { status: skipped }
+deliver__init: { started: true }
+author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
+ask: { decision: stop, text: "" }
+deliver__settle: { published: false, failed: [] }
+deliver__report: { summary: "Stopped." }
+deliver__on-qa-completed: { status: skipped }
+deliver__result: { status: stopped, pr_urls: [], remarks: 0, reason: "A person stopped the run before a pull request was ready.", summary: "Stopped." }
+timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
+finish: { outcome: stopped, pr_urls: [], document: "", summary: "A person stopped the run before a pull request was ready." }
+on-workflow-completed: { status: skipped }
+exec-code: true
+fixture:
+  expect: completed
+  iteration-stubs:
+    pick:
+      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 2, kind: ask, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 3, kind: finish, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+    record:
+      - { finished: false }
+      - { finished: false }
+      - { finished: true }
+  authored: stopped
+  reached: [author, ask, deliver__settle, finish]
+  inputs:
+    task: Fix the rounding of the split total

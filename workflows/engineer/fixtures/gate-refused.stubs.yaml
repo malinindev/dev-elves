@@ -1,42 +1,37 @@
-# A gate of the repository refuses the push, and the run ends not published: the delivery loop's
-# last iteration, after the gate's two fixes, where delivery reports the refusal again.
+# A hook keeps refusing the push after the author fixed what it could: the run ends not published,
+# with the reason, and the code stays on its local branch.
 preflight: { ready: true }
-start: { base: abc123, task: "Fix the rounding", has_spec: false, spec_approved: false, task_key: PPW-1, adopted: false }
+start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1 }
 plan__plan: { status: planned, reason: "" }
-round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json", serious: "[]", round: 1, last: false }
+round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
 decide: { fix: false, done: true }
 revised: { done: true }
 plan__review-ended: { failed: false }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], mobile: false, slices: [], summary: "stub" }
-plan__result: { status: approved, reason: "", units: 1, stack: false, ui: false, digest: "d1" }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1] }
+plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
 plan__on-plan-approved: { status: skipped }
-build__init: { units: 1 }
-pick: { finished: false, phase: work, units: "U1 rounding", mode: implement, attempt: 1, start: abc123, guidance: "", can_consult: true, task: "", profile: comprehensive, scope: "", goal: "", report: "", previous: "", code: "", checks: "", note: "" }
-work: { status: complete, summary: "U1 done", blocker: "", spec_conflict: "", moves: [] }
-record: { finished: true, done: 1, total: 1 }
-build__result: { status: done, summary: "1 units built. Review loops: whole change: clean after 1 rounds." }
-check__context: { ui: false }
-check__requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
-check__findings: { any: false, findings: "/a/check/findings.md", start: abc999 }
-place: { moved: false, status: nothing, findings: "" }
-checks: { passed: true, done: true, findings: "/a/check/final-1.md", sha: abc999 }
-head: { sha: abc999, validated: abc999, refused: false }
-ship__publish: { status: refused, pr_urls: [], single_fallback: false, note: "The pre-push hook refused the push." }
-ship__result: { status: refused, pr_urls: [], moved: false, problem: "/a/ship/refusal-1.md", note: "The pre-push hook refused the push.", residuals: "" }
-delivered: { done: true, fix: "", outcome: not-published }
-check__retries-ended: { failed: false }
-check__review-ended: { failed: false }
-check__final-ended: { failed: false }
-check__deliver-ended: { failed: false }
-check__open-remarks: { updated: 0, failed: [] }
-check__report: { summary: "Not published: the pre-push hook still refused." }
-check__result: { status: not-published, pr_urls: [], remarks: 0, reason: "A gate of the repository refused the push again after 2 fixes.", summary: "Not published: the pre-push hook still refused." }
+deliver__init: { started: true }
+author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
+deliver__settle: { published: false, failed: [] }
+deliver__report: { summary: "Not published." }
+deliver__on-qa-completed: { status: skipped }
+deliver__result: { status: not-published, pr_urls: [], remarks: 0, reason: "The push hook refuses: a rule needs a person", summary: "Not published." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
-finish: { outcome: not-published, pr_urls: [], document: "", summary: "A gate of the repository refused the push again after 2 fixes." }
+finish: { outcome: not-published, pr_urls: [], document: "", summary: "The push hook refuses: a rule needs a person" }
 on-workflow-completed: { status: skipped }
+exec-code: true
 fixture:
   expect: completed
+  iteration-stubs:
+    pick:
+      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 2, kind: author, step: "publish", task: "Publish", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 3, kind: finish, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+    record:
+      - { finished: false }
+      - { finished: false }
+      - { finished: true }
   authored: not-published
-  reached: [checks, ship__publish, ship__result, delivered, check__report, finish]
+  reached: [author, deliver__settle, deliver__report, finish]
   inputs:
     task: Fix the rounding of the split total

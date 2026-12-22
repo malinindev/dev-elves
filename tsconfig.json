@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["workflows/**/*.ts", "types/archon-script.d.ts"]
+  "include": ["tests/**/*.ts", "workflows/**/*.ts", "types/archon-script.d.ts"]
 }

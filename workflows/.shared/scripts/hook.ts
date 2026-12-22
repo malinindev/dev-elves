@@ -37,22 +37,7 @@ function readItem() {
   }
 }
 
-/**
- * The commit to take the hook from. Without one, the run never started (its preflight refused
- * it), so no agent has committed: a new run's checkout is still on its start commit. A continued
- * run's checkout holds the earlier run's commits, so it has none to trust.
- */
-function trustedCommit(): string {
-  if (input('base')) return input('base');
-  if (process.env.ADOPTED_RUN_DIR) return '';
-  return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-}
-
-const base = input('script').trim() ? trustedCommit() : '';
 if (!input('script').trim()) {
-  emit({ status: 'skipped' });
-} else if (!base) {
-  warn('the run did not start, and its checkout holds an earlier run\'s commits, so no commit the hook can be trusted from');
   emit({ status: 'skipped' });
 } else if (script.startsWith('..') || script.startsWith('/')) {
   warn(`the hook path must be inside the project: ${input('script')}`);
@@ -60,6 +45,9 @@ if (!input('script').trim()) {
 } else {
   const snapshot = mkdtempSync(join(tmpdir(), 'ew-hook-'));
   try {
+    // The commit to take the hook from. Without one the run never started (its preflight refused
+    // it), so no agent has committed, and the checkout is still on its start commit.
+    const base = input('base') || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const folder = dirname(script);
     const archive = execFileSync('git', ['archive', '--format=tar', base, folder === '.' ? script : folder]);
     execFileSync('tar', ['-x', '-C', snapshot], { input: archive });
