@@ -74,7 +74,7 @@ describe("the plan's review loop", () => {
       round += 1;
       const list = join(artifacts, `findings-${round}.json`);
       writeFileSync(list, JSON.stringify(findings));
-      writeFileSync(list.replace('.json', '.md'), findings.map(f => `### ${f.severity.toUpperCase()} ${f.id}: ${f.title}\n\nWhy it fails.\n`).join('\n'));
+      writeFileSync(list.replace('.json', '.md'), findings.map(f => `### ${f.severity.toUpperCase()} ${f.id}: ${f.title}\n\nWhy it fails.\n\n### In the page\n\nIt shows.\n`).join('\n'));
       const blocking = findings.filter(f => ['critical', 'major'].includes(f.severity)).length;
       const reviewed = { complete, clean: blocking === 0, blocking, minor: findings.length - blocking, report: '/r/findings.md', list };
       return runScript('engineer-plan/scripts/review-decide.ts', { reviewed: JSON.stringify(reviewed), review_rounds: '8', plan_review_rounds: rounds }, { artifacts }).output;
@@ -123,10 +123,25 @@ describe("the plan's review loop", () => {
     l.fix(fixed);
     expect(l.handed()).toBe('');
     l.review([{ ...major, id: 'g-2', severity: 'critical', title: 'The page shows through' }, minor]);
-    expect(l.handed()).toBe('### CRITICAL g-2: The page shows through\n\nWhy it fails.\n\n');
+    expect(l.handed()).toBe('### CRITICAL g-2: The page shows through\n\nWhy it fails.\n\n### In the page\n\nIt shows.\n\n');
     const clean = planLoop();
     clean.review([minor]);
     expect(clean.handed()).toBe('');
+  });
+  test('findings the plan was fixed for are not handed to the author when the next round dies; those of a failed fix are', () => {
+    const died = [{ node_id: 'plan__review', state: 'failed' }, { node_id: 'plan__review.round', state: 'failed', error: 'timed out' }];
+    const l = planLoop();
+    l.review([major]);
+    l.fix(fixed);
+    l.ended(died);
+    expect(l.handed()).toBe('');
+    const failed = planLoop();
+    failed.review([major]);
+    failed.fix(fixed);
+    failed.review([{ ...major, id: 'g-2' }]);
+    failed.fix(null);
+    failed.ended(died);
+    expect(failed.handed()).toContain('### MAJOR g-2: ');
   });
   test('what goes beyond the task is a remark at once, and the loop goes on', () => {
     const l = planLoop();

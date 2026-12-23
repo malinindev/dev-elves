@@ -43,6 +43,12 @@ fi
     expect(existsSync(join(artifacts, 'revmux', 'tasks', 'plan', '03', 'findings.md'))).toBe(true);
   });
 
+  test('the reviewers of a plan get the task as it was given', () => {
+    const { artifacts, review } = checkout(fake);
+    review({ ...plan, request: 'Add quick tips', context_files: 'request.md,doc.md' });
+    expect(read(join(artifacts, 'revmux', 'tasks', 'plan', '01', 'input', 'context', 'request.md'))).toBe('Add quick tips\n');
+  });
+
   test('each review of a task is a round of its own, beside the task file revmux keeps', () => {
     const { artifacts, review } = checkout(fake);
     expect(review(unit).output).toMatchObject({ complete: true });

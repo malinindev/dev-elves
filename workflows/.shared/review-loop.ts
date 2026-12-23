@@ -20,6 +20,8 @@ export type Loop = {
   report: string;
   list: string;
   previous: string;
+  /** The findings list the last accepted fix answered. */
+  answered?: string;
   profile: 'comprehensive' | 'final';
   /** The next round is the last: it only confirms a fix of prose. */
   last: boolean;
@@ -96,6 +98,7 @@ export function afterFix(loop: Loop, fixed: Fixed | null): string[] {
   }
   loop.failures = 0;
   if (fixed.status === 'stop') return endLoop(loop, `stopped by revmux's rules after ${loop.round} rounds`, `The review loop stopped by revmux's rules: ${fixed.summary}`);
+  loop.answered = loop.list;
   loop.profile = fixed.widened && !fixed.prose_only ? 'comprehensive' : 'final';
   loop.last = fixed.prose_only;
   loop.phase = 'review';

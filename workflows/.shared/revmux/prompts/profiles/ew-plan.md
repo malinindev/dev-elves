@@ -27,7 +27,7 @@ Every item below is a **path**, not the text it names. Read it before you start.
 - `{{GOAL}}` — what the reviewer is asked to find.
 - `{{PROFILE}}` — the project's own conventions and standards. Where they disagree with your general
   taste, they win.
-- `{{CONTEXT}}` — the plan document.
+- `{{CONTEXT}}` — the task as it was given (`request.md`) and the plan document (`doc.md`).
 - `{{WORKDIR}}` — run every command from here.
 
 Any of these may read `none provided`; calibrate to what you were given.

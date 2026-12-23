@@ -7,7 +7,9 @@ ending in `.json`. The round before's findings as JSON, empty on the first round
 
 This is one iteration of revmux's "fix until clean" loop; the pipeline runs the rounds and counts
 them. First decide whether it goes on. Only critical and major findings count, and not those that ask
-for what the document puts out of scope: answer such a one with the boundary. The loop ends when a
+for what the document puts out of scope: answer such a one with the boundary. But when without it the
+plan does not do what was asked or breaks what works today, it counts: take it off the out-of-scope
+list and fix the plan. The loop ends when a
 finding you already fixed is back (the same thing wrong in the same place, however it is worded; IDs
 are not stable) and there are no fewer of them than the round before: change nothing and return
 `status: stop`, with why in `summary`.

@@ -11,11 +11,11 @@ export const readLoop = (): Loop => (existsSync(file()) ? (JSON.parse(readFileSy
 /** What the plan's last review found and nobody answered in the plan, for the author of the code. */
 export const OPEN_FINDINGS = () => join(process.env.ARTIFACTS_DIR ?? '', 'plan', 'open-findings.md');
 
-/** Hands the author the critical and major findings of the last round, whole. */
+/** Hands the author the critical and major findings of the last round, whole, unless the plan was fixed for them already. */
 function handOver(loop: Loop) {
   const report = loop.list.replace(/\.json$/, '.md');
-  if (!loop.list || !existsSync(report)) return;
-  const open = readFileSync(report, 'utf8').split(/^(?=### )/m).filter(section => /^### (CRITICAL|MAJOR) /.test(section));
+  if (!loop.list || loop.list === loop.answered || !existsSync(report)) return;
+  const open = readFileSync(report, 'utf8').split(/^(?=### (?:CRITICAL|MAJOR|MINOR|QUESTION) \S+: )/m).filter(section => /^### (CRITICAL|MAJOR) /.test(section));
   if (!open.length) return;
   mkdirSync(dirname(OPEN_FINDINGS()), { recursive: true });
   writeFileSync(OPEN_FINDINGS(), open.join(''));

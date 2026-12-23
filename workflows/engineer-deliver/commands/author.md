@@ -25,7 +25,8 @@ the tests.
 
 Do not run the second on a version you are still going to change. When something fails, fix it and
 run that alone again. Never run a whole suite, browser and end-to-end ones included, nor the tests
-of code you did not change, also when the plan names them.
+of code you did not change, also when the plan names them. A test that failed in the project's
+checks or in CI, or that the step tells you to run, you do run, alone.
 
 **A failure you did not expect.** Find the cause before you change anything; for a hard one use
 `compound-engineering:ce-debug`. A test that fails the same way on `$INPUTS.base`, and that this
