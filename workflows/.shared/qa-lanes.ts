@@ -44,11 +44,11 @@ const write = (file: string, value: unknown) => writeFileSync(file, JSON.stringi
 /** The test file of a check: its own, by its ID and project, so no test stands for two checks. */
 export const ownFile = (check: { id: string; device: string }) => (check.device === 'desktop' ? `tests/${check.id}.spec.ts` : `tests/${check.device}/${check.id}.spec.ts`);
 
-/** The checks of this round, and whether it was cut off before its report. */
-type Round = { checks: { id: string; device: string }[]; finished: boolean };
+/** The checks of this round, whether it was cut off before its report, and whether testers ran in it. */
+export type Round = { checks: { id: string; device: string }[]; finished: boolean; judged?: boolean };
 const roundFile = (dir: string) => join(dir, 'round.json');
 export const roundChecks = (dir = QA_DIR()) => read<Round>(roundFile(dir), { checks: [], finished: true }).checks;
-export const finishRound = (dir = QA_DIR()) => write(roundFile(dir), { checks: roundChecks(dir), finished: true } satisfies Round);
+export const finishRound = (judged: boolean, dir = QA_DIR()) => write(roundFile(dir), { checks: roundChecks(dir), finished: true, judged } satisfies Round);
 /** Whether a round over these checks was cut off: its lanes go on, with what they recorded. */
 export function cutOff(checks: { id: string; device: string }[], dir = QA_DIR()): boolean {
   const round = read<Round>(roundFile(dir), { checks: [], finished: true });

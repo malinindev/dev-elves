@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
 export const PACK = resolve(import.meta.dir, '..', 'workflows');
+export const CONTINUE = resolve(PACK, '..', 'skills', '_shared', 'continue-run.ts');
 const PRELOAD = resolve(import.meta.dir, 'archon-script.preload.ts');
 
 export function scratch(): string {
@@ -261,3 +262,23 @@ if (area === 'pr' && action === 'list') {
 }
 `, { mode: 0o755 });
 }
+
+/**
+ * Archon for continue-run.ts: the runs are in `$FAKE_RUNS`, a file it changes. Like the real one it
+ * cancels only a run some process works on (`dead` has none), and `abandon` is not there at all.
+ */
+export const FAKE_ARCHON = `#!/usr/bin/env bun
+import { readFileSync, writeFileSync } from 'node:fs';
+const file = process.env.FAKE_RUNS;
+const runs = JSON.parse(readFileSync(file, 'utf8'));
+const [, action, id] = process.argv.slice(2);
+const set = change => { Object.assign(runs[id], change); writeFileSync(file, JSON.stringify(runs)); };
+if (action === 'get') console.log(JSON.stringify(runs[id]));
+else if (action === 'runs') console.log(JSON.stringify({ item: { key: 'PDF-7' }, runs: [] }));
+else if (action === 'wait') console.log(JSON.stringify(runs[id].asks ? { attention: { occurrence: runs[id].asks } } : {}));
+else if (action === 'cancel' && runs[id].status === 'running' && !runs[id].dead) set({ status: 'cancelled' });
+else if (action === 'respond' && process.argv[5] === 'continue' && process.argv[7] === runs[id].asks) set({ status: 'running' });
+else if (action === 'resume' && !runs[id].asks) set({ status: 'running', dead: false });
+else if (action === 'run') { writeFileSync(file + '.started', JSON.stringify(process.argv.slice(2))); console.log('{}'); }
+else process.exit(1);
+`;

@@ -230,7 +230,7 @@ describe('blind QA lanes', () => {
     planLanes(checksOf('AE1', 'AE2'), 1, dir);
     expect(cutOff(checksOf('AE1', 'AE2'), dir)).toBe(true);
     expect(cutOff(checksOf('AE1'), dir)).toBe(false);
-    finishRound(dir);
+    finishRound(true, dir);
     expect(cutOff(checksOf('AE1', 'AE2'), dir)).toBe(false);
   });
 

@@ -21,7 +21,7 @@ const report = join(dir, 'report.md');
 /** Why QA judged nothing, short enough for a remark of the pull requests. */
 const shorten = (text: string) => (text.length > 1000 ? `${text.slice(0, 1000)}…` : text).trim();
 
-if (problem !== 'no-scenarios') finishRound(dir);
+if (problem !== 'no-scenarios') finishRound(!problem, dir);
 if (problem) {
   writeFileSync(report, `# Blind QA\n\nQA did not run: ${problem}. ${input('error')}\n`);
   emit({ ran: false, passed: false, report, problem, reason: '' });

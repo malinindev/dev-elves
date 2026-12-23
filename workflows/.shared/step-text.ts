@@ -82,7 +82,7 @@ export function findingsText(journal: Journal): string {
 export function stepText(journal: Journal, step: Step, interrupted: boolean, settings: Settings): string {
   const top = Object.keys(step.before ?? {}).at(-1);
   const notes = [
-    journal.new_author ? `Your session is new: an earlier one wrote what is there, and you go on with its work. Before this step read the plan (\`${artifact('doc.md')}\`)${existsSync(artifact('deviations.md')) ? `, what changed in it since (\`${artifact('deviations.md')}\`)` : ''}${top ? `, and see what is made so far (\`git log --reverse --stat ${journal.base}..${top}\`); of the code, read what this step builds on` : ''}. What is done stays: do not do it again.` : '',
+    journal.new_author ? `Your session is new: an earlier one wrote what is there, and you go on with its work. Before this step read the plan (\`${artifact('doc.md')}\`)${existsSync(artifact('deviations.md')) ? `, what changed in it since (\`${artifact('deviations.md')}\`)` : ''}${existsSync(artifact('undone.md')) ? `, the work that was set aside and may still be of use (\`${artifact('undone.md')}\`)` : ''}${top ? `, and see what is made so far (\`git log --reverse --stat ${journal.base}..${top}\`); of the code, read what this step builds on` : ''}. What is done stays: do not do it again.` : '',
     interrupted ? 'This step was cut off before it reported. See what is done already (`git status`, `git log`, open pull requests), finish or abort a half-done rebase, and go on from there.' : '',
     step.decision ? `An independent reviewer decided: ${step.decision}` : '',
     step.note,
