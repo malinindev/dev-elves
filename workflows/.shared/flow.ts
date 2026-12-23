@@ -321,7 +321,7 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
   const failed = results.find(r => !r.passed && !journal.prs[r.pr]?.checks_open);
   const { advice } = journal;
   journal.advice = null;
-  if (failed && advice) {
+  if (failed && advice?.prs?.includes(failed.pr)) {
     // The code passed before that fix, which nobody had to make: it goes, and the same checks run again.
     return { remarks: [{ scope: scopeOf(journal, advice.pr), text: `The fix for what the project's advisory checks said broke the project's other checks and was taken back. What was said: ${advice.log} What broke: ${failed.log}` }], undo: 'all' };
   }
@@ -336,7 +336,8 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
   }
   // Answered once, whatever the answer is: the same checks then run again and find it advised.
   const said = results.find(r => r.advice);
-  if (said) journal.step = step('advice', { pr: said.pr, log: said.advice });
+  const passed = (pr: Pr, at: number) => results.some(r => r.pr === at && r.passed) || (['review', 'done'].includes(pr.status) && !pr.checks_open);
+  if (said) journal.step = step('advice', { pr: said.pr, log: said.advice, prs: journal.prs.flatMap((pr, at) => (passed(pr, at) ? [at] : [])) });
   else if (journal.stage !== 'build') journal.todo.shift();
   else {
     for (const at of current.prs ?? []) {

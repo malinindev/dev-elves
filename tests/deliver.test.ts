@@ -244,6 +244,27 @@ describe('a run from the plan to its pull requests', () => {
     expect(w.pulls().map(pr => pr.draft)).toEqual([false, false]);
   }, 60_000);
 
+  test('a run cut off while a fix made on advice is taken back still says so', () => {
+    const w = world({ a: ['U1'] }, { final_checks: 'test ! -e broken.txt', advisory_checks: 'echo said; exit 1' });
+    const step = (file = '') => {
+      const picked = w.pick();
+      if (file) w.commit(file);
+      w.record(picked, picked.kind === 'check' ? { checked: w.script('check', { prs: picked.prs }) } : { author: done() });
+      return picked.step;
+    };
+    expect([step('U1.txt'), step(), step('broken.txt')]).toEqual(['unit U1', 'check', 'advice']);
+    const picked = w.pick();
+    const checked = w.script('check', { prs: picked.prs });
+    const lock = join(w.dir, '.git', 'index.lock');
+    writeFileSync(lock, '');
+    expect(() => w.record(picked, { checked })).toThrow('index.lock');
+    expect(w.remarks()).toHaveLength(1);
+    rmSync(lock);
+    w.record(picked, { checked });
+    expect(w.remarks()).toHaveLength(1);
+    expect(existsSync(join(w.dir, 'broken.txt'))).toBe(false);
+  }, 60_000);
+
   test('advisory checks see the committed code, against the branch below and not a tag of its name', () => {
     const w = world({ a: ['U1'], b: ['U2'] }, { commit_checks: 'echo generated > U1.txt', advisory_checks: 'grep -q generated U1.txt && exit 1; test "$(git diff --name-only $PR_BASE...HEAD | wc -l)" = 1' });
     const { steps } = drive(w, picked => {

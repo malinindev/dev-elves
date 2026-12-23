@@ -47,8 +47,9 @@ or another way around a hook. A process you started, you stop.
 **Advisory checks.** They block nothing, a push included (empty: the project has none):
 `$INPUTS.advisory_checks`
 When a push hook runs such a check and lets the same commits through the second time, push them
-again once all that is left is what you declined in the step on these checks, or what you judge
-wrong and Codex agrees. No other hook gets this.
+again once all that is left is what you declined in the step on these checks, what you judge wrong
+and Codex agrees, or what you fixed and the pipeline took back because the fix broke the other
+checks (`$ARTIFACTS_DIR/remarks.md` says so). No other hook gets this.
 
 **Disputes.** When a finding, a comment or a requirement looks wrong to you, do not decide alone:
 `codex exec --sandbox read-only "<the point, your evidence, the files>" </dev/null`, and

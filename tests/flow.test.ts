@@ -420,7 +420,7 @@ describe('the pause', () => {
 
 test('a fix made on advice is checked as a whole: what it broke in any pull request takes all of it back', () => {
   const j = journal([['U1'], ['U2']], []);
-  j.step = { kind: 'advice', attempt: 1, consulted: false, note: '', pr: 1, log: 'x/advice.log', before: { b1: '1', b2: '2' } };
+  j.step = { kind: 'advice', attempt: 1, consulted: false, note: '', pr: 1, log: 'x/advice.log', prs: [0, 1], before: { b1: '1', b2: '2' } };
   Object.assign(j.prs[0] as object, { status: 'done', advised: true });
   Object.assign(j.prs[1] as object, { status: 'checking', advised: true });
   for (const unit of j.prs.flatMap(pr => pr.units)) unit.done = true;
@@ -434,6 +434,24 @@ test('a fix made on advice is checked as a whole: what it broke in any pull requ
   // The same failure without such a fix is the pull request's own.
   expect(applyChecks(j, check, [result(0, true), result(1, false)])).toEqual({ remarks: [] });
   expect(j.prs[1]?.failed_checks).toBe(1);
+});
+
+test('a pull request that did not pass before the advice fails on its own account, and the fix stays', () => {
+  const result = (pr: number, passed: boolean, advice = '') => ({ pr, passed, app_started: false, log: 'x/check.log', advised: Boolean(advice), advice });
+  for (const [status, checks_open] of [['checking', ''], ['done', 'given up']] as const) {
+    const j = journal([['U1'], ['U2']], []);
+    Object.assign(j.prs[0] as object, { status: 'checking' });
+    Object.assign(j.prs[1] as object, { status, checks_open });
+    for (const unit of j.prs.flatMap(pr => pr.units)) unit.done = true;
+    applyChecks(j, nextStep(j, 0), [result(0, true, 'x/advice.log')]);
+    const advice = nextStep(j, 0);
+    expect(advice).toMatchObject({ kind: 'advice', prs: [0] });
+    applyAuthor(j, advice, said(), facts({ touched: [0], moved: [0, 1], files: ['a.ts'] }));
+    const check = nextStep(j, 0);
+    expect(check).toMatchObject({ kind: 'check', prs: [0, 1] });
+    expect(applyChecks(j, check, [result(0, true), result(1, false)])).toEqual({ remarks: [] });
+    expect(j).toMatchObject({ advice: null, step: { kind: 'fix-checks', pr: 1 }, prs: [{ failed_checks: 0 }, { failed_checks: 1 }] });
+  }
 });
 
 test('whatever the agents answer, a run ends', () => {

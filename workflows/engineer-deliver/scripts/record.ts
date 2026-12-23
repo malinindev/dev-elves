@@ -56,7 +56,10 @@ function apply(journal: Journal, step: Step): Leave[] {
   switch (step.kind) {
     case 'check': {
       const { advice } = journal;
-      return act(applyChecks(journal, step, given<{ results: CheckResult[] }>('checked')?.results ?? []), advice ?? step);
+      const applied = applyChecks(journal, step, given<{ results: CheckResult[] }>('checked')?.results ?? []);
+      // Before the code goes back: cut off after that, the same checks pass and nothing tells why.
+      for (const { scope, text } of applied.remarks) addRemarks(scope, [text]);
+      return act(applied, advice ?? step);
     }
     case 'consult':
       return act(applyDecision(journal, step, given<Decision>('decided')), step.stuck as Step);
