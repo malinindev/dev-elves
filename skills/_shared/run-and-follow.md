@@ -105,7 +105,8 @@ Keep the current run's ID; it changes when one stage starts the next.
        command that fails, an MCP server). It is the user's to fix; then start again. Stop
        following.
      - A step failed on the infrastructure (the model's service, the network, a timeout, a restart
-       of the machine): continue it yourself with `archon workflow resume <runId> --detach`, say so in one
+       of the machine, an MCP server that "could not connect", also when the message says that
+       retrying will not help): continue it yourself with `archon workflow resume <runId> --detach`, say so in one
        line, and wait again on the same run. The run keeps its journal and does nothing twice.
        When it fails again at the same place, resume once more after 10 minutes; a third time,
        show the error and stop following. A usage limit is not such a failure until it resets:

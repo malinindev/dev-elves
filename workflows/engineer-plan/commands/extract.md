@@ -22,3 +22,4 @@ document states it. Change no file. Do not improve the plan; copy what it says.
   short kebab-case `name`, the `title` and `branch` the plan gives it, and the U-IDs it contains.
 - `requirements`: the ID of every requirement (R-ID) and acceptance example (AE-ID) in the document,
   each once. Empty when it numbers none.
+- `mcp`: the names in the plan's `MCP servers` section. Empty when it says none.

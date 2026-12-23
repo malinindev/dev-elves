@@ -269,7 +269,7 @@ if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
   const forTask = startChecks(input('start_checks'), `${input('task')}\n${input('spec')}`);
   const problems = [...retiredKeyProblems(), ...forTask.problems, ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), input('final_checks'))];
-  const without = writeStepMcp();
+  const without = await writeStepMcp(`${input('task')}\n${input('spec')}`, requiredMcp(input('required_mcp')).map(each => each.server));
   if (without) console.error(`Warning, not an error: ${without}`);
   problems.push(...(await mcpProblems(input('required_mcp'), stepServers(), without)));
   // A machine that is not ready refuses at once; the slow trials run only on a ready one.

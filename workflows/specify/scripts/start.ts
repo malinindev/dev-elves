@@ -9,7 +9,7 @@ import { writeStepMcp } from '../../.shared/mcp.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const without = writeStepMcp();
+const without = await writeStepMcp(`${input('task')}\n${input('brief')}`);
 if (without) console.error(`Warning, not an error: ${without}`);
 
 type StageResult = { outcome?: string; brief?: string; document?: string } | null;
