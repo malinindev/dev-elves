@@ -43,6 +43,8 @@ nodes:
           display: { label: "Next step" }
           script: pick
           runtime: bun
+          # A needed MCP server is waited for up to 10 minutes; Archon ends a script after 5 by default.
+          timeout: 1800000
           with:
             answered: $LOOP_PREV.ask.output.decision
           output_format:

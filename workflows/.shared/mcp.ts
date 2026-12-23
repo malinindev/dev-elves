@@ -91,6 +91,13 @@ async function status(server: Server): Promise<number> {
   }
 }
 
+/** The server asks for a sign-in the file does not have. */
+const REFUSED = [401, 403];
+const direct = (server: Server): Server => ({ ...server, url: expand(server.url ?? '') });
+
+// The checkout's `.env` and `bunfig.toml` are the project's: Bun would load both into the bridge.
+const bridge = (...args: string[]) => ({ command: process.execPath, args: ['--no-env-file', '--config=/dev/null', BRIDGE, ...args] });
+
 /**
  * The server behind the bridge. One that only Claude Code can sign in to (OAuth), or that speaks
  * another transport, stays as it is: Claude Code keeps that sign-in for itself.
@@ -98,11 +105,17 @@ async function status(server: Server): Promise<number> {
 async function bridged(name: string, server: Server): Promise<Server> {
   const own = Object.keys(server).some(key => !['type', 'url', 'headers', 'command', 'args', 'env'].includes(key));
   if (own || !['http', 'streamable-http', 'stdio', undefined].includes(server.type) || (server.url && !server.type)) return server;
-  if (!server.url) return { command: process.execPath, args: [BRIDGE, name, server.command ?? '', ...(server.args ?? [])], ...(server.env && { env: server.env }) };
-  if ([401, 403].includes(await status(server))) return { ...server, url: expand(server.url) };
+  if (!server.url) return { ...bridge(name, server.command ?? '', ...(server.args ?? [])), ...(server.env && { env: server.env }) };
+  // Only an answer tells: a server that is down for a moment is asked again.
+  let code = await status(server);
+  for (let again = 0; again < 2 && (code === 0 || code >= 500); again += 1) {
+    await Bun.sleep(Math.min(POLL_MS(), 2000));
+    code = await status(server);
+  }
+  if (REFUSED.includes(code)) return direct(server);
   // Archon fills in the variables of `env` at each step, so no secret is on disk and a new address is seen.
   const headers = Object.entries(server.headers ?? {}).map(([key, value], i) => [`EW_MCP_HEADER_${i}`, `${key}: ${value}`]);
-  return { command: process.execPath, args: [BRIDGE, name], env: { EW_MCP_URL: server.url, ...Object.fromEntries(headers) } };
+  return { ...bridge(name), env: { EW_MCP_URL: server.url, ...Object.fromEntries(headers) } };
 }
 
 /**
@@ -147,23 +160,39 @@ export const stepServers = (): string[] => Object.keys(written());
 
 /**
  * Waits for the servers the plan needs before a step; returns those that still do not answer. One
- * in `givenUp` was waited for before an earlier step: it is asked once. A local server is not
- * asked: it starts with the step, and its bridge starts it again.
+ * in `givenUp` was waited for before an earlier step: it is asked once. One that was down when the
+ * run began is not in the file yet, and gets there. A local server is not asked: it starts with
+ * the step, and its bridge starts it again.
  */
 export async function awaitPlanned(givenUp: string[]): Promise<string[]> {
   const planned = readJson(join(process.env.ARTIFACTS_DIR ?? '', PLANNED_MCP)) as unknown as string[];
-  if (!Array.isArray(planned)) return [];
-  const asked = Object.entries(written()).filter(([name]) => planned.some(each => goesBy(name, each)));
+  if (!Array.isArray(planned) || !planned.length) return [];
+  const servers = machineServers();
+  const file = written();
   const until = Date.now() + WAIT_MS();
-  const answers = await Promise.all(asked.map(async ([name, { url = '', headers, env = {} }]) => {
-    const lines = Object.entries(env).filter(([key]) => key.startsWith('EW_MCP_HEADER_')).map(([, line]) => line);
-    const behind = env.EW_MCP_URL ? { url: env.EW_MCP_URL, headers: Object.fromEntries(lines.map(line => [line.slice(0, line.indexOf(': ')), line.slice(line.indexOf(': ') + 2)])) } : { url, headers };
+  const wait = async (name: string): Promise<string> => {
+    const server = servers[name] ?? {};
+    let code = server.url ? await status(server) : 200;
     // 0 is no answer and a 5xx a gateway whose server is down; a refused sign-in is an answer too.
-    for (let code = behind.url ? await status(behind) : 200; code === 0 || code >= 500; code = await status(behind)) {
-      if (givenUp.includes(name) || Date.now() >= until) return name;
+    while ((code === 0 || code >= 500) && !givenUp.includes(name) && Date.now() < until) {
       await Bun.sleep(POLL_MS());
+      code = await status(server);
     }
-    return '';
-  }));
-  return answers.filter(Boolean);
+    const down = code === 0 || code >= 500;
+    if (REFUSED.includes(code)) {
+      // Only Claude Code can sign in to it. Declared directly, it would fail the step if it cannot.
+      if (!connected(listing().text).has(name)) {
+        delete file[name];
+        return name;
+      }
+      file[name] = direct(server);
+    } else file[name] ??= await bridged(name, server);
+    return down ? name : '';
+  };
+  const names = planned.map(each => Object.keys(servers).find(name => goesBy(name, each)));
+  const answers = await Promise.all([...new Set(names)].map(name => (name ? wait(name) : '')));
+  writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: file }, null, 2));
+  // The browser is the pack's own; any other name the machine does not have cannot be waited for.
+  const unknown = planned.filter((each, i) => !names[i] && !Object.keys(file).some(name => goesBy(name, each)));
+  return [...answers.filter(Boolean), ...unknown];
 }

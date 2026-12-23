@@ -15,7 +15,7 @@ describe('the preflight of a run', () => {
     const bin = join(dir, 'bin');
     fakeTools(bin, broken);
     mkdirSync(join(dir, 'claude'));
-    const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude'), EW_MCP_WAIT_MS: '0' };
+    const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude'), EW_MCP_WAIT_MS: '0', EW_POLL_MS: '10' };
     fakePlaywright(bin);
     const settings = { commit_checks: '', final_checks: '', publish_gates: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_users: '', qa_fixtures: '', qa_seed_command: '', qa_ready_path: '/', verify_command: '', integration_command: '', qa_login: '', start_checks: '', required_mcp: '', task: 'the task', spec: '' };
     const run = (commitChecks: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
@@ -221,8 +221,8 @@ echo 'plugin:Local:tool: run.sh serve - ✔ Connected'
     expect(Object.keys(servers).sort()).toEqual(['playwright', 'plugin:Linear:linear', 'plugin:Local:tool']);
     // Behind the bridge, which connects whatever the server does; Archon fills in the variables.
     const bridge = join(PACK, '.shared', 'mcp-bridge.ts');
-    expect(servers['plugin:Linear:linear']).toEqual({ command: process.execPath, args: [bridge, 'plugin:Linear:linear'], env: { EW_MCP_URL: '${HUB_URL}/linear', EW_MCP_HEADER_0: 'Authorization: Bearer ${HUB_TOKEN}' } });
-    expect(servers['plugin:Local:tool'].args).toEqual([bridge, 'plugin:Local:tool', join(config, 'skills', 'Local', 'run.sh'), 'serve']);
+    expect(servers['plugin:Linear:linear']).toEqual({ command: process.execPath, args: ['--no-env-file', '--config=/dev/null', bridge, 'plugin:Linear:linear'], env: { EW_MCP_URL: '${HUB_URL}/linear', EW_MCP_HEADER_0: 'Authorization: Bearer ${HUB_TOKEN}' } });
+    expect(servers['plugin:Local:tool'].args).toEqual(['--no-env-file', '--config=/dev/null', bridge, 'plugin:Local:tool', join(config, 'skills', 'Local', 'run.sh'), 'serve']);
     expect(written).not.toContain('secret-token');
     expect(started.stderr).toContain('plugin:Slack:slack');
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).not.toContain('.ew-mcp.json');

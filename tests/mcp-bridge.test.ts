@@ -25,6 +25,7 @@ const freePort = () =>
 /** An MCP server over HTTP that knows only the sessions it opened, and what each request carried. */
 function httpServer(port: number, answer: 'json' | 'sse' = 'json') {
   const sessions = new Set<string>();
+  const failing: { method: string; how: '' | 'error' | 'hang' } = { method: '', how: '' };
   const seen: { method?: string; token: string | null; version: string | null }[] = [];
   const server = Bun.serve({
     port,
@@ -43,14 +44,15 @@ function httpServer(port: number, answer: 'json' | 'sse' = 'json') {
       }
       if (!sessions.has(request.headers.get('mcp-session-id') ?? '')) return new Response('no such session', { status: 404 });
       if (message.id === undefined) return new Response(null, { status: 202 });
+      if (message.method === failing.method && failing.how === 'error') return new Response('upstream broke', { status: 503 });
+      if (message.method === failing.method && failing.how === 'hang') await Bun.sleep(60_000);
       if (message.method === 'tools/list') return reply({ tools: [{ name: 'search' }] });
-      if (message.params?.name === 'break') return new Response('upstream broke', { status: 502 });
       return reply({ content: [{ type: 'text', text: `found by ${message.params?.name}` }] });
     },
   });
   const stop = () => void server.stop(true);
   ends.push(stop);
-  return { stop, seen, forget: () => sessions.clear() };
+  return { stop, seen, forget: () => sessions.clear(), fails: (method: string, how: typeof failing.how) => Object.assign(failing, { method, how }) };
 }
 
 /** The agent's side of the bridge. */
@@ -82,6 +84,7 @@ function agent(args: string[], env: Record<string, string>) {
   return {
     told,
     child,
+    send,
     start: async () => {
       const answer = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
       send({ method: 'notifications/initialized' });
@@ -149,14 +152,59 @@ describe('the bridge between an agent and an MCP server', () => {
   test('a call the server may have carried out is not sent again: the agent is told', async () => {
     const port = await freePort();
     const server = httpServer(port);
+    server.fails('tools/call', 'error');
     const { start, call } = agent([], { EW_MCP_URL: `http://127.0.0.1:${port}` });
     await start();
-    const answer = await call('break');
+    const answer = await call('search');
     expect(answer.failed).toBe(true);
-    expect(answer.text).toContain('HTTP 502 upstream broke');
+    expect(answer.text).toContain('HTTP 503 upstream broke');
     expect(answer.text).toContain('may not have been carried out');
     expect(server.seen.filter(each => each.method === 'tools/call')).toHaveLength(1);
   });
+
+  for (const how of ['error', 'hang'] as const) {
+    test(`a server that connects and gives no list of tools counts as down (${how})`, async () => {
+      const port = await freePort();
+      const server = httpServer(port);
+      server.fails('tools/list', how);
+      const { start, tools, call, told } = agent([], { EW_MCP_URL: `http://127.0.0.1:${port}` });
+      await start();
+      expect(await tools()).toEqual(['reconnect']);
+      server.fails('', '');
+      await until(() => told.includes('notifications/tools/list_changed'));
+      expect(await tools()).toEqual(['search']);
+      expect(await call('search')).toMatchObject({ failed: false });
+    }, 15_000);
+  }
+
+  test('a call the agent cancels while the server is down never gets to it', async () => {
+    const port = await freePort();
+    const { start, send, call } = agent([], { EW_MCP_URL: `http://127.0.0.1:${port}` });
+    await start();
+    send({ id: 900, method: 'tools/call', params: { name: 'write' } });
+    send({ method: 'notifications/cancelled', params: { requestId: 900 } });
+    const server = httpServer(port);
+    expect(await call('search')).toMatchObject({ failed: false });
+    await Bun.sleep(300);
+    expect(server.seen.filter(each => each.method === 'tools/call')).toHaveLength(1);
+  }, 15_000);
+
+  test('a local server that does not stop when asked, behind a launcher, is ended after the step', async () => {
+    const file = join(scratch(), 'pid');
+    const { start, child } = agent(['sh', '-c', `sh -c 'trap "" TERM; echo $$ > "${file}"; while :; do sleep 1; done' & wait`], {});
+    await start();
+    const pid = Number(readFileSync(file, 'utf8'));
+    const alive = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    child.stdin.end();
+    await until(() => !alive());
+  }, 15_000);
 
   test('a local server that exits is started again, and ends with the step', async () => {
     const dir = scratch();
@@ -193,12 +241,21 @@ describe('the MCP servers a run needs', () => {
     expect(linked('Rename figma.ts', servers)).toEqual([]);
   });
 
-  test('a step waits for those the plan names, and only for them; one given up on is asked once', async () => {
+  test('a step waits for those the plan names, in its file or not, and only for them; one given up on is asked once', async () => {
     const dir = scratch();
-    const [up, down] = [await freePort(), await freePort()];
+    const [up, down, refusing] = [await freePort(), await freePort(), await freePort()];
     httpServer(up);
+    const asksSignIn = Bun.serve({ port: refusing, hostname: '127.0.0.1', fetch: () => new Response(null, { status: 401 }) });
+    ends.push(() => void asksSignIn.stop(true));
     const at = (port: number) => ({ command: 'bun', args: [], env: { EW_MCP_URL: `http://127.0.0.1:${port}`, EW_MCP_HEADER_0: 'X-Token: a' } });
-    writeJson(join(dir, '.ew-mcp.json'), { mcpServers: { 'plugin:docs:docs': at(up), 'plugin:figma:figma': at(down), slack: at(down), playwright: { command: 'x' } } });
+    writeJson(join(dir, '.ew-mcp.json'), { mcpServers: { docs: at(up), slack: at(down), playwright: { command: 'x' } } });
+    // figma was down as the run began, so the steps' file does not have it.
+    const http = (port: number) => ({ type: 'http', url: `http://127.0.0.1:${port}` });
+    writeJson(join(dir, 'claude', '.claude.json'), { mcpServers: { docs: http(up), figma: http(down), slack: http(down), notion: http(refusing) } });
+    const file = () => (JSON.parse(readFileSync(join(dir, '.ew-mcp.json'), 'utf8')) as { mcpServers: Record<string, { command?: string; url?: string }> }).mcpServers;
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'claude'), `#!/bin/sh\ncat "${dir}/listing"\n`);
+    chmodSync(join(dir, 'bin', 'claude'), 0o755);
     mkdirSync(join(dir, 'artifacts', 'plan'), { recursive: true });
     const [cwd, env] = [process.cwd(), { ...process.env }];
     const waited = async (planned: string[] | undefined, givenUp: string[] = []) => {
@@ -208,15 +265,25 @@ describe('the MCP servers a run needs', () => {
       return { down, long: Date.now() - from > 500 };
     };
     process.chdir(dir);
-    Object.assign(process.env, { ARTIFACTS_DIR: join(dir, 'artifacts'), EW_MCP_WAIT_MS: '700', EW_POLL_MS: '100' });
+    Object.assign(process.env, { ARTIFACTS_DIR: join(dir, 'artifacts'), CLAUDE_CONFIG_DIR: join(dir, 'claude'), PATH: `${join(dir, 'bin')}:${process.env.PATH}`, EW_MCP_WAIT_MS: '700', EW_POLL_MS: '100' });
     try {
       // A run planned by an earlier version names none.
       expect(await waited(undefined)).toEqual({ down: [], long: false });
       expect(await waited(['docs', 'playwright'])).toEqual({ down: [], long: false });
-      expect(await waited(['docs', 'figma'])).toEqual({ down: ['plugin:figma:figma'], long: true });
-      expect(await waited(['docs', 'figma'], ['plugin:figma:figma'])).toEqual({ down: ['plugin:figma:figma'], long: false });
+      expect(await waited(['docs', 'figma'])).toEqual({ down: ['figma'], long: true });
+      // Its bridge goes on trying in the steps.
+      expect(file().figma?.command).toBe(process.execPath);
+      expect((await waited(['docs', 'figma'], ['figma'])).down).toEqual(['figma']);
       setTimeout(() => httpServer(down), 200);
       expect((await waited(['figma'])).down).toEqual([]);
+      // Only Claude Code can sign in to notion: the steps get it directly, and only while that works.
+      writeFileSync(join(dir, 'listing'), 'notion: http://x (HTTP) - ✔ Connected\n');
+      expect((await waited(['notion'])).down).toEqual([]);
+      expect(file().notion?.url).toBe(`http://127.0.0.1:${refusing}`);
+      writeFileSync(join(dir, 'listing'), 'notion: http://x (HTTP) - ! Needs authentication\n');
+      expect((await waited(['notion'])).down).toEqual(['notion']);
+      expect(file().notion).toBeUndefined();
+      expect(await waited(['nowhere'])).toEqual({ down: ['nowhere'], long: false });
     } finally {
       process.chdir(cwd);
       process.env = env;

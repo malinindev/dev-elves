@@ -6,7 +6,7 @@
 // not answer, the agent has one tool of the bridge in place of the server's, `reconnect`; the
 // bridge also tries on its own, and tells the agent when the server's tools are back. A server
 // that forgot the session or was restarted gets the handshake again, unseen by the agent. A call
-// is sent twice only when the first never reached the server.
+// is sent twice only when the server certainly did not take the first.
 // Not passed on: what an HTTP server says outside its answers (the GET stream of the protocol).
 import { type ChildProcess, spawn } from 'node:child_process';
 import { paced } from './pace.ts';
@@ -46,6 +46,10 @@ let child: ChildProcess | undefined;
 let handshaken: ((message: Message) => void) | undefined;
 /** The agent's requests the server has not answered. */
 const open = new Set<Id>();
+/** The bridge's own requests to the server: their answers are not the agent's. */
+const own = new Map<Id, (message: Message) => void>();
+/** The agent's requests that wait for the server to be reached; one it cancels meanwhile leaves. */
+const held = new Set<Id>();
 
 const toAgent = (message: Message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const say = (id: Id, text: string, isError = false) => toAgent({ id, result: { content: [{ type: 'text', text }], isError } });
@@ -53,6 +57,7 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 
 function fromServer(message: Message) {
   if (message.id === INIT_ID) return handshaken?.(message);
+  if (!message.method && message.id !== undefined && own.has(message.id)) return own.get(message.id)?.(message);
   // An answer to nothing the agent waits for: it was given up, and answered, already.
   if (!message.method && message.id !== undefined && !open.delete(message.id)) return;
   toAgent(message);
@@ -95,8 +100,9 @@ async function post(message: Message, signal?: AbortSignal) {
   }
   if (!response.ok) {
     const said = `HTTP ${response.status} ${(await response.text().catch(() => '')).slice(0, 300)}`.trim();
-    // 404, and 400 from some, is a session the server no longer knows. 503: it is not serving.
-    throw response.status === 404 || response.status === 503 || (response.status === 400 && /session/i.test(said)) ? new NotReached(said) : new Error(said);
+    // 404, and 400 from some, is a session the server no longer knows. A 5xx says nothing: a gateway
+    // answers so too when the server broke off in the middle of the call.
+    throw response.status === 404 || (response.status === 400 && /session/i.test(said)) ? new NotReached(said) : new Error(said);
   }
   if (message.id === INIT_ID) session = response.headers.get('mcp-session-id') ?? '';
   if (!response.body) return;
@@ -116,14 +122,19 @@ async function post(message: Message, signal?: AbortSignal) {
 /** Starts the local server; when it ends, what it was asked is answered with an error. */
 function startLocal() {
   const [program = '', ...args] = command;
-  const started = spawn(program, args, { stdio: ['pipe', 'pipe', 'inherit'] });
+  // A process group of its own: what a launcher such as npx or a shell started ends with it.
+  const started = spawn(program, args, { stdio: ['pipe', 'pipe', 'inherit'], detached: true });
   child = started;
   const gone = (text: string) => {
     if (child !== started) return;
     child = undefined;
+    // A launcher may leave what it started.
+    endGroup(started, 'SIGKILL');
     lost(text);
-    for (const id of open) toAgent({ id, error: { code: -32000, message: `The MCP server ${name} ended before it answered: ${text}` } });
+    const error = { code: -32000, message: `The MCP server ${name} ended before it answered: ${text}` };
+    for (const id of open) toAgent({ id, error });
     open.clear();
+    for (const [id, answer] of own) answer({ id, error });
   };
   started.on('error', error => gone(error.message));
   started.on('exit', (code, signal) => gone(`it exited with ${code ?? signal}`));
@@ -161,6 +172,15 @@ async function handshake() {
   if (standingIn) toAgent({ method: 'notifications/tools/list_changed' });
 }
 
+function endGroup(server: ChildProcess | undefined, signal: 'SIGTERM' | 'SIGKILL') {
+  if (!server?.pid) return;
+  try {
+    process.kill(-server.pid, signal);
+  } catch {
+    // It has ended already.
+  }
+}
+
 let attempt: Promise<void> | undefined;
 /** One try to connect, shared by all who want it now. */
 function connect(): Promise<void> {
@@ -170,7 +190,7 @@ function connect(): Promise<void> {
       // A local server that hangs in its handshake is started afresh the next time.
       const hung = child;
       child = undefined;
-      hung?.kill('SIGKILL');
+      endGroup(hung, 'SIGKILL');
     })
     .finally(() => {
       attempt = undefined;
@@ -192,6 +212,37 @@ async function reach(ms: number): Promise<boolean> {
 const missing = () => `The MCP server ${name} does not answer (${why}).`;
 const WITHOUT = 'Do the work that does not need it. Try again when you come to the work that does; if it still does not answer, go on without it, and name in your result what was left undone or unchecked for that reason.';
 
+/** The server's tools, or `reconnect` when it does not give them soon: the agent's start waits for them. */
+async function listTools({ id, params }: Message & { id: Id }) {
+  let answer: Message = {};
+  if (await reach(0)) {
+    const asked = `ew-mcp-bridge-list-${id}`;
+    const signal = AbortSignal.timeout(FIRST_MS);
+    answer = await new Promise<Message>(resolve => {
+      const failed = (error: unknown) => resolve({ error: { code: -32000, message: reason(error) } });
+      own.set(asked, resolve);
+      signal.addEventListener('abort', () => failed(`it gave no list of tools in ${FIRST_MS / 1000} s`));
+      toServer({ id: asked, method: 'tools/list', params }, signal).then(() => url && failed('it ended the connection without a list of tools'), failed);
+    });
+    own.delete(asked);
+    // It has no tools at all; the bridge said it may have, before it knew the server.
+    if (answer.error?.code === -32601) answer = { result: { tools: [] } };
+  }
+  if (answer.result) {
+    standingIn = false;
+    toAgent({ id, result: answer.result });
+    return;
+  }
+  if (answer.error) {
+    lost(answer.error.message);
+    // A local server is started afresh, as after a handshake it hangs in.
+    endGroup(child, 'SIGKILL');
+  }
+  standingIn = true;
+  const description = `${missing()} Its tools are not available until it does. This tool tries to reach it again, for up to a minute. ${WITHOUT}`;
+  toAgent({ id, result: { tools: [{ name: RECONNECT, description, inputSchema: { type: 'object', properties: {} } }] } });
+}
+
 async function request(message: Message & { id: Id }) {
   const { id, method } = message;
   if (method === 'tools/call' && message.params?.name === RECONNECT && standingIn) {
@@ -199,21 +250,18 @@ async function request(message: Message & { id: Id }) {
     else say(id, `${missing()} ${WITHOUT}`, true);
     return;
   }
-  // The list never waits long: the agent's start waits for it.
-  if (method === 'tools/list' && !(await reach(0))) {
-    standingIn = true;
-    const description = `${missing()} Its tools are not available until it does. This tool tries to reach it again, for up to a minute. ${WITHOUT}`;
-    toAgent({ id, result: { tools: [{ name: RECONNECT, description, inputSchema: { type: 'object', properties: {} } }] } });
-    return;
-  }
+  if (method === 'tools/list') return listTools(message);
   for (let again = false; ; again = true) {
-    if (!(await reach(RECONNECT_MS))) break;
+    held.add(id);
+    const reached = await reach(RECONNECT_MS);
+    // The agent gave this request up while it waited.
+    if (!held.delete(id)) return;
+    if (!reached) break;
     open.add(id);
     try {
       await toServer(message);
       // Over HTTP the answer comes with the call; a stream that ended without it brings none later.
       if (url && open.delete(id)) toAgent({ id, error: { code: -32000, message: `The MCP server ${name} ended the connection before it answered` } });
-      if (method === 'tools/list') standingIn = false;
       return;
     } catch (error) {
       if (!open.delete(id)) return;
@@ -229,6 +277,12 @@ async function request(message: Message & { id: Id }) {
 
 async function fromAgent(message: Message) {
   const { id, method } = message;
+  if (method === 'notifications/cancelled') {
+    const given = message.params?.requestId as Id;
+    // One the server does not have yet is never sent; one it has is not sent again.
+    if (held.delete(given)) return;
+    open.delete(given);
+  }
   if (method === 'initialize' && id !== undefined) {
     initialize = message;
     await reach(FIRST_MS);
@@ -248,7 +302,11 @@ async function fromAgent(message: Message) {
 }
 
 function end() {
-  child?.kill('SIGTERM');
+  if (child?.pid) {
+    endGroup(child, 'SIGTERM');
+    // The agent gives the bridge no time to wait: another process ends a server that does not stop.
+    spawn('sh', ['-c', `sleep 3; kill -s KILL -- -${child.pid}`], { detached: true, stdio: 'ignore' }).unref();
+  }
   process.exit(0);
 }
 process.on('SIGTERM', end);

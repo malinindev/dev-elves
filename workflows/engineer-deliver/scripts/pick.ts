@@ -74,8 +74,9 @@ if (needsLook(journal, step)) step = lookFirst(step);
 const author = AUTHOR.includes(step.kind);
 if (author) {
   prepare(journal, step);
-  journal.mcp_down = await awaitPlanned(journal.mcp_down);
-  if (journal.mcp_down.length) console.error(`Warning, not an error: the plan needs these MCP servers, and they do not answer: ${journal.mcp_down.join(', ')}. The author goes on and tries them again.`);
+  const down = await awaitPlanned(journal.mcp_down);
+  journal.mcp_down = [...new Set([...journal.mcp_down, ...down])];
+  if (down.length) console.error(`Warning, not an error: the plan needs these MCP servers, and they do not answer: ${down.join(', ')}. The author goes on and tries them again.`);
 }
 // After all that may fail: a review that runs is always written down.
 startDueReview(journal);
