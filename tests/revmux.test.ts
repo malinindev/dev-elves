@@ -43,6 +43,12 @@ fi
     expect(existsSync(join(artifacts, 'revmux', 'tasks', 'plan', '03', 'findings.md'))).toBe(true);
   });
 
+  test('the reviewers of a plan get the task as it was given', () => {
+    const { artifacts, review } = checkout(fake);
+    review({ ...plan, request: 'Add quick tips', context_files: 'request.md,doc.md' });
+    expect(read(join(artifacts, 'revmux', 'tasks', 'plan', '01', 'input', 'context', 'request.md'))).toBe('Add quick tips\n');
+  });
+
   test('each review of a task is a round of its own, beside the task file revmux keeps', () => {
     const { artifacts, review } = checkout(fake);
     expect(review(unit).output).toMatchObject({ complete: true });
@@ -60,12 +66,12 @@ fi
     ]);
   });
 
-  test('the retry groups verification by reviewer, which a failure on long directory names cannot repeat', () => {
+  test('verification is grouped by reviewer: the first attempt cannot fail on long directory names', () => {
     // Fails as revmux did on three deep directories, unless verification is grouped by source.
     const { review } = checkout(fake.replace('else\n', 'elif [[ " $* " != *" --verify-group-by source "* ]]; then\n  echo "file name too long" >&2; exit 2\nelse\n'));
     const { output } = review(unit);
     expect(output).toMatchObject({ complete: true, clean: true });
-    expect(String(output?.report)).toContain('01-retry');
+    expect(String(output?.report)).not.toContain('retry');
   });
 
   test('a review revmux cannot even start reports itself incomplete with the reason, and fails nothing', () => {
@@ -88,7 +94,7 @@ fi
     // other way round, with nothing found.
     const partial = '{"sources":{"expected":2,"reported":1,"degraded":["bugs"]},"findings":[{"id":"adversarial-1","file":"src/a.ts","severity":"major","title":"Lost write"}]}';
     const empty = '{"sources":{"expected":2,"reported":1,"degraded":["adversarial"]},"findings":[]}';
-    const { review } = checkout(fake.replace('else\n', `elif [[ " $* " == *" --verify-group-by source "* ]]; then\n  echo '${empty}'\nelse\n  echo '${partial}'; exit 1\n`));
+    const { review } = checkout(fake.replace('else\n', `elif [[ " $* " == *"-retry "* ]]; then\n  echo '${empty}'\nelse\n  echo '${partial}'; exit 1\n`));
     const { output } = review(plan);
     expect(output).toMatchObject({ complete: false, blocking: 1 });
     expect(read(output?.report)).toContain('MAJOR first-adversarial-1');

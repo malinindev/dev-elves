@@ -58,7 +58,7 @@ function prepareConfig(root: string, { base, workdir: cwd }: Round): string {
 }
 
 /** One attempt. Any failure, of revmux or of writing its input, is returned as `error`, never thrown. */
-function runRound(round: Round, run: string, deadline: number, flags: string[] = []): Attempt {
+function runRound(round: Round, run: string, deadline: number): Attempt {
   const { artifacts, task, profile, workdir, goal } = round;
   const root = join(artifacts, 'revmux');
   const tasksDir = join(root, 'tasks');
@@ -86,7 +86,9 @@ function runRound(round: Round, run: string, deadline: number, flags: string[] =
     const result = spawnSync(
       'revmux',
       ['--task', task, '--run', run, '--tasks-dir', tasksDir, '--config-dir', configDir, '--workdir', workdir,
-        '--profile', profile, '--no-tui', ...flags],
+        // Grouped by directory, revmux names a prompt file after the directories, and a few deep ones
+        // exceed the file system's 255 bytes, which fails the review; reviewer names are short.
+        '--profile', profile, '--no-tui', '--verify-group-by', 'source'],
       { cwd: workdir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: Math.max(deadline - Date.now(), 1) },
     );
     // The log is for reading later; a failure to keep it must not cost the review its findings.
@@ -151,13 +153,10 @@ function review(round: Round, deadline: number): Reviewed {
     : [];
   const numbers = (names: string[]) => new Set(names.map(n => /^(\d+)/.exec(n)?.[1])).size;
   const name = String(numbers(rounds) + 1).padStart(2, '0');
-  // A round counts only when every reviewer reported and every finding was verified. One retry,
-  // which groups verification by the reviewer that raised a finding: revmux names each directory
-  // group's prompt file after its directories, and three deep ones exceed the file system's
-  // 255-byte limit, which fails the same way on every attempt; reviewer names are short.
+  // A round counts only when every reviewer reported and every finding was verified. One retry.
   const first = runRound(round, name, deadline);
   let attempt = first;
-  if (incomplete(first) && deadline - Date.now() >= RETRY_MS) attempt = runRound(round, `${name}-retry`, deadline, ['--verify-group-by', 'source']);
+  if (incomplete(first) && deadline - Date.now() >= RETRY_MS) attempt = runRound(round, `${name}-retry`, deadline);
   let why = incomplete(attempt);
   // When neither attempt completed, both report what their reviewers found: a serious finding of
   // an incomplete review still has to reach the person or the next fix.

@@ -16,11 +16,17 @@ before you write your own. Write the least that does the job, in the style of th
 Write a test before the code it proves and see it fail for the right reason. Never weaken, skip or
 loosen a test to make it pass.
 
-**Checks.** Before every commit: the tests you changed, the test files of the code you changed, and
-the project's quick checks (empty: lint and types of what you changed):
-`$INPUTS.commit_checks`
-Run tests by file. Never run a whole suite, browser and end-to-end ones included: the pipeline
-runs the full checks after your step, and CI the rest.
+**Checks.** Run few tests: the pipeline runs the project's full checks after your step, and CI all
+the tests.
+- While you work on a change: only the test files you add or change for it, all in one call.
+- Once, when the change is finished, right before its commit: the existing test files of the files
+  you changed, and the project's quick checks (empty: lint and types of what you changed):
+  `$INPUTS.commit_checks`
+
+Do not run the second on a version you are still going to change. When something fails, fix it and
+run that alone again. Never run a whole suite, browser and end-to-end ones included, nor the tests
+of code you did not change, also when the plan names them. A test that failed in the project's
+checks or in CI, or that the step tells you to run, you do run, alone.
 
 **A failure you did not expect.** Find the cause before you change anything; for a hard one use
 `compound-engineering:ce-debug`. A test that fails the same way on `$INPUTS.base`, and that this

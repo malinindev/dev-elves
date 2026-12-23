@@ -4,10 +4,13 @@
 import { emit, input } from 'archon:script';
 import { latestOutput } from '../../.shared/outcomes.ts';
 import { readLoop, writeLoop } from '../../.shared/plan-loop.ts';
+import { addRemarks, WHOLE } from '../../.shared/remarks.ts';
 import { afterFix, type Fixed } from '../../.shared/review-loop.ts';
 
 function judge(): boolean {
-  const answer = latestOutput('review.revise') as Pick<Fixed, 'status' | 'summary'> | null;
+  const answer = latestOutput('review.revise') as (Pick<Fixed, 'status' | 'summary'> & { remarks?: string[] }) | null;
+  // What goes beyond the task is a person's to weigh, not the plan's to grow by.
+  addRemarks(WHOLE, (answer?.remarks ?? []).map(text => `Plan review, beyond the task: ${text}`));
   const loop = readLoop();
   const remarks = afterFix(loop, answer && { ...answer, prose_only: false, widened: false });
   // The plan was not fixed: the next round reviews it as it is, so its findings come again.

@@ -21,7 +21,11 @@ else {
   // Before anything else: until the checkout stands where that run left it, its HEAD is that run's start.
   const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const taken = from ? takeOver(from, artifacts, usable ? (spec?.document ?? '') : '', Date.now()) : { planned: false, base: '' };
-  if (usable && !taken.planned) writeFileSync(join(artifacts, 'doc.md'), spec?.document ?? '');
+  if (usable && !taken.planned) {
+    writeFileSync(join(artifacts, 'doc.md'), spec?.document ?? '');
+    // The plan is written into doc.md; its reviewers check it against the specification as it came.
+    writeFileSync(join(artifacts, 'specification.md'), spec?.document ?? '');
+  }
   const key = item()?.item.key ?? '';
   emit({
     base: taken.base || base,

@@ -265,6 +265,15 @@ describe('a run from the plan to its pull requests', () => {
     expect(existsSync(join(w.dir, 'broken.txt'))).toBe(false);
   }, 60_000);
 
+  test('the author gets what the last review of the plan left open, with each unit', () => {
+    const w = world({ a: ['U1'] });
+    expect(w.pick().task).not.toContain('open-findings.md');
+    writeFileSync(join(w.artifacts, 'plan', 'open-findings.md'), '### MAJOR g-1: The page shows through\n');
+    const { tasks } = drive(w);
+    expect(tasks.filter(task => task.includes(join(w.artifacts, 'plan', 'open-findings.md')))).toHaveLength(1);
+    expect(tasks[0]).toContain('# Build unit U1');
+  }, 60_000);
+
   test('advisory checks see the committed code, against the branch below and not a tag of its name', () => {
     const w = world({ a: ['U1'], b: ['U2'] }, { commit_checks: 'echo generated > U1.txt', advisory_checks: 'grep -q generated U1.txt && exit 1; test "$(git diff --name-only $PR_BASE...HEAD | wc -l)" = 1' });
     const { steps } = drive(w, picked => {
@@ -771,6 +780,9 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     writeFileSync(join(again.artifacts, 'doc.md'), '# Spec');
     const third = start(again.artifacts, spec);
     expect(readFileSync(join(third.artifacts, 'draft.md'), 'utf8')).toBe('# Half a plan');
+    // The reviewers of the plan check it against the specification as it came.
+    expect(readFileSync(join(third.artifacts, 'specification.md'), 'utf8')).toBe('# Spec');
+    expect(existsSync(join(again.artifacts, 'specification.md'))).toBe(false);
     expect(readFileSync(join(third.artifacts, 'doc.md'), 'utf8')).toBe('# Spec');
     writeJson(join(from, 'build', 'state.json'), {});
     expect(start().stderr).toContain('before 0.13.0');

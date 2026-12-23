@@ -20,6 +20,10 @@ export type Loop = {
   report: string;
   list: string;
   previous: string;
+  /** The findings list the last accepted fix answered. */
+  answered?: string;
+  /** The findings list before a review that could not complete, when nobody had answered it. */
+  unanswered?: string;
   profile: 'comprehensive' | 'final';
   /** The next round is the last: it only confirms a fix of prose. */
   last: boolean;
@@ -43,7 +47,7 @@ export const startLoop = (key: string, scope: string, goal: string): Loop => ({
   key, scope, goal, phase: 'review', round: 0, report: '', list: '', previous: '', profile: 'comprehensive', last: false, failures: 0, outdated: false, restarts: 0, minors: [], outcome: '',
 });
 
-/** The review_rounds setting, within the most a loop may have. */
+/** The review_rounds or plan_review_rounds setting, within the most a loop may have. */
 export const roundsCap = (setting: string, most: number) => Math.min(Number(setting) || most, most);
 
 const findings = (list: string): Finding[] => (list && existsSync(list) ? (JSON.parse(readFileSync(list, 'utf8')) as Finding[]) : []);
@@ -59,7 +63,7 @@ export function endLoop(loop: Loop, outcome: string, why = ''): string[] {
   if (loop.phase === 'done') return [];
   loop.phase = 'done';
   loop.outcome = outcome;
-  const open = why ? findingLines(loop.list, gating) : [];
+  const open = why ? [loop.unanswered ?? '', loop.list].flatMap(list => findingLines(list, gating)) : [];
   return [...new Set([...(why ? [why] : []), ...open, ...loop.minors])];
 }
 
@@ -70,10 +74,11 @@ export const reopen = (loop: Loop) => void Object.assign(loop, { phase: 'review'
 export function afterReview(loop: Loop, reviewed: Reviewed | null, cap: number): string[] {
   if (!reviewed?.complete) {
     // The round itself was already retried once: a degraded review is no verdict either way.
-    loop.list = reviewed?.list || loop.list;
+    if (reviewed?.list) Object.assign(loop, { unanswered: loop.list === loop.answered ? '' : loop.list, list: reviewed.list });
     return endLoop(loop, `the review could not complete after ${loop.round} rounds`, `The code review (revmux) could not complete, so this code went on without a clean review. Its report: ${reviewed?.report || 'none'}`);
   }
   loop.round += 1;
+  loop.unanswered = '';
   loop.previous = loop.list;
   loop.report = reviewed.report;
   loop.list = reviewed.list;
@@ -96,6 +101,7 @@ export function afterFix(loop: Loop, fixed: Fixed | null): string[] {
   }
   loop.failures = 0;
   if (fixed.status === 'stop') return endLoop(loop, `stopped by revmux's rules after ${loop.round} rounds`, `The review loop stopped by revmux's rules: ${fixed.summary}`);
+  loop.answered = loop.list;
   loop.profile = fixed.widened && !fixed.prose_only ? 'comprehensive' : 'final';
   loop.last = fixed.prose_only;
   loop.phase = 'review';

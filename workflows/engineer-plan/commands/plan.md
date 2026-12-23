@@ -44,6 +44,10 @@ requirements and its Key Decisions: treat every Key Decision as
      decisions: no code blocks or snippets, no function signatures or type definitions, no
      handler, event, import or variable names, no line numbers, no line-by-line edits. The
      implementer reads the code and makes those choices; the build's checks and review catch them.
+   - The task sets the size. A change in one or two places is about a page beside its
+     QA scenarios. Add no requirement, limit, measurement or safeguard the task does not ask for,
+     unless the change would otherwise break what works today; one worth a person's thought is a
+     line of the out-of-scope list.
    - Look for what is ready before you plan something of your own: the design system, the installed
      packages, the code around. A unit that builds what one of them has says why that does not fit.
    - No prototype unit, unless the specification asks for one.
@@ -96,7 +100,9 @@ requirements and its Key Decisions: treat every Key Decision as
      design, `amplitude` for new analytics events. Most changes need none: then write `none`. One
      that only helps, such as library documentation, is not needed. The run waits for a needed
      server that does not answer, and goes on without any other.
-   - The Verification Contract names the project's commit checks, which run before every commit
-     (empty: the tests the unit changed): `$INPUTS.commit_checks`
+   - The Verification Contract names the tests a unit adds or changes, the existing test files of the
+     files it changes, and the project's commit checks, which run before every commit (empty: none):
+     `$INPUTS.commit_checks`
+     Never ask for a module's or a folder's existing tests as a whole: CI runs them.
 4. Return `status: planned`, `needs-spec` as rule 0 says, or `blocked` with `reason` only when no
    plan can be written at all.

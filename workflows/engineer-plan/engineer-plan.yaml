@@ -60,8 +60,9 @@ nodes:
             profile: ew-plan
             base: $INPUTS.base
             scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
-            goal: "Find what would make this plan fail: wrong assumptions about the code, missing units, wrong order, risks without a mitigation, untestable verification, and contradictions with the requirements in the same document. What the document puts out of scope (its scope boundaries, non-goals or out-of-scope list) is binding: a finding that asks for it is no finding. So are the settled contradictions in context/decisions.md, when it is there. Report a code-level detail the build's checks and review will catch as minor."
-            context_files: doc.md,qa/decisions.md
+            goal: "Judge what the plan leaves out and what goes beyond the task by what the plan was written from. That is context/specification.md when it is there: it was settled after the task, so where the two differ it holds, and what it leaves out or puts out of scope is no omission. Without it, that is the task as it was given, context/request.md. A change marked in the plan as made at planning, with its reason, is no omission either. Answer two questions: does this plan do what the task and the requirements ask, and does it break anything that works today? Find what would make it fail: wrong assumptions about the code, missing units, wrong order, untestable verification, and contradictions with the requirements in the same document. What the document puts out of scope (its scope boundaries, non-goals or out-of-scope list) is binding: a finding that asks for it is no finding, unless the planner put it there and without it the plan does not do what was asked, or without it the change breaks what works today. So are the settled contradictions in context/decisions.md, when it is there. A proposal that goes beyond the task (one more limit, measurement, safeguard or case nobody asked for) is minor, however useful. Report a code-level detail the build's checks and review will catch as minor."
+            request: $INPUTS.task
+            context_files: request.md,specification.md,doc.md,qa/decisions.md
           output_format:
             type: object
             additionalProperties: false
@@ -107,7 +108,8 @@ nodes:
             properties:
               status: { type: string, enum: [fixed, stop, failed] }
               summary: { type: string }
-            required: [status, summary]
+              remarks: { type: array, items: { type: string } }
+            required: [status, summary, remarks]
 
         - id: revised
           display: { label: "Did the fix hold?" }

@@ -8,6 +8,6 @@ import { afterReview, PLAN_ROUNDS, type Reviewed, roundsCap } from '../../.share
 
 const text = input('reviewed');
 const loop = readLoop();
-const remarks = afterReview(loop, text && text !== 'null' ? (JSON.parse(text) as Reviewed) : null, roundsCap(input('review_rounds'), PLAN_ROUNDS));
+const remarks = afterReview(loop, text && text !== 'null' ? (JSON.parse(text) as Reviewed) : null, roundsCap(input('plan_review_rounds'), PLAN_ROUNDS));
 writeLoop(loop, remarks);
 emit({ fix: loop.phase !== 'done', done: loop.phase === 'done' });
