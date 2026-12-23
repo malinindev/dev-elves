@@ -22,17 +22,28 @@ function readable(text: string): string {
   return places.reduce((said, [path, to]) => (path ? said.replaceAll(`${path}/`, to) : said), text.trim());
 }
 
+const markdown = () => join(process.env.ARTIFACTS_DIR ?? '', 'remarks.md');
+
 /** Adds remarks once each: an iteration Archon replays adds nothing twice. One step writes at a time. */
 export function addRemarks(scope: string, texts: string[]) {
   const all = remarks();
   const fresh = [...new Set(texts.map(readable))].filter(text => text && !all.some(r => r.scope === scope && r.text === text));
-  const markdown = join(process.env.ARTIFACTS_DIR ?? '', 'remarks.md');
   // remarks.md follows the JSON, also after a run stopped between the two writes.
-  if (!fresh.length && (existsSync(markdown) || !all.length)) return;
-  const next = [...all, ...fresh.map(text => ({ scope, text }))];
+  if (!fresh.length && (existsSync(markdown()) || !all.length)) return;
+  save([...all, ...fresh.map(text => ({ scope, text }))]);
+}
+
+/** Takes these remarks back: they no longer hold. */
+export function dropRemarks(gone: Remark[]) {
+  const all = remarks();
+  const kept = all.filter(r => !gone.some(g => g.scope === r.scope && readable(g.text) === r.text));
+  if (kept.length < all.length) save(kept);
+}
+
+function save(next: Remark[]) {
   mkdirSync(process.env.ARTIFACTS_DIR ?? '', { recursive: true });
   writeFileSync(`${file()}.tmp`, JSON.stringify(next, null, 2));
   renameSync(`${file()}.tmp`, file());
   const byScope = [...new Set(next.map(r => r.scope))].map(s => `## ${s}\n\n${next.filter(r => r.scope === s).map(r => `- ${r.text}`).join('\n')}\n`);
-  writeFileSync(markdown, byScope.join('\n'));
+  writeFileSync(markdown(), byScope.join('\n'));
 }

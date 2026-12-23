@@ -1,11 +1,11 @@
 // The deliver loop as Archon runs it: the real scripts on a real repository with a bare origin,
 // and stand-ins for GitHub, revmux and the author.
 import { describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { Journal } from '../workflows/.shared/journal.ts';
-import { fakeGitHub, fakePlaywright, outcomes, runScript, scratch, writeJson } from './helpers.ts';
+import { fakeGitHub, fakePlaywright, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 type Pull = { url: string; number: number; title: string; head: string; base: string; draft: boolean; body: string; checks?: object[]; mergeable?: string; comments?: object[]; threads?: object[]; silent?: boolean };
 type Picked = { number: number; kind: string; step: string; task: string; prs: string; scenarios: string; qa: boolean; judge: boolean; requirements: string; base: string };
@@ -22,10 +22,25 @@ else
 fi
 `;
 
+const CONTINUE = resolve(PACK, '..', 'skills', '_shared', 'continue-run.ts');
+/** Archon's own answers to continue-run.ts, from the runs of FAKE_RUNS. */
+const FAKE_ARCHON = `#!/usr/bin/env bun
+import { readFileSync, writeFileSync } from 'node:fs';
+const file = process.env.FAKE_RUNS;
+const [, action, id] = process.argv.slice(2);
+if (action === 'get') console.log(JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))[id]));
+else if (action === 'runs') console.log(JSON.stringify({ item: { key: 'PDF-7' }, runs: [] }));
+else if (action === 'abandon') writeFileSync(file + '.abandoned', id);
+else if (action === 'run') { writeFileSync(file + '.started', JSON.stringify(process.argv.slice(2))); console.log('{}'); }
+else process.exit(1);
+`;
+
 /** A run whose plan has these pull requests, each with its units. */
 function world(slices: Record<string, string[]>, settings: Record<string, string> = {}, scenarios: object[] = []) {
   const root = scratch();
-  const [dir, origin, bin, artifacts, state] = ['checkout', 'origin.git', 'bin', 'artifacts', 'github.json'].map(name => join(root, name)) as [string, string, string, string, string];
+  const [dir, origin, bin, state] = ['checkout', 'origin.git', 'bin', 'github.json'].map(name => join(root, name)) as [string, string, string, string];
+  // Where Archon keeps them; `goOn` moves to the next run's.
+  let artifacts = join(root, 'artifacts', 'runs', 'run-1');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
@@ -38,10 +53,12 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   };
   commit('base.txt');
   git('push', '-q', 'origin', 'main');
-  git('checkout', '-q', '--detach');
+  // The branch Archon begins a run on; the pack never commits to it.
+  git('checkout', '-q', '-b', 'archon/task');
   writeJson(join(artifacts, 'plan', 'slices.json'), Object.entries(slices).map(([name, units]) => ({ name, title: `Adds ${name}`, branch: '', units: units.map(id => ({ id, title: `builds ${id}` })) })));
   writeJson(join(artifacts, 'qa', 'scenarios.json'), scenarios);
   writeFileSync(join(artifacts, 'doc.md'), '# Plan\n');
+  writeFileSync(join(artifacts, 'plan', 'approved-doc.md'), '# Plan\n');
   fakeGitHub(bin, state, origin);
   writeFileSync(join(bin, 'revmux'), REVMUX, { mode: 0o755 });
   const findings = join(root, 'findings.json');
@@ -80,8 +97,25 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
       }
     });
   };
+  /** Goes on in a new run, as continue-run.ts and Archon start it; returns what `start` says and the flags Archon got. */
+  const goOn = (status = 'failed', flags: string[] = []) => {
+    const from = basename(artifacts);
+    const to = `run-${Number(from.slice(4)) + 1}`;
+    const runs = join(root, 'archon.json');
+    writeJson(runs, { [from]: { id: from, status, workflow_name: 'malinindev/engineering-workflows:engineer', output_root: root, adopted_from_run_id: null, leave_behind: { worktree: dir, worktreeLive: true, branch: 'archon/task', adopted_by: [] }, metadata: { inputs: { task: 'Split a bill.', stack: 'auto', qa_devices: 'desktop' }, dispatch: { supplied_inputs: ['stack', 'task'] } } } });
+    writeFileSync(join(bin, 'archon'), FAKE_ARCHON, { mode: 0o755 });
+    const asked = spawnSync('bun', [CONTINUE, from, ...flags], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env, FAKE_RUNS: runs } });
+    if (asked.status !== 0) throw new Error(asked.stderr);
+    const earlier = artifacts;
+    artifacts = join(root, 'artifacts', 'runs', to);
+    mkdirSync(artifacts);
+    const started = runScript('engineer/scripts/start.ts', { spec: 'null' }, { artifacts, cwd: dir, env: { ...env, ADOPTED_RUN_DIR: earlier, ARCHON_CLI_COMMAND: JSON.stringify([join(bin, 'archon')]), FAKE_RUNS: runs } });
+    if (started.status !== 0) throw new Error(started.stderr);
+    script('init');
+    return { started: started.output, flags: JSON.parse(readFileSync(`${runs}.started`, 'utf8')) as string[], abandoned: existsSync(`${runs}.abandoned`) };
+  };
   script('init');
-  return { dir, bin, artifacts, git, commit, script, pick, record, journal, remarks, pulls, github, publish, findings, all };
+  return { dir, bin, get artifacts() { return artifacts; }, git, commit, script, pick, record, journal, remarks, pulls, github, publish, findings, all, goOn };
 }
 type World = ReturnType<typeof world>;
 
@@ -425,7 +459,7 @@ describe('after a push', () => {
     writeFileSync(join(w.artifacts, 'qa', 'AE1.webm'), 'video');
     w.script('settle');
     w.script('settle');
-    const log = readFileSync(join(w.artifacts, '..', 'github.json.log'), 'utf8').split('\n').filter(line => line.includes('--attach'));
+    const log = readFileSync(join(w.artifacts, '..', '..', '..', 'github.json.log'), 'utf8').split('\n').filter(line => line.includes('--attach'));
     expect(log).toEqual([`pr edit https://github.com/o/r/pull/1 --attach ${join(w.artifacts, 'qa', 'AE1.webm')}`]);
   }, 30_000);
 });
@@ -529,4 +563,116 @@ test('48 hours after the start the run asks, and the answer goes to the next ste
   w.pick();
   expect(w.pick('stop').kind).toBe('finish');
   expect(w.journal().outcome).toBe('stopped');
+});
+
+describe('a run that goes on in a new one, on another version of the pack', () => {
+  test('keeps the plan, the finished units and the work under way, and tells its new author so', () => {
+    const w = world({ a: ['U1'], b: ['U2'] }, { task_key: 'PDF-7' });
+    w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
+    const check = w.pick();
+    w.record(check, { checked: w.script('check', { prs: check.prs }) });
+    // The author was cut off in the second unit, while the first pull request was in review.
+    expect(w.pick()).toMatchObject({ step: 'unit U2' });
+    writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), deadline: 1, job: { ...w.journal().job, pid: 0, dir: join(w.artifacts, 'gone') } });
+    w.commit('U2.txt');
+    writeFileSync(join(w.dir, 'half.txt'), 'x');
+    w.git('add', 'half.txt');
+    writeFileSync(join(w.dir, 'half.txt'), 'xy');
+    const { started, flags, abandoned } = w.goOn('running', ['--input', 'stack=always']);
+    expect(abandoned).toBe(true);
+    expect(flags).toEqual(['workflow', 'run', 'malinindev/engineering-workflows:engineer', '--cwd', w.dir, '--item', 'PDF-7', '--adopt', 'run-1', '--input', 'task=Split a bill.', '--input', 'stack=always', '--detach', '--json']);
+    expect(started).toMatchObject({ planned: true, base: w.all.base, task_key: 'PDF-7' });
+    // The checkout is as it was: branch, commits, what was staged and what was not.
+    expect(w.git('branch', '--show-current')).toBe('feature/pdf-7-b');
+    expect(w.git('status', '--porcelain')).toBe('AM half.txt');
+    const picked = w.pick();
+    expect(picked.step).toBe('unit U2');
+    expect(picked.task).toContain('Your session is new');
+    expect(picked.task).toContain('This step was cut off before it reported.');
+    expect(w.journal().job).toMatchObject({ key: 'pr-1', dir: expect.stringContaining('/runs/run-2/') });
+    expect(w.journal().loops['pr-1']?.restarts).toBe(0);
+    expect(w.journal().deadline).toBeGreaterThan(Date.now() + 47 * 3_600_000);
+    w.commit('half.txt');
+    w.record(picked, { author: done() });
+    const { steps, tasks } = drive(w);
+    expect(steps.filter(s => s !== 'wait-review')).toEqual(['check', 'validate', 'publish', 'watch', 'finish']);
+    expect(tasks.join()).not.toContain('Your session is new');
+    expect(w.journal()).toMatchObject({ outcome: 'published', loops: { 'pr-1': { round: 1 }, 'pr-2': { round: 1 } } });
+    expect(JSON.parse(readFileSync(join(w.artifacts, 'earlier-runs.json'), 'utf8'))).toEqual(['run-1']);
+  }, 60_000);
+  test('a half-done move of branches is undone, and commits on no branch are kept', () => {
+    const w = world({ a: ['U1', 'U2'] });
+    w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
+    w.pick();
+    w.commit('same.txt', 'mine');
+    w.git('checkout', '-q', '-b', 'other', 'HEAD~1');
+    w.commit('same.txt', 'theirs');
+    expect(() => w.git('rebase', 'feature/a')).toThrow();
+    w.goOn();
+    // The author was on a branch of its own: the commit is what counts.
+    expect(w.git('log', '-1', '--format=%s')).toBe('same.txt: theirs');
+    expect(w.git('status', '--porcelain')).toBe('');
+    expect(w.pick().step).toBe('unit U2');
+  }, 30_000);
+  test('takes a review that was over, and QA that ended but was not recorded', () => {
+    const w = world({ a: ['U1'] }, {}, [{ id: 'AE1', criterion: 'R1', main: true, title: 'AE1', devices: ['desktop'], units: ['U1'] }]);
+    w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
+    const check = w.pick();
+    w.record(check, { checked: w.script('check', { prs: check.prs }) });
+    w.pick();
+    w.script('wait-review');
+    w.goOn();
+    const reviewed = w.pick();
+    expect(w.journal().loops['pr-1']).toMatchObject({ phase: 'done', round: 1, report: expect.stringContaining('/runs/run-2/') });
+    w.record(reviewed);
+    const validate = reviewed.kind === 'validate' ? reviewed : w.pick();
+    expect(validate.scenarios).toBe('AE1@desktop');
+    const round = () => JSON.parse(readFileSync(join(w.artifacts, 'qa', 'round.json'), 'utf8'));
+    writeJson(join(w.artifacts, 'qa', 'round.json'), { checks: [{ id: 'AE1', device: 'desktop' }], finished: true });
+    w.goOn();
+    expect(round().finished).toBe(false);
+    // A round of before the step says nothing of it.
+    writeJson(join(w.artifacts, 'qa', 'round.json'), { checks: [{ id: 'AE1', device: 'desktop' }], finished: true });
+    w.pick();
+    w.goOn();
+    expect(round().finished).toBe(true);
+  }, 60_000);
+  test('tries a push that did not go through again, without the remarks that said so', () => {
+    const w = world({ a: ['U1'] });
+    writeJson(join(w.artifacts, 'plan', 'requirements.json'), ['R1']);
+    drive(w, picked => (picked.step === 'publish' ? done({ status: 'stuck', summary: 'the hook refuses' }) : undefined));
+    expect(w.journal().outcome).toBe('not-published');
+    writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), ci_unsure: ['CI was not seen.'] });
+    w.script('settle');
+    expect(w.remarks()).toContain('whole change: CI was not seen.');
+    w.goOn('completed');
+    expect(w.remarks()).toEqual([]);
+    expect(drive(w).steps).toEqual(['publish', 'watch', 'finish']);
+    expect(w.journal().outcome).toBe('published');
+  }, 60_000);
+  test('without a reviewed plan it plans again from the draft; a run of an older pack is refused', () => {
+    const from = join(scratch(), 'artifacts');
+    const start = () => {
+      const dir = scratch();
+      execFileSync('git', ['init', '-q', dir]);
+      execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
+      const cli = join(dir, 'archon');
+      writeFileSync(cli, '#!/bin/sh\necho \'{"item":{"key":"ew-1"},"runs":[]}\'\n', { mode: 0o755 });
+      return { artifacts: join(dir, 'artifacts'), ...runScript('engineer/scripts/start.ts', { spec: 'null' }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ADOPTED_RUN_DIR: from, ARCHON_CLI_COMMAND: JSON.stringify([cli]) } }) };
+    };
+    writeFileSync(join(from, 'doc.md'), '# Half a plan');
+    const again = start();
+    expect(again.stderr).toBe('');
+    expect(again.output).toMatchObject({ planned: false });
+    expect(readFileSync(join(again.artifacts, 'draft.md'), 'utf8')).toBe('# Half a plan');
+    writeJson(join(from, 'build', 'state.json'), {});
+    expect(start().stderr).toContain('before 0.13.0');
+  }, 30_000);
+  test('a journal that lacks a newer field gets its first value', () => {
+    const w = world({ a: ['U1'] });
+    const { new_author: _, reruns: __, ...older } = w.journal();
+    writeJson(join(w.artifacts, 'journal.json'), older);
+    w.script('init');
+    expect(w.journal()).toMatchObject({ new_author: false, reruns: 0, base: w.all.base });
+  });
 });

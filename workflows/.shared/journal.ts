@@ -3,6 +3,9 @@
 // written before that step starts. Scripts alone write it: an agent reports what it did, and what
 // passed is what a check says. After a crash git and GitHub are the truth, and the step under way
 // is done again.
+//
+// A run may go on from the journal of an earlier version of the pack (take-over.ts): a field added
+// here gets its first value in engineer-deliver's init, which fills in what an older journal lacks.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Refs } from './git-stack.ts';
@@ -119,6 +122,8 @@ export type Journal = {
   unpushed: string[];
   unreviewed: string[];
   stopped: boolean;
+  /** The next step's author did not write what is there: the run goes on from an earlier one. */
+  new_author: boolean;
   /** Pull requests published, bottom first: all, or those ready when a person stopped the run. */
   publish_count: number;
   outcome: '' | 'published' | 'not-published' | 'stopped';

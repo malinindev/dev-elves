@@ -1,7 +1,7 @@
 # After 48 hours the run asks a person whether to go on. The answer is no, before a pull request was
 # ready: the run ends stopped.
 preflight: { ready: true }
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1 }
+start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
 plan__plan: { status: planned, reason: "" }
 round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
 decide: { fix: false, done: true }

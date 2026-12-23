@@ -8,7 +8,9 @@ description: |
   rounds of fixes; the pull requests are published, and the author answers CI and the review bots.
   Every circle has a limit, and what the run cannot settle becomes an open remark of the pull
   requests. After 48 hours it asks a person whether to go on, its only question. A run that failed on
-  the machine's or the network's fault goes on from where it was with `archon workflow resume`.
+  the machine's or the network's fault goes on from where it was with `archon workflow resume`; one
+  that met a fault of the pack goes on in a new run on a fixed version (`--adopt <run>`, through
+  the /engineer skill), which keeps its plan, code, reviews and results.
   Ends with a table of time and tokens by step.
   Inputs: task (text); the item's specification is read automatically.
   Result: { outcome, pr_urls, document, summary }.
@@ -67,13 +69,16 @@ nodes:
       additionalProperties: false
       properties:
         base: { type: string }
+        planned: { type: boolean }
         has_spec: { type: boolean }
         spec_approved: { type: boolean }
         task_key: { type: string }
-      required: [base, has_spec, spec_approved, task_key]
+      required: [base, planned, has_spec, spec_approved, task_key]
 
+  # A run that goes on from an earlier one has that run's plan.
   - id: plan
     depends_on: [start]
+    when: "$start.output.planned == 'false'"
     include: engineer-plan
     with:
       task: $INPUTS.task
@@ -83,7 +88,8 @@ nodes:
 
   - id: deliver
     depends_on: [start, plan]
-    when: "$plan.output.status == 'approved'"
+    trigger_rule: none_failed_min_one_success
+    when: "$start.output.planned == 'true' || $plan.output.status == 'approved'"
     include: engineer-deliver
     with:
       task: $INPUTS.task

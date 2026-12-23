@@ -110,6 +110,7 @@ Keep the current run's ID; it changes when one stage starts the next.
        When it fails again at the same place, resume once more after 10 minutes; a third time,
        show the error and stop following. A usage limit is not such a failure until it resets:
        say when that is and resume then.
+     - The pack itself is at fault: section 5.
      - Before you stop, look for what it published: `archon workflow artifacts <runId> ship/prs.json`
        lists the pull requests, `remarks.md` the open remarks. Show them.
 5. **Needs attention for another reason** (an overdue tool, a lost owner): show it and stop.
@@ -118,7 +119,31 @@ Never approve on the user's behalf, and never answer a question yourself, unless
 to run without approvals (then the run was started with the approval settings off). Engineering
 asks nothing but whether to go on after 48 hours: once it starts, follow it to its result.
 
-## 5. Finish
+## 5. When the pack is at fault
+
+The pack's own script throws, a step gets the wrong thing, or the run goes round in a circle: no
+retry gets past it, and the fix belongs in the pack, not here. Do not edit the pack and do not do
+the run's work by hand.
+
+1. Report it to whoever keeps the pack: the thread or person the user named, otherwise the user.
+   Give the run ID, the step, the error word for word, and what it should have done. The run may
+   stay as it is.
+2. Wait for the version that fixes it. Install it on the machine the run is on:
+   `curl -fsSL https://raw.githubusercontent.com/malinindev/engineering-workflows/main/install.sh | bash`.
+   Another run on the machine keeps the version it began with.
+3. Move the run to it, from `<repo>`: `bun <this skill's folder>/scripts/continue-run.ts <runId>`.
+   `archon workflow resume` would go on with the old version. The script stops the run if it still
+   works and starts a new one, on the same item, in the same checkout, with the plan, the code, the
+   reviews and the results of the checks there are; the step that was cut off is done again. A plan
+   whose review had not ended is written again from its draft. A setting to change goes at the end,
+   as `--input <setting>=<value>`.
+4. Take the new `runId` from the JSON it prints, say in one line that the run goes on in it, and
+   follow it from section 4. When it says the checkout is gone, the run had published: go on in its
+   pull requests.
+
+Only Engineering runs move this way. A Discovery or Specification run is started again on its item.
+
+## 6. Finish
 
 End with the outcome, the pull request links (if any) and the item key, so the user can come back
 to it with `archon workflow runs --item <key>`.

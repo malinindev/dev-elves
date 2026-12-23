@@ -16,6 +16,7 @@ import { MCP_FILE, stepServers, writeStepMcp } from '../../.shared/mcp.ts';
 import { paced } from '../../.shared/pace.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
+import { earlierRun, hasPlan } from '../../.shared/take-over.ts';
 
 // The check commands run side by side to their end, so the run knows they pass before it changes
 // anything. One still running after this is stopped with all it started and passes: it resolved
@@ -264,11 +265,13 @@ if (import.meta.main) {
   if (without) console.error(`Warning, not an error: ${without}`);
   problems.push(...(await mcpProblems(input('required_mcp'), stepServers(), without)));
   // A machine that is not ready refuses at once; the slow trials run only on a ready one.
-  if (!problems.length) {
+  // One that goes on from an earlier run has that run's half-done code in its checkout: the trials
+  // passed there before the change began, and say nothing now.
+  if (!problems.length && !hasPlan(earlierRun())) {
     const path = await qaTesterPathProblem();
     if (path) problems.push(path);
     problems.push(...(await failingChecks([...commands, ...forTask.commands])));
-  }
+  } else if (!problems.length) problems.push(...(await failingChecks(forTask.commands)));
   // The PATH the run's shell steps see, which is the one that found or missed each tool above.
   if (problems.length) problems.push(`PATH of the run: ${(await probe('bash', ['-c', 'printf %s "$PATH"'])).stdout}`);
   if (problems.length) refuse(`The run did not start: this machine is not ready for it.\n\n${problems.map(p => `- ${p}`).join('\n')}`);

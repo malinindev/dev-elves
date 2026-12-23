@@ -80,7 +80,9 @@ export function findingsText(journal: Journal): string {
 
 /** The text of an author's step. */
 export function stepText(journal: Journal, step: Step, interrupted: boolean, settings: Settings): string {
+  const top = Object.keys(step.before ?? {}).at(-1);
   const notes = [
+    journal.new_author ? `Your session is new: an earlier one wrote what is there, and you go on with its work. Before this step read the plan (\`${artifact('doc.md')}\`)${existsSync(artifact('deviations.md')) ? `, what changed in it since (\`${artifact('deviations.md')}\`)` : ''}${top ? `, and see what is made so far (\`git log --reverse --stat ${journal.base}..${top}\`); of the code, read what this step builds on` : ''}. What is done stays: do not do it again.` : '',
     interrupted ? 'This step was cut off before it reported. See what is done already (`git status`, `git log`, open pull requests), finish or abort a half-done rebase, and go on from there.' : '',
     step.decision ? `An independent reviewer decided: ${step.decision}` : '',
     step.note,
@@ -91,7 +93,7 @@ export function stepText(journal: Journal, step: Step, interrupted: boolean, set
 /** What the independent reviewer decides on: the stuck step as the author got it, and why it is stuck. */
 export function situation(journal: Journal, step: Step, settings: Settings): string {
   const stuck = step.stuck as Step;
-  return `${step.note}\n\nThe author's step, as it was given:\n\n${stepText(journal, { ...stuck, note: '', decision: '' }, false, settings)}`;
+  return `${step.note}\n\nThe author's step, as it was given:\n\n${stepText({ ...journal, new_author: false }, { ...stuck, note: '', decision: '' }, false, settings)}`;
 }
 
 /** What a review round reads: the diff by commits, so it stays the same while branches move. */

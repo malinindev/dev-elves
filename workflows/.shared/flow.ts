@@ -226,6 +226,19 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
   ];
 }
 
+/**
+ * A run that goes on from this journal (take-over.ts): its author has a session of its own and
+ * knows nothing of the work yet, and the 48 hours count anew. What ended the earlier run without
+ * its pull requests published, a push that did not go through or a person's word, is tried again.
+ */
+export function goOn(journal: Journal, now: number) {
+  journal.new_author = true;
+  journal.deadline = now + LIMITS.hours * 3_600_000;
+  if (journal.step?.kind === 'ask' || journal.step?.kind === 'finish') journal.step = null;
+  if (journal.outcome === 'not-published') Object.assign(journal, { stage: 'publish', todo: [{ kind: 'publish' }], outcome: '', reason: '' });
+  if (journal.outcome === 'stopped') Object.assign(journal, { stage: 'build', stopped: false, publish_count: journal.prs.length, outcome: '', reason: '' });
+}
+
 // ---------------------------------------------------------------- reviews
 
 /** Applies the background review once it is over; null when it died without a result. */
@@ -327,6 +340,8 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
 
 /** Applies an author's step. One whose work nothing can stand on is tried again, then gets a decision. */
 export function applyAuthor(journal: Journal, current: Step, result: AuthorResult | null, facts: Facts): Applied {
+  // The session that answered has read what the change is.
+  if (result) journal.new_author = false;
   const problem = !result ? 'The step ended without an answer.' : result.status === 'failed' ? result.summary || 'The step failed.' : result.status === 'done' ? facts.problem : '';
   if (problem && current.attempt < LIMITS.attempts) {
     journal.step = { ...current, attempt: current.attempt + 1, note: `The attempt before did not hold: ${problem}` };

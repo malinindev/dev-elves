@@ -30,6 +30,11 @@ when behaviour changes.
   which scripts alone write. `pick` writes a step down before it runs and `record` applies its
   result, so a crash loses one step at most. A new circle gets its limit in `LIMITS` and a row in
   the README's table.
+- A started run can move to a newer version: `skills/_shared/continue-run.ts` starts a run in the
+  checkout of the earlier one, and `workflows/.shared/take-over.ts` brings its plan, code, reviews
+  and results. So the files of a run are read by later versions: a new field of the journal gets
+  its default in `START` (`engineer-deliver/scripts/init.ts`), a renamed or moved file is read under
+  its old name too, and a file that only one run may use goes on the list take-over leaves behind.
 - An agent reports what it did; what passed is what a check says. A result is proof for the commit
   it was got on: after a later change, check again what the change touched, and only that.
 - A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing

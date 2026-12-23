@@ -4,12 +4,14 @@
 // are counted. Tokens are what the agents' providers report: input (cache reads included) and
 // output. A step whose provider reports no cost or tokens (Codex) shows that, never a guess. A second
 // table has the review rounds, from revmux's own files: Archon sees none of what they use, and
-// those of the pull requests run in the background, in no step at all. The steps after this one (the result and the completion hook) take
-// seconds and are not in it.
+// those of the pull requests run in the background, in no step at all. A run that goes on from
+// earlier ones names what each of those took. The steps after this one (the result and the
+// completion hook) take seconds and are not in it.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emit, runId } from 'archon:script';
+import { EARLIER_RUNS } from '../take-over.ts';
 
 type Spend = { source: string; value?: number; reason?: string };
 type Tokens = { source: string; value?: { input?: number; output?: number; cacheRead?: number } };
@@ -23,7 +25,7 @@ type Row = { step: string; runs: number; failed: number; ms: number; cost: numbe
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 // A run's artifacts are `<workspace>/artifacts/runs/<run>`; its log is `<workspace>/logs/<run>.jsonl`.
-const log = join(dirname(dirname(dirname(artifacts))), 'logs', `${runId()}.jsonl`);
+const logOf = (run: string) => join(dirname(dirname(dirname(artifacts))), 'logs', `${run}.jsonl`);
 
 export function timingRows(text: string): Row[] {
   const rows = new Map<string, Row>();
@@ -95,6 +97,12 @@ export function timingTable(rows: Row[]): string {
   ].join('\n');
 }
 
+/** What the runs this one goes on from took, a line each; '' when it began by itself. */
+export function earlierTotals(runs: { id: string; log: string }[]): string {
+  const lines = runs.map(({ id, log }) => `- ${id}: ${log ? timingTotal(timingRows(log)) : "Archon's log of it is gone"}`);
+  return lines.length ? ['### Before this run', '', 'It goes on from the work of these runs, which the table above leaves out:', '', ...lines, ''].join('\n') : '';
+}
+
 /** The rounds of each revmux loop, a retried one counted twice, with their time and tokens; no table without any. */
 export function reviewsTable(tasks: string): string {
   const folders = (dir: string) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort() : []);
@@ -115,8 +123,12 @@ export function reviewsTable(tasks: string): string {
 }
 
 if (import.meta.main) {
+  const log = logOf(runId());
   const rows = existsSync(log) ? timingRows(readFileSync(log, 'utf8')) : null;
-  const table = [rows ? timingTable(rows) : `## Time, tokens and cost by step\n\nArchon's run log was not found at ${log}.\n`, reviewsTable(join(artifacts, 'revmux', 'tasks'))].filter(Boolean).join('\n');
+  const from = join(artifacts, EARLIER_RUNS);
+  const earlier = existsSync(from) ? (JSON.parse(readFileSync(from, 'utf8')) as string[]) : [];
+  const before = earlierTotals(earlier.map(id => ({ id, log: existsSync(logOf(id)) ? readFileSync(logOf(id), 'utf8') : '' })));
+  const table = [rows ? timingTable(rows) : `## Time, tokens and cost by step\n\nArchon's run log was not found at ${log}.\n`, before, reviewsTable(join(artifacts, 'revmux', 'tasks'))].filter(Boolean).join('\n');
   writeFileSync(join(artifacts, 'timing.md'), table);
   if (existsSync(join(artifacts, 'report.md'))) appendFileSync(join(artifacts, 'report.md'), `\n${table}`);
   const prs = join(artifacts, 'ship', 'prs.json');
