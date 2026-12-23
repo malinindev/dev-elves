@@ -20,7 +20,8 @@ when behaviour changes.
 - Engineering needs no person. What a run cannot settle within its limits becomes an open remark
   of its pull requests (`workflows/.shared/remarks.ts`); a dispute goes to Codex. The one question
   it asks is whether to go on, 48 hours after the start. It ends `not-published` only when the push
-  does not go through; a gate is fixed for, never got around.
+  does not go through; a gate is fixed for, never got around, but for a hook that runs a check the
+  owner made advisory and itself lets the same commits through the second time.
 - One author writes all the code of a run: the `author` node of `engineer-deliver`, one session kept
   across the loop (`context: same`). Do not add a fixer with a session of its own: it reads the code
   again and knows none of the reasons. Whoever judges the work (revmux, QA, Codex) never sees the

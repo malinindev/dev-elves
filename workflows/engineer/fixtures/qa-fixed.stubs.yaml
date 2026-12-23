@@ -12,7 +12,7 @@ plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 1 }
 plan__on-plan-approved: { status: skipped }
 deliver__init: { started: true }
 author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
-check: { results: [{ pr: 0, passed: true, app_started: true, log: "", advice: "" }] }
+check: { results: [{ pr: 0, passed: true, app_started: true, log: "", advised: false, advice: "" }] }
 wait-review: { over: true }
 consult: { decision: continue, guidance: "Read the table first", spec_amendment: "" }
 requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }

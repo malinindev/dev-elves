@@ -37,7 +37,7 @@ function takenBranches(): Set<string> {
 
 /** Counters and lists before the first step; an older journal that lacks one gets it from here. */
 const START = {
-  stage: 'build', loops: {}, todo: [], step: null, number: 0, applied: 0, job: null,
+  stage: 'build', loops: {}, todo: [], step: null, advice: null, number: 0, applied: 0, job: null,
   requirements: {}, requirements_checked: false, fix_rounds: 0, replayed: false, stale: [],
   pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0, red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unpushed: [], unreviewed: [],
   stopped: false, new_author: false, mcp_down: [], outcome: '', reason: '',

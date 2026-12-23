@@ -105,7 +105,8 @@ inputs:
       or advisory_checks command that runs its check over the whole branch>, or id=none for a gate that stops
       nothing. A run refuses to start when the repository has a gate this list does not name, or
       names without a check either of them runs, and says which. A push a gate refuses is fixed and
-      published again; the pack never gets around a gate.
+      published again; the pack never gets around a gate. The one exception is a hook that runs an
+      advisory check and itself lets the same commits through the second time.
 
   qa_start_command:
     default: ""

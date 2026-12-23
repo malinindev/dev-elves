@@ -133,8 +133,9 @@ nodes:
                     passed: { type: boolean }
                     app_started: { type: boolean }
                     log: { type: string }
+                    advised: { type: boolean }
                     advice: { type: string }
-                  required: [pr, passed, app_started, log, advice]
+                  required: [pr, passed, app_started, log, advised, advice]
             required: [results]
 
         - id: consult

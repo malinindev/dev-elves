@@ -57,8 +57,8 @@ export type AuthorResult = {
   remarks: string[];
 };
 export type Decision = { decision: 'continue' | 'stop'; guidance: string; spec_amendment: string };
-/** `advice`: the log of advisory_checks when it has something to say. */
-export type CheckResult = { pr: number; passed: boolean; app_started: boolean; log: string; advice: string };
+/** `advised`: advisory_checks ran; `advice`: their log when they have something to say. */
+export type CheckResult = { pr: number; passed: boolean; app_started: boolean; log: string; advised: boolean; advice: string };
 export type Validation = {
   qa: { problem: string; results: { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string }[] } | null;
   requirements: { items: { id: string; status: 'met' | 'not-met' | 'unclear'; evidence: string }[]; unrequested: string[]; deviations: string[] } | null;
@@ -154,8 +154,9 @@ export function nextStep(journal: Journal, now: number): Step {
 }
 
 function buildStep(journal: Journal): Step | null {
-  const checking = journal.prs.findIndex(pr => pr.status === 'checking');
-  if (checking >= 0) return step('check', { prs: [checking] });
+  const checking = journal.prs.flatMap((pr, at) => (pr.status === 'checking' ? [at] : []));
+  // One at a time, but for a fix made on advice: it stands or goes as a whole.
+  if (checking.length) return step('check', { prs: journal.advice ? checking : checking.slice(0, 1) });
   const key = activeLoop(journal);
   if (key && journal.loops[key]?.phase === 'fix') return step('fix-review', { key, pr: prOfLoop(key) });
   const building = journal.prs.findIndex(pr => pr.status === 'building');
@@ -309,14 +310,21 @@ function recheck(journal: Journal, touched: number[]) {
   else if (prs.length) journal.todo.unshift({ kind: 'check', prs });
 }
 
-export function applyChecks(journal: Journal, current: Step, results: CheckResult[]) {
+export function applyChecks(journal: Journal, current: Step, results: CheckResult[]): Applied {
   journal.step = null;
   for (const r of results) {
     const pr = journal.prs[r.pr] as Pr;
     if (r.app_started) pr.app_started = true;
-    if (r.passed) Object.assign(pr, { checks_open: '', advised: true });
+    if (r.advised) pr.advised = true;
+    if (r.passed) pr.checks_open = '';
   }
   const failed = results.find(r => !r.passed && !journal.prs[r.pr]?.checks_open);
+  const { advice } = journal;
+  journal.advice = null;
+  if (failed && advice) {
+    // The code passed before that fix, which nobody had to make: it goes, and the same checks run again.
+    return { remarks: [{ scope: scopeOf(journal, advice.pr), text: `The fix for what the project's advisory checks said broke the project's other checks and was taken back. What was said: ${advice.log} What broke: ${failed.log}` }], undo: 'all' };
+  }
   if (failed) {
     const pr = journal.prs[failed.pr] as Pr;
     pr.failed_checks += 1;
@@ -324,11 +332,11 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
     if (pr.failed_checks < LIMITS.checks) journal.step = fix;
     else if (pr.failed_checks === LIMITS.checks) journal.step = step('consult', { stuck: fix, note: `The project's checks of this pull request failed ${LIMITS.checks} times. The last log: ${failed.log}` });
     else pr.checks_open = `The project's checks still fail after ${pr.failed_checks} runs and an independent decision. The last log: ${failed.log}`;
-    return;
+    return { remarks: [] };
   }
   // Answered once, whatever the answer is: the same checks then run again and find it advised.
-  const advised = results.find(r => r.advice);
-  if (advised) journal.step = step('advice', { pr: advised.pr, log: advised.advice });
+  const said = results.find(r => r.advice);
+  if (said) journal.step = step('advice', { pr: said.pr, log: said.advice });
   else if (journal.stage !== 'build') journal.todo.shift();
   else {
     for (const at of current.prs ?? []) {
@@ -338,6 +346,7 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
       settle(journal, key);
     }
   }
+  return { remarks: [] };
 }
 
 // ---------------------------------------------------------------- the author
@@ -376,7 +385,10 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
       else (journal.prs[current.pr ?? 0] as Pr).checks_open = `The project's checks fail, and neither the author nor an independent reviewer found what to change: ${result.summary}`;
       return { remarks: said };
     case 'advice':
-      if (facts.moved.length) recheck(journal, changed(facts));
+      if (facts.moved.length) {
+        journal.advice = current;
+        recheck(journal, changed(facts));
+      }
       return { remarks: said };
     case 'fix-review':
       return { remarks: [...said, ...reviewFixed(journal, current, result, facts).map(text => ({ scope, text }))] };

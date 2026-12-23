@@ -226,6 +226,41 @@ describe('a run from the plan to its pull requests', () => {
     expect(w.pulls().map(pr => pr.draft)).toEqual([false, false]);
   }, 60_000);
 
+  test('a fix made on advice that breaks the other checks is taken back, and costs the pull request no attempt', () => {
+    // Its own checks used up every attempt before: one more counted failure would leave it a draft.
+    const w = world({ a: ['U1'], b: ['U2'] }, { final_checks: 'test ! -e broken.txt', advisory_checks: 'test ! -e U2.txt || { echo said; exit 1; }' });
+    const { steps } = drive(w, picked => {
+      if (picked.step !== 'advice') return undefined;
+      const j = w.journal();
+      writeFileSync(join(w.artifacts, 'journal.json'), JSON.stringify({ ...j, prs: j.prs.map(pr => ({ ...pr, failed_checks: 5 })) }));
+      w.commit('broken.txt');
+      return done();
+    });
+    expect(steps.filter(s => s !== 'wait-review')).toEqual(['unit U1', 'check', 'unit U2', 'check', 'advice', 'check', 'check', 'validate', 'publish', 'watch', 'finish']);
+    expect(w.journal()).toMatchObject({ outcome: 'published', advice: null, prs: [{ checks_open: '' }, { failed_checks: 5, checks_open: '', advised: true }] });
+    expect(w.remarks()).toHaveLength(1);
+    expect(w.remarks()[0]).toStartWith("b: The fix for what the project's advisory checks said broke the project's other checks and was taken back.");
+    w.script('settle');
+    expect(w.pulls().map(pr => pr.draft)).toEqual([false, false]);
+  }, 60_000);
+
+  test('advisory checks see the committed code, against the branch below and not a tag of its name', () => {
+    const w = world({ a: ['U1'], b: ['U2'] }, { commit_checks: 'echo generated > U1.txt', advisory_checks: 'grep -q generated U1.txt && exit 1; test "$(git diff --name-only $PR_BASE...HEAD | wc -l)" = 1' });
+    const { steps } = drive(w, picked => {
+      if (picked.step === 'unit U2') w.git('tag', w.journal().prs[0]?.branch ?? '', w.journal().base);
+      if (picked.step === 'publish') w.git('tag', '-d', w.journal().prs[0]?.branch ?? '');
+      return undefined;
+    });
+    expect(steps).not.toContain('advice');
+    expect(w.journal().prs.map(pr => pr.advised)).toEqual([true, true]);
+  }, 60_000);
+
+  test('without advisory checks no pull request counts as advised, so that a setting added later still speaks', () => {
+    const w = world({ a: ['U1'] }, { commit_checks: 'true' });
+    drive(w);
+    expect(w.journal().prs[0]).toMatchObject({ advised: false });
+  }, 60_000);
+
   test('advisory checks wait for the others to pass, and an author who cannot answer them stops nothing', () => {
     const w = world({ a: ['U1'] }, { final_checks: 'test -e fix.txt', advisory_checks: 'echo said; exit 1' });
     const { steps } = drive(w, picked => {

@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import type { CheckResult } from '../../.shared/flow.ts';
-import { git, refsOf } from '../../.shared/git-stack.ts';
+import { commitOf, git, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, read } from '../../.shared/journal.ts';
 import { startApps, stopApp } from '../../.shared/qa-app.ts';
 import { checkCommands, runChecks } from '../../.shared/run-checks.ts';
@@ -29,12 +29,10 @@ async function appProblem(label: string): Promise<string> {
   return log;
 }
 
-/** Runs advisory_checks on the pull request checked out; returns the log when they have something to say. */
-function adviceOn(at: number): string {
-  // The pull requests below had their own run.
-  const env = { PR_BASE: journal.prs[at - 1]?.branch ?? journal.base };
-  const { passed, log } = runChecks(advisory, `pr-${at + 1}-advice`, { timeout: ADVICE_TIMEOUT_MS, env });
-  return passed ? '' : log;
+/** Checks may write files (a cache, a report): what comes next starts clean. */
+function clean() {
+  git('reset', '--quiet', '--hard');
+  git('clean', '--quiet', '-fd');
 }
 
 const results: CheckResult[] = [];
@@ -45,12 +43,21 @@ for (const at of JSON.parse(input('prs')) as number[]) {
   const ran = runChecks(commands, `pr-${at + 1}`);
   const log = ran.passed && hasApp && !pr.app_started ? await appProblem(`pr-${at + 1}`) : '';
   const passed = ran.passed && !log;
-  const advice = passed && !pr.advised ? adviceOn(at) : '';
-  results.push({ pr: at, passed, app_started: ran.passed && hasApp && !log, log: log || ran.log, advice });
-  // Checks may write files (a cache, a report): the next branch starts clean.
-  git('reset', '--quiet', '--hard');
-  git('clean', '--quiet', '-fd');
-  if (advice || (!passed && !pr.checks_open)) break;
+  results.push({ pr: at, passed, app_started: ran.passed && hasApp && !log, log: log || ran.log, advised: false, advice: '' });
+  clean();
+  if (!passed && !pr.checks_open) break;
+}
+// Advice waits until nothing is left to fix: a check that then fails after its fix fails because of it.
+if (results.every(r => r.passed || journal.prs[r.pr]?.checks_open)) {
+  for (const result of results.filter(r => r.passed && !journal.prs[r.pr]?.advised)) {
+    git('checkout', '--quiet', journal.prs[result.pr]?.branch ?? '');
+    // The pull requests below have a run of their own. A commit, for a tag may have the branch's name.
+    const env = { PR_BASE: commitOf(`refs/heads/${journal.prs[result.pr - 1]?.branch}`) || journal.base };
+    const { ran, passed, log } = runChecks(advisory, `pr-${result.pr + 1}-advice`, { timeout: ADVICE_TIMEOUT_MS, env });
+    Object.assign(result, { advised: ran, advice: passed ? '' : log });
+    clean();
+    if (!passed) break;
+  }
 }
 const top = Object.keys(refsOf(branchesOf(journal))).at(-1);
 if (top) git('checkout', '--quiet', top);

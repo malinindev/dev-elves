@@ -92,6 +92,8 @@ export type Journal = {
   todo: Todo[];
   /** The step under way: recorded before it starts, cleared once its result is applied. */
   step: Step | null;
+  /** The advice step whose fix the checks have not seen yet: when they fail, the code goes back to its `before`. */
+  advice: Step | null;
   /** Counts the steps, so a result is applied once. */
   number: number;
   applied: number;

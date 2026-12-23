@@ -9,7 +9,7 @@ function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string,
   return {
     base: 'base', started: 0, deadline: 48 * HOUR, stage: 'build',
     prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false, files: [] })), status: 'building' as const, failed_checks: 0, checks_open: '', advised: false, app_started: false })),
-    review_rounds: LIMITS.reviewRounds, loops: {}, todo: [], step: null, number: 0, applied: 0, job: null,
+    review_rounds: LIMITS.reviewRounds, loops: {}, todo: [], step: null, advice: null, number: 0, applied: 0, job: null,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, units: of, status: 'pending' as const, observed: '', test: '' })),
     requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, replayed: false, stale: [], pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
     red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unpushed: [], unreviewed: [],
@@ -89,9 +89,14 @@ function drive(j: Journal, over: Partial<World> = {}, most = 400) {
       const results = [];
       for (const pr of step.prs ?? []) {
         const passed = world.checks(step, j);
-        const advice = passed && !j.prs[pr]?.advised && world.advice() ? 'x/advice.log' : '';
-        results.push({ pr, passed, app_started: true, log: 'x/check.log', advice });
-        if (advice || (!passed && !j.prs[pr]?.checks_open)) break;
+        results.push({ pr, passed, app_started: true, log: 'x/check.log', advised: false, advice: '' });
+        if (!passed && !j.prs[pr]?.checks_open) break;
+      }
+      if (results.every(r => r.passed || j.prs[r.pr]?.checks_open)) {
+        for (const r of results.filter(r => r.passed && !j.prs[r.pr]?.advised)) {
+          Object.assign(r, { advised: true, advice: world.advice() ? 'x/advice.log' : '' });
+          if (r.advice) break;
+        }
       }
       applyChecks(j, step, results);
     }
@@ -411,6 +416,24 @@ describe('the pause', () => {
     const { j } = drive(journal([['U1', 'U2', 'U3', 'U4']]), { hoursPerStep: 20, goOn: false });
     expect(j.outcome).toBe('stopped');
   });
+});
+
+test('a fix made on advice is checked as a whole: what it broke in any pull request takes all of it back', () => {
+  const j = journal([['U1'], ['U2']], []);
+  j.step = { kind: 'advice', attempt: 1, consulted: false, note: '', pr: 1, log: 'x/advice.log', before: { b1: '1', b2: '2' } };
+  Object.assign(j.prs[0] as object, { status: 'done', advised: true });
+  Object.assign(j.prs[1] as object, { status: 'checking', advised: true });
+  for (const unit of j.prs.flatMap(pr => pr.units)) unit.done = true;
+  applyAuthor(j, j.step, said(), facts({ touched: [0], moved: [0, 1], files: ['a.ts'] }));
+  const check = nextStep(j, 0);
+  expect(check).toMatchObject({ kind: 'check', prs: [0, 1] });
+  const result = (pr: number, passed: boolean) => ({ pr, passed, app_started: false, log: 'x/check.log', advised: false, advice: '' });
+  const applied = applyChecks(j, check, [result(0, true), result(1, false)]);
+  expect(applied).toMatchObject({ undo: 'all', remarks: [{ scope: 'slice-2' }] });
+  expect(j).toMatchObject({ advice: null, step: null, prs: [{ failed_checks: 0 }, { failed_checks: 0, checks_open: '' }] });
+  // The same failure without such a fix is the pull request's own.
+  expect(applyChecks(j, check, [result(0, true), result(1, false)])).toEqual({ remarks: [] });
+  expect(j.prs[1]?.failed_checks).toBe(1);
 });
 
 test('whatever the agents answer, a run ends', () => {
