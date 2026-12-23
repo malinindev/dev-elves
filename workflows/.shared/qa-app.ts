@@ -33,8 +33,8 @@ export const SCENARIO_FILES = 'qa/scenario-files.json';
 export const RUNTIME_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime');
 /**
  * The process groups of the apps the last start in this checkout began, a line `<pid> <start
- * time>` each. In the checkout, hidden from git, and not in the run's artifacts: a cancelled run
- * leaves its apps running, and the next start in the checkout, of any run, stops them first.
+ * time>` each. In the checkout, hidden from git, and not in the run's artifacts: the next start in
+ * the checkout, of any run, stops first what an earlier one left running.
  */
 const APPS_RECORD_DIR = () => join(process.cwd(), '.ew-qa-apps');
 const PIDS_FILE = () => join(APPS_RECORD_DIR(), 'app.pids');
@@ -101,13 +101,18 @@ function freePort(): Promise<number> {
   });
 }
 
+/**
+ * Runs a command that ends with the run, whose process ($1, Archon's) is the parent of every script
+ * step: Archon leaves what a step started running, so a cancelled run's apps would hold their
+ * ports. The watcher is in the app's process group, which a stop ends as a whole.
+ */
+const END_WITH_RUN = '(while kill -0 "$1" 2>/dev/null; do sleep 2; done; kill -TERM 0) & shift; exec "$@"';
+
 async function startApp(app: App, port: number, guard: string, deadline: number, redact: (text: string) => string): Promise<{ url: string } | { error: string }> {
   const url = `http://localhost:${port}`;
   const logFile = join(RUNTIME_DIR(), `app-${app.name}.log`);
   const log = openSync(logFile, 'a');
-  // Archon does not end processes a finished node left behind, so each app ends itself after two
-  // hours even when the run is cancelled before the stop.
-  const child = spawn(guard, ['--kill-after=30s', '2h', 'bash', '-c', app.start], {
+  const child = spawn('bash', ['-c', END_WITH_RUN, 'bash', String(process.ppid), guard, '--kill-after=30s', '2h', 'bash', '-c', app.start], {
     detached: true,
     stdio: ['ignore', log, log],
     env: { ...process.env, PORT: String(port) },

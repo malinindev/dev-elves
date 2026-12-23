@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { stopApp, writeTestProject } from '../workflows/.shared/qa-app.ts';
@@ -339,6 +339,25 @@ describe('blind QA start', () => {
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).not.toContain('.ew-qa-apps');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts: next.artifacts, cwd: dir });
     expect(spawnSync('curl', ['-s', `http://localhost:${fixed}/`]).status).not.toBe(0);
+  }, 60_000);
+  test("a run that is cancelled takes its apps with it, so another checkout's start finds their ports free", async () => {
+    const dir = scratch();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
+    // As under Archon: the run's process starts a step, the step starts the app and ends.
+    const step = join(dir, 'step.ts');
+    const settings = { apps: '', command: `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`, ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' };
+    writeFileSync(step, `import { startApps } from '${PACK}/.shared/qa-app.ts';\nconst started = await startApps(${JSON.stringify(settings)}, Date.now() + 30_000);\nconsole.log('apps' in started ? started.apps[0]?.url : started.error);\n`);
+    const run = spawn('bash', ['-c', 'bun "$1"; sleep 60', 'bash', step], { cwd: dir, env: { ...process.env, ARTIFACTS_DIR: join(dir, 'artifacts') }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const url = await new Promise<string>(resolve => run.stdout.once('data', chunk => resolve(String(chunk).trim())));
+    const answers = () => fetch(url).then(() => true, () => false);
+    // Longer than the watcher's two seconds: a finished step does not end the app.
+    await Bun.sleep(3000);
+    expect(await answers()).toBe(true);
+    run.kill('SIGKILL');
+    const until = Date.now() + 10_000;
+    while ((await answers()) && Date.now() < until) await Bun.sleep(200);
+    expect(await answers()).toBe(false);
   }, 60_000);
   test('an app whose command fails is said at once, with its log', () => {
     const started = Date.now();

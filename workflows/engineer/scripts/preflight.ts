@@ -8,7 +8,7 @@
 // lean on a key 0.12.0 retired.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
@@ -43,7 +43,7 @@ const json = <T>(text: string, fallback: T): T => {
   }
 };
 
-/** A check command run for TRIAL_MS at most: '' when it passed or was still running, else its output. */
+/** A check command run for TRIAL_MS at most: '' when it passed or was still running, else all its output. */
 function trial(command: string): Promise<string> {
   return new Promise(resolve => {
     const child = spawn('bash', ['-c', command], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -64,7 +64,7 @@ function trial(command: string): Promise<string> {
     });
     child.on('close', code => {
       clearTimeout(timer);
-      resolve(code === 0 ? '' : tail(out) || `exit ${code}`);
+      resolve(code === 0 ? '' : out.trim() || `exit ${code}`);
     });
   });
 }
@@ -214,10 +214,18 @@ export function retiredKeyProblems(): string[] {
   );
 }
 
-/** The check commands that fail, each with its output. */
+/** The check commands that fail, each with the end of its output and the file that has all of it. */
 export async function failingChecks(commands: string[]): Promise<string[]> {
   const results = await Promise.all(commands.map(trial));
-  return commands.flatMap((command, index) => (results[index] ? [`This command fails on the commit the run starts from: \`${command}\`:\n${results[index]}\nFix it, or the command, in the pack's settings (/setup-repo).`] : []));
+  const logs = join(process.env.ARTIFACTS_DIR ?? '', 'checks');
+  return commands.flatMap((command, index) => {
+    const out = results[index];
+    if (!out) return [];
+    const log = join(logs, `start-${index + 1}.log`);
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(log, `${out}\n`);
+    return [`This command fails on the commit the run starts from: \`${command}\`:\n${tail(out)}\nAll its output: ${log}\nFix it, or the command, in the pack's settings (/setup-repo).`];
+  });
 }
 
 /** The servers of required_mcp, each with a request that only reads: `<server>: <request>`, one per line. */
