@@ -95,7 +95,7 @@ Bun.serve({ port: Number(process.env.PORT), fetch: request => {
       mkdirSync(join(qa, 'tests'), { recursive: true });
       writeJson(join(artifacts, 'qa-runtime', 'apps.json'), [{ name: 'notes', url, ready: '/' }]);
       writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: notes\n  paths: [app.ts]\n  start: ${process.execPath} ${app}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' });
-      writeTestProject([{ name: 'notes', url }], false, '', String(real));
+      writeTestProject([{ name: 'notes', url }], false, String(real));
       const spec = (body: string) => `import { test, expect } from 'ew-qa';\ntest('t', async ({ page }) => {\n${body}\n});\n`;
       planLanes(onDesktop('AE1', 'AE2'), 1, qa);
       writeFileSync(join(qa, 'tests', 'AE2.spec.ts'), spec("  await page.goto('/crash');\n  await expect(page.getByText('Board')).toBeVisible({ timeout: 2000 });"));

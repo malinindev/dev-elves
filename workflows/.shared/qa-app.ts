@@ -212,6 +212,29 @@ export function redactor(login: string): (text: string) => string {
   return text => values.reduce((out, value) => out.replaceAll(value, '[secret]'), text);
 }
 
+/** Writes the sign-in test of the settings as they are now, with its own config: a run may go on with other ones. */
+function writeSignIn(loginTest: string, dir: string) {
+  writeFileSync(join(dir, 'sign-in.config.mjs'), `import config from './playwright.config.mjs';
+export default {
+  ...config,
+  testDir: '.',
+  testMatch: /sign-in\\.spec\\.ts$/,
+  reporter: 'line',
+  use: { ...config.use, storageState: undefined, video: 'off' },
+  projects: [config.projects[0]],
+};
+`);
+  writeFileSync(join(dir, 'sign-in.spec.ts'), `import { test, expect } from 'playwright/test';
+
+test('sign in', async ({ page }) => {
+  await (async () => {
+${loginTest.trim().split('\n').map(line => `    ${line}`).join('\n')}
+  })();
+  await page.context().storageState({ path: process.env.EW_QA_AUTH, indexedDB: true });
+});
+`);
+}
+
 /** The private folder of the saved sign-in: in the system's temporary folder, only this user can read it. */
 const PRIVATE_DIR_FILE = () => join(RUNTIME_DIR(), 'private-dir');
 const PRIVATE_PREFIX = 'ew-qa-';
@@ -231,6 +254,7 @@ export function signIn(login: string, users: string, project = QA_DIR()): { lane
   if (typeof accounts === 'string') return { lanes: [], error: accounts };
   const none = { auth: '', second: '' };
   if (!login.trim()) return { lanes: Array.from({ length: laneCount(login, accounts) }, () => none), error: '' };
+  writeSignIn(login, project);
   removePrivate();
   const dir = mkdtempSync(join(tmpdir(), PRIVATE_PREFIX));
   mkdirSync(RUNTIME_DIR(), { recursive: true });
@@ -463,11 +487,11 @@ export const test = base.extend({
 /**
  * Writes the Playwright project of the recorded tests into `qa/`: the config (a `desktop`
  * project, and a `mobile` one for tests under `tests/mobile/`), the seed test the tester's pages
- * start from, the sign-in test with its own config (run by `signIn` alone), and links to the
+ * start from, and links to the
  * Playwright package the tests import. Every test starts from the session `signIn` saved
  * (EW_QA_AUTH); video and the output folder come from the environment of each run.
  */
-export function writeTestProject(apps: Running[], mobile: boolean, loginTest: string, playwright: string, secondUser = false, dir = QA_DIR()) {
+export function writeTestProject(apps: Running[], mobile: boolean, playwright: string, secondUser = false, dir = QA_DIR()) {
   mkdirSync(join(dir, 'tests', 'mobile'), { recursive: true });
   mkdirSync(join(dir, 'node_modules'), { recursive: true });
   for (const name of ['playwright', 'playwright-core']) {
@@ -515,26 +539,6 @@ test('seed', async ({ page }) => {
   writeFileSync(join(dir, 'tests', 'seed.spec.ts'), seed(''));
   writeFileSync(join(dir, 'tests', 'seed-slow-network.spec.ts'), seed('test.use({ slowNetwork: true });\n'));
   if (secondUser) writeFileSync(join(dir, 'tests', 'seed-second-user.spec.ts'), seed('test.use({ storageState: process.env.EW_QA_AUTH_SECOND });\n'));
-  if (!loginTest.trim()) return;
-  writeFileSync(join(dir, 'sign-in.config.mjs'), `import config from './playwright.config.mjs';
-export default {
-  ...config,
-  testDir: '.',
-  testMatch: /sign-in\\.spec\\.ts$/,
-  reporter: 'line',
-  use: { ...config.use, storageState: undefined, video: 'off' },
-  projects: [config.projects[0]],
-};
-`);
-  writeFileSync(join(dir, 'sign-in.spec.ts'), `import { test, expect } from 'playwright/test';
-
-test('sign in', async ({ page }) => {
-  await (async () => {
-${loginTest.trim().split('\n').map(line => `    ${line}`).join('\n')}
-  })();
-  await page.context().storageState({ path: process.env.EW_QA_AUTH, indexedDB: true });
-});
-`);
 }
 
 /**

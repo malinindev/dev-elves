@@ -95,7 +95,7 @@ console.log(server.port);
     const artifacts = process.env.ARTIFACTS_DIR;
     process.env.ARTIFACTS_DIR = dir;
     try {
-      writeTestProject([{ name: 'app', url: `http://localhost:${port}` }], false, login, String(real), true);
+      writeTestProject([{ name: 'app', url: `http://localhost:${port}` }], false, String(real), true);
       const { error, lanes: [sessions] } = signIn(login, 'ann, bob');
       expect(error).toBe('');
       const timed = (slow: boolean) => `import { test, expect } from 'ew-qa';
@@ -244,7 +244,7 @@ describe("the tester's browser tool has a limit per call", () => {
     const artifacts = process.env.ARTIFACTS_DIR;
     process.env.ARTIFACTS_DIR = dir;
     try {
-      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
+      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, String(real));
       const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), join(dir, 'errors.jsonl'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
       await client.open();
       expect((await client.call('generator_setup_page', { plan: 'Save.' })).error).toBe(false);
@@ -266,7 +266,7 @@ describe("the tester's browser tool has a limit per call", () => {
     const artifacts = process.env.ARTIFACTS_DIR;
     process.env.ARTIFACTS_DIR = dir;
     try {
-      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
+      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, String(real));
       const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), join(dir, 'errors.jsonl'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
       await client.open();
       const listed = await client.list();
@@ -291,7 +291,7 @@ describe("the tester's browser tool has a limit per call", () => {
     const artifacts = process.env.ARTIFACTS_DIR;
     process.env.ARTIFACTS_DIR = dir;
     try {
-      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, '', String(real));
+      writeTestProject([{ name: 'app', url: `http://localhost:${app.port}` }], false, String(real));
       const client = mcpClient([process.execPath, guard, '300000', join(dir, 'qa'), join(dir, 'errors.jsonl'), 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(dir, 'qa'), 'node', join(String(real), 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs'], dir);
       await client.open();
       await client.call('generator_setup_page', { plan: 'Download.' });

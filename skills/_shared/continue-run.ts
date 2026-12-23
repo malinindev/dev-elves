@@ -113,9 +113,12 @@ if (existsSync(join(repository, settings)) && !git('ls-files', settings)) {
   mkdirSync(dirname(join(checkout, settings)), { recursive: true });
   copyFileSync(join(repository, settings), join(checkout, settings));
 }
-const { item } = JSON.parse(run('archon', ['workflow', 'runs', '--item-of', from.id, '--json'], repository)) as { item?: { key?: string } | null };
+// Archon answers with exit 1 for a run on no item.
+const { item } = JSON.parse(spawnSync('archon', ['workflow', 'runs', '--item-of', from.id, '--json'], { cwd: repository, encoding: 'utf8' }).stdout || '{}') as { item?: { key?: string } | null };
+// The last one's: a setting changed for a run that was then refused still counts.
+const { metadata } = runs.at(-1) as Run;
 const given = flags.flatMap((flag, at) => (flags[at - 1] === '--input' || flags[at - 1] === '--input-file' ? [flag.split('=')[0]] : []));
-const inputs = (from.metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => !given.includes(name)).flatMap(name => ['--input', `${name}=${from.metadata?.inputs?.[name] ?? ''}`]);
+const inputs = (metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => !given.includes(name)).flatMap(name => ['--input', `${name}=${metadata?.inputs?.[name] ?? ''}`]);
 // From a checkout of the pack (`--workflow-source`) its workflows have no publisher in their names.
 const workflow = flags.includes('--workflow-source') ? 'engineer' : 'malinindev/engineering-workflows:engineer';
 const key = item?.key ? ['--item', item.key] : [];

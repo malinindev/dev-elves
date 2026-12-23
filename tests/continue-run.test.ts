@@ -25,10 +25,10 @@ function runsOf(runs: Record<string, { status?: string; from?: string; files?: s
       leave_behind: { worktree, worktreeLive: true, branch: 'archon/task', adopted_by: names.filter(name => runs[name]?.from === id) }, metadata: { inputs: { task: 'x' } }, ...more,
     }];
   })));
-  return (id: string) => {
-    const done = spawnSync('bun', [CONTINUE, id], { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FAKE_RUNS: file } });
+  return (id: string, ...more: string[]) => {
+    const done = spawnSync('bun', [CONTINUE, id, ...more], { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FAKE_RUNS: file } });
     const flags = done.status === 0 ? (JSON.parse(readFileSync(`${file}.started`, 'utf8')) as string[]) : [];
-    return { said: done.stderr, adopted: flags[flags.indexOf('--adopt') + 1], status: JSON.parse(readFileSync(file, 'utf8'))[id].status as string };
+    return { flags: flags.join(' '), said: done.stderr, adopted: flags[flags.indexOf('--adopt') + 1], status: JSON.parse(readFileSync(file, 'utf8'))[id].status as string };
   };
 }
 
@@ -60,6 +60,12 @@ describe('the run it goes on from', () => {
   test('is the newest that has the work, whichever of them is named', () => {
     const go = runsOf({ a: {}, refused: { from: 'a', files: [] }, cut: { from: 'a', files: ['doc.md'] }, c: { from: 'a' }, last: { from: 'c', files: [] } });
     for (const id of ['a', 'refused', 'cut', 'c', 'last']) expect(go(id).adopted).toBe('c');
+  });
+  test('gives its inputs unless a later one, refused before it began, was started with others', () => {
+    const more = { metadata: { inputs: { task: 'x', final_checks: 'npm test', stack: 'auto' }, dispatch: { supplied_inputs: ['task', 'final_checks'] } } };
+    const go = runsOf({ a: {}, refused: { from: 'a', files: [], more } });
+    expect(go('refused').flags).toContain('--item PDF-7 --adopt a --input task=x --input final_checks=npm test --detach');
+    expect(go('refused', '--input', 'final_checks=y').flags).toContain('--adopt a --input task=x --input final_checks=y --detach');
   });
   test('is none while another run goes on with the work, also when a refused one is named', () => {
     const go = runsOf({ a: {}, refused: { from: 'a', files: [] }, c: { from: 'a', status: 'running' } });

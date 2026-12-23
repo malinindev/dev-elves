@@ -72,7 +72,7 @@ async function start() {
   );
   if ('problem' in started) return fail(started.problem, started.error);
   const second = Boolean(loginTest.trim()) && users[0]?.length === 2;
-  writeTestProject(started.apps, input('devices').includes('mobile'), loginTest, playwright, second);
+  writeTestProject(started.apps, input('devices').includes('mobile'), playwright, second);
   const signedIn = signIn(loginTest, input('users'));
   if (signedIn.error) {
     stopApp();
