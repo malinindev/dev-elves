@@ -76,8 +76,11 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   gate's check that is scoped to a diff and quick (see "Gates on the push"). The changed files are
   those of `git diff --name-only --diff-filter=d HEAD` and the untracked ones, passed NUL-separated
   (`-z` into `xargs -0 -r`); with none, skip the tool. A failing `git diff` must fail the command
-  (`set -o pipefail`), not run nothing. No tests: the author runs the tests of the files it
-  touched itself.
+  (`set -o pipefail`), not run nothing. It also runs on clean checkouts: on a finished pull request,
+  where it may read the last commit (`HEAD~1`), and before the run on the commit it starts from,
+  where the last commit is somebody else's, so there it must find no change and pass
+  (`git merge-base --is-ancestor HEAD origin/$BASE_BRANCH`). No tests: the author runs the tests of
+  the files it touched itself.
 - `final_checks`: the checks of a whole pull request, on its branch, once it is written and after
   every fix that touches it (never twice on the same code): what CI runs beyond the tests, scoped to what the change reaches (in a
   monorepo, the affected packages and those that depend on them, as CI does: for example

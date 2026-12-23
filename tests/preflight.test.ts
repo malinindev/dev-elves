@@ -47,6 +47,11 @@ describe('the preflight of a run', () => {
     expect(broken.output).toBeNull();
     expect(broken.stderr).toContain('This command fails on the commit the run starts from: `pnpm-that-does-not-exist lint`');
     expect(preflight('true', {}, { final_checks: 'final-that-does-not-exist' }).stderr).toContain('`final-that-does-not-exist`');
+    // The message has the end of the output, a file in the run's artifacts all of it.
+    const long = preflight('seq 1 40; exit 1').stderr;
+    expect(long).not.toContain('\n25\n');
+    expect(long).toContain(`All its output: ${join(preflight.dir, 'artifacts', 'checks', 'start-1.log')}`);
+    expect(readFileSync(join(preflight.dir, 'artifacts', 'checks', 'start-1.log'), 'utf8')).toStartWith('1\n2\n');
   });
 
   test('a key 0.12.0 retired refuses the run while its replacement is empty', () => {
