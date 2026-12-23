@@ -11,7 +11,7 @@ import { cleanUp, commitOf, currentBranch, git, keepUndone } from './git-stack.t
 import { branchesOf, type Journal } from './journal.ts';
 import { dropRemarks } from './remarks.ts';
 import { EARLIER_APPS } from './qa-app.ts';
-import type { Round } from './qa-lanes.ts';
+import { putBack, type Round } from './qa-lanes.ts';
 import { removeCopy, reviewState, stopReview } from './review-job.ts';
 
 // Not taken over: Archon's own files, the reviewers' checkout, what the browser and the apps left,
@@ -101,6 +101,7 @@ export function takeOver(from: string, to: string, spec: string, now: number): {
   }
   restoreHead(from, to, before);
   reopenQa(from, to, before);
+  putBack(join(to, 'qa'));
   const journal = JSON.parse(readFileSync(join(to, 'journal.json'), 'utf8')) as Journal;
   // Said at the end of the earlier run, and said again at the end of this one if it still holds.
   dropRemarks(leftovers(journal));

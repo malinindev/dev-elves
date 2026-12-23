@@ -227,6 +227,16 @@ const withStop = (seen: Omit<Result, 'lane'>, lane: number, why: string): Result
 /** Whether the lane has a group picked and not yet recorded. */
 export const groupInHand = (lane: number, dir = QA_DIR()) => read<{ checks: Check[] }>(join(laneDir(lane, dir), 'current.json'), { checks: [] }).checks.length > 0;
 
+/** Puts every lane's group in hand back at the head of its queue: the run it was picked in is over, and its session does not count. */
+export function putBack(dir = QA_DIR()) {
+  for (let lane = 1; lane <= MAX_LANES; lane += 1) {
+    if (!groupInHand(lane, dir)) continue;
+    const [queue, current] = ['queue.json', 'current.json'].map(name => join(laneDir(lane, dir), name)) as [string, string];
+    write(queue, [...read<{ checks: Check[] }>(current, { checks: [] }).checks, ...read<Check[]>(queue, [])]);
+    write(current, { checks: [], started: 0 });
+  }
+}
+
 /** Whether the lane's accounts (written by start) include a second user. */
 export function hasSecondUser(lane: number, dir = QA_DIR()): boolean {
   return read<string[]>(join(laneDir(lane, dir), 'accounts.json'), []).length === 2;
