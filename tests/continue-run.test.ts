@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { CONTINUE, FAKE_ARCHON, scratch, writeJson } from './helpers.ts';
 
 /** Runs by name in the order they started: its status, the run it adopted, the files it has. */
-function runsOf(runs: Record<string, { status?: string; from?: string; files?: string[]; more?: object }>) {
+function runsOf(runs: Record<string, { status?: string; from?: string; files?: string[]; more?: object }>, checkout = (dir: string) => dir) {
   const root = scratch();
   const [dir, file] = [join(root, 'checkout'), join(root, 'runs.json')];
   execFileSync('git', ['init', '-q', '-b', 'archon/task', dir]);
   execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
+  const worktree = checkout(dir);
   writeFileSync(join(root, 'archon'), FAKE_ARCHON, { mode: 0o755 });
   const names = Object.keys(runs);
   writeJson(file, Object.fromEntries(names.map((id, at) => {
@@ -20,7 +21,7 @@ function runsOf(runs: Record<string, { status?: string; from?: string; files?: s
     for (const name of files) writeFileSync(join(root, 'artifacts', 'runs', id, name), '[]');
     return [id, {
       id, status, started_at: `2026-12-23T0${at}:00:00Z`, workflow_name: 'engineer', output_root: root, adopted_from_run_id: from,
-      leave_behind: { worktree: dir, worktreeLive: true, branch: 'archon/task', adopted_by: names.filter(name => runs[name]?.from === id) }, metadata: { inputs: { task: 'x' } }, ...more,
+      leave_behind: { worktree, worktreeLive: true, branch: 'archon/task', adopted_by: names.filter(name => runs[name]?.from === id) }, metadata: { inputs: { task: 'x' } }, ...more,
     }];
   })));
   return (id: string) => {
@@ -29,6 +30,30 @@ function runsOf(runs: Record<string, { status?: string; from?: string; files?: s
     return { said: done.stderr, adopted: flags[flags.indexOf('--adopt') + 1], status: JSON.parse(readFileSync(file, 'utf8'))[id].status as string };
   };
 }
+
+test('settings git does not track are read anew from the main checkout; tracked ones stay', () => {
+  const file = '.archon/packs/malinindev.engineering-workflows.yaml';
+  for (const tracked of [false, true]) {
+    let there = '';
+    const go = runsOf({ a: {} }, dir => {
+      const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: dir });
+      mkdirSync(join(dir, '.archon', 'packs'), { recursive: true });
+      writeFileSync(join(dir, file), 'old');
+      if (tracked) git('add', file), git('commit', '-qm', 'settings');
+      git('checkout', '-q', '-b', 'main');
+      there = join(dir, '..', 'worktree');
+      git('worktree', 'add', '-q', there, 'archon/task');
+      if (!tracked) {
+        mkdirSync(join(there, '.archon', 'packs'), { recursive: true });
+        writeFileSync(join(there, file), 'old');
+      }
+      writeFileSync(join(dir, file), 'new');
+      return there;
+    });
+    expect(go('a').adopted).toBe('a');
+    expect(readFileSync(join(there, file), 'utf8')).toBe(tracked ? 'old' : 'new');
+  }
+});
 
 describe('the run it goes on from', () => {
   test('is the newest that has the work, whichever of them is named', () => {

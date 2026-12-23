@@ -11,7 +11,7 @@
 // touching a file of the checkout, and starts the new run with the inputs of the earlier one.
 // It never calls `archon workflow abandon`, which deletes the checkout with all not committed.
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 type Run = {
@@ -101,6 +101,13 @@ if (current() !== branch) {
 }
 
 const repository = dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
+// Archon reads the settings from the checkout, whose copy is as old as the run. One git tracks is a
+// part of the change's branches and stays; `--input` sets a setting then.
+const settings = join('.archon', 'packs', 'malinindev.engineering-workflows.yaml');
+if (existsSync(join(repository, settings)) && !git('ls-files', settings)) {
+  mkdirSync(dirname(join(checkout, settings)), { recursive: true });
+  copyFileSync(join(repository, settings), join(checkout, settings));
+}
 const { item } = JSON.parse(run('archon', ['workflow', 'runs', '--item-of', from.id, '--json'], repository)) as { item?: { key?: string } | null };
 const given = flags.flatMap((flag, at) => (flags[at - 1] === '--input' || flags[at - 1] === '--input-file' ? [flag.split('=')[0]] : []));
 const inputs = (from.metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => !given.includes(name)).flatMap(name => ['--input', `${name}=${from.metadata?.inputs?.[name] ?? ''}`]);

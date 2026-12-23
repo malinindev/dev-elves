@@ -135,8 +135,9 @@ the run's work by hand.
    `archon workflow resume` would go on with the old version. The script stops the run if it still
    works and starts a new one, on the same item, in the same checkout, with the plan, the code, the
    reviews and the results of the checks there are; the step that was cut off is done again. A plan
-   whose review had not ended is written again from its draft. A setting to change goes at the end,
-   as `--input <setting>=<value>`.
+   whose review had not ended is written again from its draft. Settings kept on this machine
+   only are read anew from `<repo>/.archon/packs/`; one that is committed is changed with
+   `--input <setting>=<value>` at the end.
 4. Take the new `runId` from the JSON it prints, say in one line that the run goes on in it, and
    follow it from section 4. When it says the checkout is gone, the run had published: go on in its
    pull requests.
