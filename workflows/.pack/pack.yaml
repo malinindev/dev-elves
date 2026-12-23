@@ -38,7 +38,7 @@ inputs:
     default: ""
     section: Checks
     description: >-
-      The quick checks the author runs before every commit, seconds to a minute: lint of the
+      The quick checks the author runs once before each commit, seconds to a minute: lint of the
       changed files, types of their package, and a gate's check that is quick and scoped to the
       diff. No tests: the author runs those of the files it touched. The run itself also runs them
       before final_checks. Empty: the author's own verification only.
@@ -203,9 +203,13 @@ inputs:
     default: "8"
     section: Limits
     description: >-
-      The most review rounds a revmux "fix until clean" loop gets: at most 8 for each pull request
-      and for each round of fixes after QA, and at most 5 for the plan. revmux's own rules usually
-      end a loop earlier.
+      The most review rounds a revmux "fix until clean" loop gets, for each pull request and for
+      each round of fixes after QA: at most 8. revmux's own rules usually end a loop earlier.
+  plan_review_rounds:
+    default: "5"
+    section: Limits
+    description: >-
+      The same for the plan: at most 5. One or two are enough for a small task.
   check_rounds:
     default: "2"
     section: Limits
@@ -259,6 +263,7 @@ bindings:
       stack: { input: stack }
       review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
+      plan_review_rounds: { input: plan_review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
@@ -295,6 +300,7 @@ bindings:
       stack: { input: stack }
       review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
+      plan_review_rounds: { input: plan_review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
@@ -333,6 +339,7 @@ bindings:
       stack: { input: stack }
       review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
+      plan_review_rounds: { input: plan_review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
@@ -371,6 +378,7 @@ bindings:
       stack: { input: stack }
       review_bots: { input: review_bots }
       review_rounds: { input: review_rounds }
+      plan_review_rounds: { input: plan_review_rounds }
       check_rounds: { input: check_rounds }
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }

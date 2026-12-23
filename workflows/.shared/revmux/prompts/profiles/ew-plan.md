@@ -41,12 +41,19 @@ and reviews its code, so a mistake those catch costs less there than here.
 - **critical** — the plan cannot work, breaks something users rely on, or loses data.
 - **major** — fixing it changes the plan's structure: a unit is missing, must be split or merged,
   or is in the wrong order; the delivery slices or an interface between units change; a
-  requirement or acceptance example is not covered or is wrong; a risk has no mitigation; or a
-  requirement or acceptance example has no check at all that would catch its failure.
+  requirement or acceptance example is not covered or is wrong; something that works today would
+  break and the plan does not see it; or a requirement or acceptance example has no check at all
+  that would catch its failure.
 - **minor** — a real gap with contained impact, including a code-level mistake the build's checks
   catch on the unit's first run: a wrong import, path or name, a handler on the wrong event, a
   missing test wrapper. So is how strong a planned test's assertions are: the build reviews the
   tests themselves.
+
+The task and the requirements set the plan's size. A point that asks for more than they do is
+**minor**, however useful, and its title starts with `Beyond the task:`: one more limit, a
+measurement, a safeguard or a case nobody asked for, a stricter proof of what already has a check.
+It is critical or major only when, without it, the plan does not do what was asked or breaks what
+works today.
 
 A point that needs a product or design decision the plan cannot make is a question, not a defect:
 report it as minor and say it is a question for the person. Wording, formatting and "consider

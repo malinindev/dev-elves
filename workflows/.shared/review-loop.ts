@@ -43,7 +43,7 @@ export const startLoop = (key: string, scope: string, goal: string): Loop => ({
   key, scope, goal, phase: 'review', round: 0, report: '', list: '', previous: '', profile: 'comprehensive', last: false, failures: 0, outdated: false, restarts: 0, minors: [], outcome: '',
 });
 
-/** The review_rounds setting, within the most a loop may have. */
+/** The review_rounds or plan_review_rounds setting, within the most a loop may have. */
 export const roundsCap = (setting: string, most: number) => Math.min(Number(setting) || most, most);
 
 const findings = (list: string): Finding[] => (list && existsSync(list) ? (JSON.parse(readFileSync(list, 'utf8')) as Finding[]) : []);
