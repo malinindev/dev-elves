@@ -124,6 +124,8 @@ export type Journal = {
   stopped: boolean;
   /** The next step's author did not write what is there: the run goes on from an earlier one. */
   new_author: boolean;
+  /** Needed MCP servers that did not answer while a step waited for them: the next steps wait no more. */
+  mcp_down: string[];
   /** Pull requests published, bottom first: all, or those ready when a person stopped the run. */
   publish_count: number;
   outcome: '' | 'published' | 'not-published' | 'stopped';

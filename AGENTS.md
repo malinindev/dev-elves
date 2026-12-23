@@ -35,6 +35,10 @@ when behaviour changes.
   and results. So the files of a run are read by later versions: a new field of the journal gets
   its default in `START` (`engineer-deliver/scripts/init.ts`), a renamed or moved file is read under
   its old name too, and a file that only one run may use goes on the list take-over leaves behind.
+- An MCP server is never the reason a run fails: every server of an agent step is behind
+  `workflows/.shared/mcp-bridge.ts`, which always connects. Only one the bridge cannot serve (a sign-in
+  with OAuth, which Claude Code keeps, or the `sse` transport) is declared to Archon directly, and
+  only while Claude Code connects to it.
 - An agent reports what it did; what passed is what a check says. A result is proof for the commit
   it was got on: after a later change, check again what the change touched, and only that.
 - A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing

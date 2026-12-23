@@ -8,7 +8,7 @@ describe('plan result', () => {
   const twoUnits: Unit[] = [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U2', title: 'b', depends_on: ['U1'] }];
   const scenario = (over: object = {}) => ({ id: 'AE1', criterion: 'R1', main: true, title: 'shows two decimals', devices: ['desktop'], units: ['U1'], steps: 'Enter 100, 10, 3. See 36.67.', ...over });
   const slice = (name: string, units: string[], over: object = {}) => ({ name, title: `Adds ${name}`, branch: `feature/${name}`, units, ...over });
-  const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, slices, requirements: ['R1', 'R2', 'R1'] });
+  const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, slices, requirements: ['R1', 'R2', 'R1'], mcp: ['figma', 'figma'] });
   function run(stack: string, extracted: unknown = plan(), planned: object = { status: 'planned', reason: '' }) {
     const artifacts = join(scratch(), 'artifacts');
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
@@ -24,6 +24,8 @@ describe('plan result', () => {
     expect(JSON.parse(read('plan/slices.json'))).toEqual([{ name: 'totals', title: 'Adds totals', branch: 'feature/totals', units: [{ id: 'U1', title: 'a' }, { id: 'U2', title: 'b' }] }]);
     // Each of them gets a verdict once the code is written.
     expect(JSON.parse(read('plan/requirements.json'))).toEqual(['R1', 'R2']);
+    // Those the author's steps wait for.
+    expect(JSON.parse(read('plan/mcp.json'))).toEqual(['figma']);
     expect(read('plan/approved-doc.md')).toBe('# plan');
     expect(read('qa/scenarios.md')).toBe('## AE1: shows two decimals\n\nEnter 100, 10, 3. See 36.67.\n');
   });

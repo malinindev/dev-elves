@@ -1,15 +1,17 @@
 // The plan stage's result, and the execution data later stages read from disk: the pull requests
-// with their branches and units (plan/slices.json), the IDs of the requirements, and the frozen acceptance scenarios blind QA
+// with their branches and units (plan/slices.json), the IDs of the requirements, the MCP servers it
+// cannot do without, and the frozen acceptance scenarios blind QA
 // checks. What the plan's review left open is a remark already (review-decide.ts).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
+import { PLANNED_MCP } from '../../.shared/mcp.ts';
 import { SCENARIO_FILES } from '../../.shared/qa-app.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
 type Scenario = { id: string; criterion: string; main: boolean; title: string; devices: string[]; units: string[]; steps: string; files?: { name: string; content: string }[] };
 type Slice = { name: string; title: string; branch: string; units: string[] };
-type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[]; requirements: string[] };
+type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[]; requirements: string[]; mcp: string[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const planned = JSON.parse(input('planned')) as { status: string; reason: string };
@@ -61,6 +63,7 @@ function approved(plan: Extracted) {
   mkdirSync(join(artifacts, 'qa'), { recursive: true });
   write('plan/slices.json', JSON.stringify(prs.map(pr => ({ ...pr, units: pr.units.map(id => ({ id, title: title(id) })) })), null, 2));
   write('plan/requirements.json', JSON.stringify([...new Set(plan.requirements)]));
+  write(PLANNED_MCP, JSON.stringify([...new Set(plan.mcp)]));
   write('qa/scenarios.md', plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
   // Per scenario: the criterion it proves, whether its video is the criterion's, the units it exercises.
   write('qa/scenarios.json', JSON.stringify(plan.scenarios.map(({ id, criterion, main, title, devices, units }) => ({ id, criterion, main, title, devices, units })), null, 2));

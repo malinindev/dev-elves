@@ -91,6 +91,11 @@ requirements and its Key Decisions: treat every Key Decision as
      request and its branch, both named by the repository's rules and history. The title is in
      $INPUTS.title_language (empty: the language of the titles in the history). Both carry the task
      key when there is one: `$INPUTS.task_key`
+   - An `MCP servers` section: the servers without which the change cannot be finished, each with
+     what it is needed for, by the short name its tools carry: `figma` for a screen built from its
+     design, `amplitude` for new analytics events. Most changes need none: then write `none`. One
+     that only helps, such as library documentation, is not needed. The run waits for a needed
+     server that does not answer, and goes on without any other.
    - The Verification Contract names the project's commit checks, which run before every commit
      (empty: the tests the unit changed): `$INPUTS.commit_checks`
 4. Return `status: planned`, `needs-spec` as rule 0 says, or `blocked` with `reason` only when no

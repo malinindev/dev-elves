@@ -13,7 +13,7 @@ function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, units: of, status: 'pending' as const, observed: '', test: '' })),
     requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, replayed: false, stale: [], pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
     red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unpushed: [], unreviewed: [],
-    stopped: false, new_author: false, publish_count: units.length, outcome: '', reason: '',
+    stopped: false, new_author: false, mcp_down: [], publish_count: units.length, outcome: '', reason: '',
   };
 }
 const said = (over: Partial<AuthorResult> = {}): AuthorResult => ({ status: 'done', summary: 'did it', stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [], ...over });
@@ -433,4 +433,4 @@ test('whatever the agents answer, a run ends', () => {
   console.log(`longest random run: ${longest} steps`);
   // The loop group's max_iterations stays above this.
   expect(longest).toBeLessThan(1000);
-});
+}, 30_000);

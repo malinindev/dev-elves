@@ -42,6 +42,8 @@ nodes:
     display: { label: "Start" }
     script: start
     runtime: bun
+    # A needed MCP server is waited for up to 10 minutes; Archon ends a script after 5 by default.
+    timeout: 1800000
     output_format:
       type: object
       additionalProperties: false

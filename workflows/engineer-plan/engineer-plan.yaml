@@ -197,7 +197,8 @@ nodes:
               units: { type: array, items: { type: string } }
             required: [name, title, branch, units]
         requirements: { type: array, items: { type: string } }
-      required: [units, scenarios, slices, requirements]
+        mcp: { type: array, items: { type: string } }
+      required: [units, scenarios, slices, requirements, mcp]
 
   - id: result
     display: { label: "Result" }

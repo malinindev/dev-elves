@@ -1,10 +1,12 @@
 // Chooses the next step (.shared/flow.ts holds the rules) and gets the checkout ready for it: takes
 // a finished background review, starts the next one, makes the branch of a pull request that
-// starts, and writes down the step before it runs. A step the run was cut off in is given again.
+// starts, waits for the MCP servers the plan needs, and writes down the step before it runs. A step
+// the run was cut off in is given again.
 import { emit, input } from 'archon:script';
 import { answer, applyReview, type Leave, lookFirst, needsLook, nextStep, reviewToStart } from '../../.shared/flow.ts';
 import { cleanUp, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
+import { awaitPlanned } from '../../.shared/mcp.ts';
 import { addRemarks } from '../../.shared/remarks.ts';
 import { reviewState, startReview, stopReview } from '../../.shared/review-job.ts';
 import { roundGoal } from '../../.shared/review-loop.ts';
@@ -70,7 +72,12 @@ const interrupted = Boolean(journal.step) && journal.number > journal.applied;
 let step = nextStep(journal, Date.now());
 if (needsLook(journal, step)) step = lookFirst(step);
 const author = AUTHOR.includes(step.kind);
-if (author) prepare(journal, step);
+if (author) {
+  prepare(journal, step);
+  const down = await awaitPlanned(journal.mcp_down);
+  journal.mcp_down = [...new Set([...journal.mcp_down, ...down])];
+  if (down.length) console.error(`Warning, not an error: the plan needs these MCP servers, and they do not answer: ${down.join(', ')}. The author goes on and tries them again.`);
+}
 // After all that may fail: a review that runs is always written down.
 startDueReview(journal);
 if (step.stuck) step.stuck.before ??= refsOf(branchesOf(journal));

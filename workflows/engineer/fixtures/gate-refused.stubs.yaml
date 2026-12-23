@@ -7,7 +7,7 @@ round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/find
 decide: { fix: false, done: true }
 revised: { done: true }
 plan__review-ended: { failed: false }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1] }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
 plan__on-plan-approved: { status: skipped }
 deliver__init: { started: true }
