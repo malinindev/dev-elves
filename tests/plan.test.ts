@@ -143,6 +143,20 @@ describe("the plan's review loop", () => {
     failed.ended(died);
     expect(failed.handed()).toContain('### MAJOR g-2: ');
   });
+  test('a review that could not complete keeps what a failed fix left open, and brings back nothing that was fixed', () => {
+    const l = planLoop();
+    l.review([major]);
+    l.fix(null);
+    l.review([], false);
+    expect(l.handed()).toContain('### MAJOR g-1: ');
+    expect(l.remarks()).toContain('whole change: Plan review: [major] U3 reads a missing table (plan.md)');
+    const answered = planLoop();
+    answered.review([major]);
+    answered.fix(fixed);
+    answered.review([], false);
+    expect(answered.handed()).toBe('');
+    expect(answered.remarks()).toHaveLength(1);
+  });
   test('what goes beyond the task is a remark at once, and the loop goes on', () => {
     const l = planLoop();
     l.review([major]);

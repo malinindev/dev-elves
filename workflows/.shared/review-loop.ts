@@ -22,6 +22,8 @@ export type Loop = {
   previous: string;
   /** The findings list the last accepted fix answered. */
   answered?: string;
+  /** The findings list before a review that could not complete, when nobody had answered it. */
+  unanswered?: string;
   profile: 'comprehensive' | 'final';
   /** The next round is the last: it only confirms a fix of prose. */
   last: boolean;
@@ -61,7 +63,7 @@ export function endLoop(loop: Loop, outcome: string, why = ''): string[] {
   if (loop.phase === 'done') return [];
   loop.phase = 'done';
   loop.outcome = outcome;
-  const open = why ? findingLines(loop.list, gating) : [];
+  const open = why ? [loop.unanswered ?? '', loop.list].flatMap(list => findingLines(list, gating)) : [];
   return [...new Set([...(why ? [why] : []), ...open, ...loop.minors])];
 }
 
@@ -72,10 +74,11 @@ export const reopen = (loop: Loop) => void Object.assign(loop, { phase: 'review'
 export function afterReview(loop: Loop, reviewed: Reviewed | null, cap: number): string[] {
   if (!reviewed?.complete) {
     // The round itself was already retried once: a degraded review is no verdict either way.
-    loop.list = reviewed?.list || loop.list;
+    if (reviewed?.list) Object.assign(loop, { unanswered: loop.list === loop.answered ? '' : loop.list, list: reviewed.list });
     return endLoop(loop, `the review could not complete after ${loop.round} rounds`, `The code review (revmux) could not complete, so this code went on without a clean review. Its report: ${reviewed?.report || 'none'}`);
   }
   loop.round += 1;
+  loop.unanswered = '';
   loop.previous = loop.list;
   loop.report = reviewed.report;
   loop.list = reviewed.list;

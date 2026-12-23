@@ -780,6 +780,9 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     writeFileSync(join(again.artifacts, 'doc.md'), '# Spec');
     const third = start(again.artifacts, spec);
     expect(readFileSync(join(third.artifacts, 'draft.md'), 'utf8')).toBe('# Half a plan');
+    // The reviewers of the plan check it against the specification as it came.
+    expect(readFileSync(join(third.artifacts, 'specification.md'), 'utf8')).toBe('# Spec');
+    expect(existsSync(join(again.artifacts, 'specification.md'))).toBe(false);
     expect(readFileSync(join(third.artifacts, 'doc.md'), 'utf8')).toBe('# Spec');
     writeJson(join(from, 'build', 'state.json'), {});
     expect(start().stderr).toContain('before 0.13.0');
