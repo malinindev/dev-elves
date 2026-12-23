@@ -8,7 +8,7 @@ const HOUR = 3_600_000;
 function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string, string[]][] = [['AE1', ['U1']], ['AE2', ['U3']]]): Journal {
   return {
     base: 'base', started: 0, deadline: 48 * HOUR, stage: 'build',
-    prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false, files: [] })), status: 'building' as const, failed_checks: 0, checks_open: '', app_started: false })),
+    prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false, files: [] })), status: 'building' as const, failed_checks: 0, checks_open: '', advised: false, app_started: false })),
     review_rounds: LIMITS.reviewRounds, loops: {}, todo: [], step: null, number: 0, applied: 0, job: null,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, units: of, status: 'pending' as const, observed: '', test: '' })),
     requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, replayed: false, stale: [], pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
@@ -23,6 +23,8 @@ const round = (blocking = 0): Reviewed => ({ complete: true, clean: blocking ===
 type World = {
   author: (step: Step, j: Journal) => [AuthorResult | null, Facts];
   checks: (step: Step, j: Journal) => boolean;
+  /** Whether advisory_checks have something to say, in their one run. */
+  advice: () => boolean;
   review: (key: string, j: Journal) => Reviewed | null;
   decision: (step: Step) => 'continue' | 'stop' | null;
   qa: (key: string, j: Journal) => 'pass' | 'fail' | 'blocked';
@@ -40,7 +42,7 @@ type World = {
 };
 const calm: World = {
   author: step => [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'], touched: step.kind === 'fix-review' || step.kind === 'fix-checks' ? [step.pr ?? 0] : step.kind.startsWith('fix') ? [0] : [] })],
-  checks: () => true, review: () => round(), decision: () => 'continue', qa: () => 'pass', requirement: () => 'met', replay: () => true, watch: () => ({ red: [], comments: 0 }), goOn: true, newRun: () => false, reviewSteps: 1, hoursPerStep: 0,
+  checks: () => true, advice: () => false, review: () => round(), decision: () => 'continue', qa: () => 'pass', requirement: () => 'met', replay: () => true, watch: () => ({ red: [], comments: 0 }), goOn: true, newRun: () => false, reviewSteps: 1, hoursPerStep: 0,
 };
 /** Drives the rules as pick and record do, and returns the steps taken. */
 function drive(j: Journal, over: Partial<World> = {}, most = 400) {
@@ -82,7 +84,17 @@ function drive(j: Journal, over: Partial<World> = {}, most = 400) {
     else if (step.kind === 'wait-review') {
       reviewing = 0;
       j.step = null;
-    } else if (step.kind === 'check') applyChecks(j, step, (step.prs ?? []).map(pr => ({ pr, passed: world.checks(step, j), app_started: true, log: 'x/check.log' })));
+    } else if (step.kind === 'check') {
+      // As check.ts: it stops at the first pull request the author has to look at.
+      const results = [];
+      for (const pr of step.prs ?? []) {
+        const passed = world.checks(step, j);
+        const advice = passed && !j.prs[pr]?.advised && world.advice() ? 'x/advice.log' : '';
+        results.push({ pr, passed, app_started: true, log: 'x/check.log', advice });
+        if (advice || (!passed && !j.prs[pr]?.checks_open)) break;
+      }
+      applyChecks(j, step, results);
+    }
     else if (step.kind === 'consult') {
       const decision = world.decision(step);
       const { undo } = applyDecision(j, step, decision && { decision, guidance: 'g', spec_amendment: '' });
@@ -416,7 +428,7 @@ test('whatever the agents answer, a run ends', () => {
         const touched = units.map((_, at) => at).filter(() => chance(0.4));
         return [chance(bad * 0.3) ? null : said({ status: chance(bad * 0.4) ? (chance(0.5) ? 'stuck' : 'failed') : 'done', stop: chance(0.1), prose_only: chance(0.1), widened: chance(0.3), rerun: chance(0.5), not_ours: chance(0.1) ? [{ name: 'e2e', pr: 100 }] : [], unconfirmed: chance(0.2) ? [{ id: 'AE0', why: 'w' }, { id: 'R1', why: 'w' }] : [] }), facts({ touched, files: touched.map(at => `${at}.ts`), problem: chance(bad * 0.4) ? 'broken' : '' })];
       },
-      checks: () => !chance(bad), review: () => (chance(bad * 0.2) ? null : round(chance(bad) ? 1 : 0)), decision: () => (chance(0.1) ? null : chance(0.5) ? 'continue' : 'stop'),
+      checks: () => !chance(bad), advice: () => chance(bad), review: () => (chance(bad * 0.2) ? null : round(chance(bad) ? 1 : 0)), decision: () => (chance(0.1) ? null : chance(0.5) ? 'continue' : 'stop'),
       qa: () => (chance(bad) ? (chance(0.5) ? 'fail' : 'blocked') : 'pass'), requirement: () => (chance(0.1) ? null : chance(bad) ? 'not-met' : 'met'), replay: () => (chance(0.1) ? null : !chance(bad)), watch: () => ({ red: chance(bad) ? ['e2e'] : [], comments: chance(bad) ? 3 : 0 }),
       goOn: chance(0.7), reviewSteps: Math.floor(random() * 6), hoursPerStep: random() * 2, newRun: () => chance(0.03),
     }, 1200);

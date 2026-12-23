@@ -57,7 +57,8 @@ export type AuthorResult = {
   remarks: string[];
 };
 export type Decision = { decision: 'continue' | 'stop'; guidance: string; spec_amendment: string };
-export type CheckResult = { pr: number; passed: boolean; app_started: boolean; log: string };
+/** `advice`: the log of advisory_checks when it has something to say. */
+export type CheckResult = { pr: number; passed: boolean; app_started: boolean; log: string; advice: string };
 export type Validation = {
   qa: { problem: string; results: { id: string; device: string; status: 'pass' | 'fail' | 'blocked'; observed: string; test: string }[] } | null;
   requirements: { items: { id: string; status: 'met' | 'not-met' | 'unclear'; evidence: string }[]; unrequested: string[]; deviations: string[] } | null;
@@ -313,7 +314,7 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
   for (const r of results) {
     const pr = journal.prs[r.pr] as Pr;
     if (r.app_started) pr.app_started = true;
-    if (r.passed) pr.checks_open = '';
+    if (r.passed) Object.assign(pr, { checks_open: '', advised: true });
   }
   const failed = results.find(r => !r.passed && !journal.prs[r.pr]?.checks_open);
   if (failed) {
@@ -325,7 +326,10 @@ export function applyChecks(journal: Journal, current: Step, results: CheckResul
     else pr.checks_open = `The project's checks still fail after ${pr.failed_checks} runs and an independent decision. The last log: ${failed.log}`;
     return;
   }
-  if (journal.stage !== 'build') journal.todo.shift();
+  // Answered once, whatever the answer is: the same checks then run again and find it advised.
+  const advised = results.find(r => r.advice);
+  if (advised) journal.step = step('advice', { pr: advised.pr, log: advised.advice });
+  else if (journal.stage !== 'build') journal.todo.shift();
   else {
     for (const at of current.prs ?? []) {
       const key = `pr-${at + 1}`;
@@ -370,6 +374,9 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
       // The run started on code these checks pass on, so the author's word alone does not excuse a failure.
       else if (!current.consulted) journal.step = step('consult', { stuck: current, note: `The author changed nothing and says of the failed checks: ${result.summary}` });
       else (journal.prs[current.pr ?? 0] as Pr).checks_open = `The project's checks fail, and neither the author nor an independent reviewer found what to change: ${result.summary}`;
+      return { remarks: said };
+    case 'advice':
+      if (facts.moved.length) recheck(journal, changed(facts));
       return { remarks: said };
     case 'fix-review':
       return { remarks: [...said, ...reviewFixed(journal, current, result, facts).map(text => ({ scope, text }))] };
@@ -494,6 +501,8 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
     case 'fix-checks':
       (journal.prs[current.pr ?? 0] as Pr).checks_open = `The project's checks still fail: ${why}`;
       return { remarks: [], undo: 'all' };
+    case 'advice':
+      return { remarks: leave(`What the project's advisory checks said was not answered: ${why} Their log: ${current.log}`), undo: 'all' };
     case 'fix-review': {
       const loop = journal.loops[current.key ?? ''];
       const texts = loop ? endLoop(loop, 'stopped: the findings could not be fixed', `The review findings could not be fixed: ${why}`) : [];

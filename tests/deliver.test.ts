@@ -205,6 +205,37 @@ describe('a run from the plan to its pull requests', () => {
     const log = /The last log: (\S+)/.exec(w.remarks()[0] ?? '')?.[1] ?? '';
     expect(readFileSync(join(w.artifacts, log), 'utf8')).toContain('broken on purpose');
   }, 60_000);
+
+  test('advisory checks speak once per pull request, on its own changes: what the author leaves is a remark and blocks nothing', () => {
+    // It finds something on every run, as a model may.
+    const w = world({ a: ['U1'], b: ['U2'] }, { commit_checks: 'true', advisory_checks: 'git diff --name-only $PR_BASE...HEAD; exit 1' });
+    const seen: string[] = [];
+    const { steps } = drive(w, picked => {
+      if (picked.step !== 'advice') return undefined;
+      const log = /The log: `([^`]+)`/.exec(picked.task)?.[1] ?? '';
+      seen.push(readFileSync(log, 'utf8').split('\n').slice(1).join(' ').trim());
+      if (seen.length > 1) return done({ remarks: ['Rule 1 in U2.txt: the next pull request needs it'] });
+      w.commit('fix.txt');
+      return done();
+    });
+    expect(seen).toEqual(['U1.txt', 'U2.txt']);
+    expect(steps.filter(s => s !== 'wait-review')).toEqual(['unit U1', 'check', 'advice', 'check', 'unit U2', 'check', 'advice', 'check', 'validate', 'publish', 'watch', 'finish']);
+    expect(w.journal()).toMatchObject({ outcome: 'published', prs: [{ failed_checks: 0, checks_open: '', advised: true }, { failed_checks: 0, checks_open: '' }] });
+    expect(w.remarks()).toEqual(['b: Rule 1 in U2.txt: the next pull request needs it']);
+    w.script('settle');
+    expect(w.pulls().map(pr => pr.draft)).toEqual([false, false]);
+  }, 60_000);
+
+  test('advisory checks wait for the others to pass, and an author who cannot answer them stops nothing', () => {
+    const w = world({ a: ['U1'] }, { final_checks: 'test -e fix.txt', advisory_checks: 'echo said; exit 1' });
+    const { steps } = drive(w, picked => {
+      if (picked.step === 'fix-checks') w.commit('fix.txt');
+      return picked.step === 'advice' ? done({ status: 'stuck', summary: 'no idea' }) : picked.step === 'fix-checks' ? done() : undefined;
+    });
+    expect(steps.filter(s => s !== 'wait-review')).toEqual(['unit U1', 'check', 'fix-checks', 'check', 'advice', 'consult', 'check', 'validate', 'publish', 'watch', 'finish']);
+    expect(w.journal()).toMatchObject({ outcome: 'published', prs: [{ failed_checks: 1, checks_open: '' }] });
+    expect(w.remarks()[0]).toStartWith("whole change: What the project's advisory checks said was not answered: ");
+  }, 60_000);
 });
 
 describe('what the author leaves in the checkout', () => {

@@ -24,6 +24,8 @@ export type Pr = {
   failed_checks: number;
   /** Why the checks may fail on the code as it is, for the open remarks; '' again once they pass or the code changes. */
   checks_open: string;
+  /** Whether its one run of advisory_checks is behind it. */
+  advised: boolean;
   /** Whether the app started on this pull request's code as it is. */
   app_started: boolean;
 };
@@ -54,7 +56,7 @@ export type Todo =
   | { kind: 'fix-delivery'; only_ci: boolean };
 
 export type Step = {
-  kind: 'unit' | 'fix-checks' | 'fix-review' | 'fix-validation' | 'publish' | 'fix-delivery' | 'check' | 'consult' | 'wait-review' | 'validate' | 'replay' | 'watch' | 'ask' | 'finish';
+  kind: 'unit' | 'fix-checks' | 'advice' | 'fix-review' | 'fix-validation' | 'publish' | 'fix-delivery' | 'check' | 'consult' | 'wait-review' | 'validate' | 'replay' | 'watch' | 'ask' | 'finish';
   attempt: number;
   consulted: boolean;
   /** What went wrong with the attempt before. */

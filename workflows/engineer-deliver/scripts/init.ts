@@ -59,13 +59,14 @@ function first(): Journal {
     base: input('base'), started: now, deadline: now + LIMITS.hours * 3_600_000,
     prs: slices.map(slice => ({
       name: slice.name, title: slice.title, branch: branchFor(slice, input('task_key'), taken),
-      units: slice.units.map(u => ({ ...u, done: false, left: false, files: [] })), status: 'building', failed_checks: 0, checks_open: '', app_started: false,
+      units: slice.units.map(u => ({ ...u, done: false, left: false, files: [] })), status: 'building', failed_checks: 0, checks_open: '', advised: false, app_started: false,
     })),
     review_rounds: roundsCap(input('review_rounds'), LIMITS.reviewRounds), scenarios, requirement_ids: load<string[]>('plan/requirements.json', []), publish_count: slices.length,
   };
 }
 
 if (import.meta.main) {
-  write(exists() ? { ...START, ...read() } : first());
+  const earlier = exists() && read();
+  write(earlier ? { ...START, ...earlier, prs: earlier.prs.map(pr => ({ ...pr, advised: pr.advised ?? false })) } : first());
   emit({ started: true });
 }

@@ -12,7 +12,7 @@ import { reviewState, startReview, stopReview } from '../../.shared/review-job.t
 import { roundGoal } from '../../.shared/review-loop.ts';
 import { reviewRequest, situation, stepText } from '../../.shared/step-text.ts';
 
-const AUTHOR = ['unit', 'fix-checks', 'fix-review', 'fix-validation', 'publish', 'fix-delivery'];
+const AUTHOR = ['unit', 'fix-checks', 'advice', 'fix-review', 'fix-validation', 'publish', 'fix-delivery'];
 const leave = (left: Leave[]) => {
   for (const { scope, text } of left) addRemarks(scope, [text]);
 };

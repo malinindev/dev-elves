@@ -17,7 +17,7 @@ export const CHECKS_TIMEOUT_MS = 45 * 60_000;
 export const checkCommands = (first: string, main: string) => [...new Set([first.trim(), main.trim()].filter(Boolean))];
 
 /** Runs the commands in order until one fails. With none, it passes and says it did not run. */
-export function runChecks(commands: string[], label: string): { ran: boolean; passed: boolean; log: string } {
+export function runChecks(commands: string[], label: string, { timeout = CHECKS_TIMEOUT_MS, env = {} }: { timeout?: number; env?: Record<string, string> } = {}): { ran: boolean; passed: boolean; log: string } {
   if (commands.length === 0) return { ran: false, passed: true, log: '' };
   const dir = join(process.env.ARTIFACTS_DIR ?? '', 'checks');
   mkdirSync(dir, { recursive: true });
@@ -26,11 +26,11 @@ export function runChecks(commands: string[], label: string): { ran: boolean; pa
   const passedLogs = existsSync(passedFile) ? (JSON.parse(readFileSync(passedFile, 'utf8')) as Record<string, string>) : {};
   if (key && passedLogs[key]) return { ran: true, passed: true, log: passedLogs[key] };
   const log = join(dir, `${label}-${Date.now()}.log`);
-  const deadline = Date.now() + CHECKS_TIMEOUT_MS;
+  const deadline = Date.now() + timeout;
   let output = '';
   let passed = true;
   for (const command of commands) {
-    const result = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: Math.max(deadline - Date.now(), 1), maxBuffer: 256 * 1024 * 1024 });
+    const result = spawnSync('bash', ['-c', command], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: Math.max(deadline - Date.now(), 1), maxBuffer: 256 * 1024 * 1024 });
     output += `$ ${command}\n${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? `\n${result.error.message}` : ''}\n`;
     // A command killed at the deadline can still exit 0 from its own signal handler.
     if (result.error || result.status !== 0) {
