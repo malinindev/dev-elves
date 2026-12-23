@@ -91,6 +91,7 @@ async function status(server: Server): Promise<number> {
   }
 }
 
+const isBridged = (server: Server | undefined) => Boolean(server?.args?.includes(BRIDGE));
 /** The server asks for a sign-in the file does not have. */
 const REFUSED = [401, 403];
 const direct = (server: Server): Server => ({ ...server, url: expand(server.url ?? '') });
@@ -139,7 +140,9 @@ export async function writeStepMcp(task = '', required: string[] = []): Promise<
   const late = down().filter(name => wanted.includes(name));
   const kept = [...names.filter(name => connected(text).has(name)), ...late];
   const skipped = names.filter(name => !connected(text).has(name));
-  const file: Record<string, Server> = Object.fromEntries(await Promise.all(kept.map(async name => [name, await bridged(name, servers[name] ?? {})] as const)));
+  const entries = await Promise.all(kept.map(async name => [name, await bridged(name, servers[name] ?? {})] as const));
+  // Declared without the bridge, one that does not answer would fail the step.
+  const file: Record<string, Server> = Object.fromEntries(entries.filter(([name, server]) => isBridged(server) || !late.includes(name)));
   const browser = Bun.which('playwright-mcp');
   if (browser) file.playwright = await bridged('playwright', { command: browser, args: ['--headless', '--isolated', '--output-dir', join(process.env.ARTIFACTS_DIR ?? '', 'browser')] });
   writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: file }, null, 2));
@@ -150,8 +153,9 @@ export async function writeStepMcp(task = '', required: string[] = []): Promise<
     appendFileSync(exclude, `\n${MCP_FILE}\n`);
   }
   if (!skipped.length) return '';
+  const tried = late.filter(name => file[name]);
   const why = problem ? `\`claude mcp list\` failed, which says which servers work (${problem.slice(0, 300)})` : 'Claude Code does not reach them now';
-  return `The agents go without these MCP servers: ${skipped.join(', ')}. ${why}.${late.length ? ` The task needs ${late.join(', ')}: the steps go on trying to reach it.` : ''}`;
+  return `The agents go without these MCP servers: ${skipped.join(', ')}. ${why}.${tried.length ? ` The task needs ${tried.join(', ')}: the steps go on trying to reach it.` : ''}`;
 }
 
 const written = () => (readJson(MCP_FILE).mcpServers as Record<string, Server> | undefined) ?? {};
@@ -178,16 +182,15 @@ export async function awaitPlanned(givenUp: string[]): Promise<string[]> {
       await Bun.sleep(POLL_MS());
       code = await status(server);
     }
-    const down = code === 0 || code >= 500;
-    if (REFUSED.includes(code)) {
-      // Only Claude Code can sign in to it. Declared directly, it would fail the step if it cannot.
-      if (!connected(listing().text).has(name)) {
-        delete file[name];
-        return name;
-      }
-      file[name] = direct(server);
-    } else file[name] ??= await bridged(name, server);
-    return down ? name : '';
+    const now = file[name];
+    const entry = REFUSED.includes(code) ? direct(server) : isBridged(now) && now ? now : await bridged(name, server);
+    // Declared without the bridge, one that does not connect fails the step: Claude Code says whether it does.
+    if (!isBridged(entry) && !connected(listing().text).has(name)) {
+      delete file[name];
+      return name;
+    }
+    file[name] = entry;
+    return isBridged(entry) && (code === 0 || code >= 500) ? name : '';
   };
   const names = planned.map(each => Object.keys(servers).find(name => goesBy(name, each)));
   const answers = await Promise.all([...new Set(names)].map(name => (name ? wait(name) : '')));

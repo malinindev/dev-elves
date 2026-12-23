@@ -229,12 +229,12 @@ echo 'plugin:Local:tool: run.sh serve - ✔ Connected'
   });
 
   test('a server the task links to is waited for, and kept when it stays down; any other is left out at once', () => {
-    const run = (task: string, upFrom: number) => {
+    const run = (task: string, upFrom: number, type = 'http') => {
       const dir = scratch();
       const config = join(dir, 'claude');
       for (const name of ['figma', 'slack']) {
         writeJson(join(config, 'skills', name, '.claude-plugin', 'plugin.json'), { name });
-        writeJson(join(config, 'skills', name, '.mcp.json'), { mcpServers: { [name]: { type: 'http', url: 'http://127.0.0.1:9' } } });
+        writeJson(join(config, 'skills', name, '.mcp.json'), { mcpServers: { [name]: { type, url: 'http://127.0.0.1:9' } } });
       }
       const bin = join(dir, 'bin');
       mkdirSync(bin);
@@ -255,6 +255,8 @@ echo 'plugin:slack:slack: http://127.0.0.1:9 (HTTP) - ✗ Failed to connect'
     const down = run(linked, 10_000);
     expect(down.servers).toEqual(['plugin:figma:figma']);
     expect(down.stderr).toContain('The task needs plugin:figma:figma: the steps go on trying to reach it.');
+    // Without the bridge it would fail the step.
+    expect(run(linked, 10_000, 'sse').servers).toEqual([]);
     expect(run('Fix the total', 10_000)).toMatchObject({ asked: 1, servers: [] });
   }, 30_000);
 });

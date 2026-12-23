@@ -66,7 +66,8 @@ function fromServer(message: Message) {
 function parsed(text: string): Message[] {
   try {
     const value = JSON.parse(text) as Message | Message[];
-    return Array.isArray(value) ? value : [value];
+    // Some servers answer a notification with `null`.
+    return (Array.isArray(value) ? value : [value]).filter(each => each && typeof each === 'object');
   } catch {
     return [];
   }
@@ -246,7 +247,7 @@ async function listTools({ id, params }: Message & { id: Id }) {
 async function request(message: Message & { id: Id }) {
   const { id, method } = message;
   if (method === 'tools/call' && message.params?.name === RECONNECT && standingIn) {
-    if (await reach(RECONNECT_MS)) say(id, `The MCP server ${name} answers again: its own tools are available now.`);
+    if (await reach(RECONNECT_MS)) say(id, `The MCP server ${name} answers again. Its own tools come in place of this one as soon as it lists them. If they do not come, go on without it.`);
     else say(id, `${missing()} ${WITHOUT}`, true);
     return;
   }

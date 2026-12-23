@@ -43,7 +43,7 @@ function httpServer(port: number, answer: 'json' | 'sse' = 'json') {
         return reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, instructions: 'read me', serverInfo: { name: 'docs', version: '1' } }, { 'mcp-session-id': id });
       }
       if (!sessions.has(request.headers.get('mcp-session-id') ?? '')) return new Response('no such session', { status: 404 });
-      if (message.id === undefined) return new Response(null, { status: 202 });
+      if (message.id === undefined) return answer === 'json' ? Response.json(null) : new Response(null, { status: 202 });
       if (message.method === failing.method && failing.how === 'error') return new Response('upstream broke', { status: 503 });
       if (message.method === failing.method && failing.how === 'hang') await Bun.sleep(60_000);
       if (message.method === 'tools/list') return reply({ tools: [{ name: 'search' }] });
@@ -251,7 +251,7 @@ describe('the MCP servers a run needs', () => {
     writeJson(join(dir, '.ew-mcp.json'), { mcpServers: { docs: at(up), slack: at(down), playwright: { command: 'x' } } });
     // figma was down as the run began, so the steps' file does not have it.
     const http = (port: number) => ({ type: 'http', url: `http://127.0.0.1:${port}` });
-    writeJson(join(dir, 'claude', '.claude.json'), { mcpServers: { docs: http(up), figma: http(down), slack: http(down), notion: http(refusing) } });
+    writeJson(join(dir, 'claude', '.claude.json'), { mcpServers: { docs: http(up), figma: http(down), slack: http(down), notion: http(refusing), board: { ...http(down), type: 'sse' } } });
     const file = () => (JSON.parse(readFileSync(join(dir, '.ew-mcp.json'), 'utf8')) as { mcpServers: Record<string, { command?: string; url?: string }> }).mcpServers;
     mkdirSync(join(dir, 'bin'));
     writeFileSync(join(dir, 'bin', 'claude'), `#!/bin/sh\ncat "${dir}/listing"\n`);
@@ -274,6 +274,10 @@ describe('the MCP servers a run needs', () => {
       // Its bridge goes on trying in the steps.
       expect(file().figma?.command).toBe(process.execPath);
       expect((await waited(['docs', 'figma'], ['figma'])).down).toEqual(['figma']);
+      // One the bridge cannot serve is not declared while it does not connect: that would fail the step.
+      writeFileSync(join(dir, 'listing'), '');
+      expect((await waited(['board'], ['board'])).down).toEqual(['board']);
+      expect(file().board).toBeUndefined();
       setTimeout(() => httpServer(down), 200);
       expect((await waited(['figma'])).down).toEqual([]);
       // Only Claude Code can sign in to notion: the steps get it directly, and only while that works.
