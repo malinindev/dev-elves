@@ -141,11 +141,11 @@ export function publishGates(root = '.'): Gate[] {
 
 /**
  * What keeps the push gates from being met before the push, one line each: a gate publish_gates
- * does not name, or names without the check of final_checks that covers it (`id=<words of that
- * check>`, or `id=none` for a gate that stops nothing). final_checks reads the whole branch, as a
- * gate on the push does; a check only in commit_checks sees one commit at a time.
+ * does not name, or names without the check of final_checks or advisory_checks that covers it
+ * (`id=<words of that check>`, or `id=none` for a gate that stops nothing). Those read the whole
+ * branch, as a gate on the push does; a check only in commit_checks sees one commit at a time.
  */
-export function gateProblems(listed: string, finalChecks: string, root = '.'): string[] {
+export function gateProblems(listed: string, branchChecks: string, root = '.'): string[] {
   const named = new Map(
     listed
       .split(',')
@@ -157,8 +157,8 @@ export function gateProblems(listed: string, finalChecks: string, root = '.'): s
     const check = named.get(gate.id);
     if (check === undefined) return [`The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`];
     if (!check) return [`publish_gates names the gate ${gate.id} without the check that covers it: write it as ${gate.id}=<words of the final_checks command that runs its check over the whole branch>, or ${gate.id}=none when its script stops nothing (/setup-repo does this).`];
-    if (check === 'none' || finalChecks.includes(check)) return [];
-    return [`publish_gates says the gate ${gate.id} is covered by "${check}", which final_checks does not run: put that check into final_checks, over the whole branch as the gate reads it (a check in commit_checks sees one commit at a time), or run /setup-repo.`];
+    if (check === 'none' || branchChecks.includes(check)) return [];
+    return [`publish_gates says the gate ${gate.id} is covered by "${check}", which neither final_checks nor advisory_checks runs: put that check into final_checks, over the whole branch as the gate reads it (a check in commit_checks sees one commit at a time), or run /setup-repo.`];
   });
 }
 
@@ -268,7 +268,7 @@ export function startChecks(setting: string, task: string): { commands: string[]
 if (import.meta.main) {
   const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
   const forTask = startChecks(input('start_checks'), `${input('task')}\n${input('spec')}`);
-  const problems = [...retiredKeyProblems(), ...forTask.problems, ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), input('final_checks'))];
+  const problems = [...retiredKeyProblems(), ...forTask.problems, ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), `${input('final_checks')}\n${input('advisory_checks')}`)];
   const without = await writeStepMcp(`${input('task')}\n${input('spec')}`, requiredMcp(input('required_mcp')).map(each => each.server));
   if (without) console.error(`Warning, not an error: ${without}`);
   problems.push(...(await mcpProblems(input('required_mcp'), stepServers(), without)));

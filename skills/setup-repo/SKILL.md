@@ -92,6 +92,12 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   module that is hundreds of slow tests. A check that only runs over the whole repository (a
   dead-code check of exports, say) stays as it is only when it takes a few minutes at most. Leave
   it out when there is nothing beyond `commit_checks`.
+- `advisory_checks`: a check that advises and never blocks. Only the owner of the repository decides
+  this: never move a check here on your own. When a check asks a model, or its findings change from
+  run to run, say so and ask whether it should block (`final_checks`) or advise. It runs once per
+  pull request, scoped to `$PR_BASE...HEAD` (the branch below in the stack), and must exit
+  non-zero when it has something to say. The author fixes what is right and names the rest, with
+  the reason, in the open remarks. Lint, types and tests never go here.
 - `start_checks`: what else must work before a run starts, one command per line, when some tasks
   need a sign-in or a service that would otherwise fail hours in. A line `/<regex>/ <command>`
   runs only for a task or specification the regex matches, such as
@@ -121,13 +127,13 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   misses what the gate finds across the branch. Name every hook in `publish_gates`,
   comma-separated, each as `<id>=<words of the final_checks command that runs its check>`, such as
   `claude-pretooluse:1a2b3c4d=pnpm check-rules`, or `<id>=none` for one whose script turned out to
-  stop nothing. The ids: `git-pre-commit`, `git-pre-push`, and for each hook
+  stop nothing. A gate whose check the owner put into `advisory_checks` names its words there. The ids: `git-pre-commit`, `git-pre-push`, and for each hook
   command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
   id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
   (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`); for a hook with
   no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. A run refuses
   to start while the repository has a hook this list does not name, or names with words
-  `final_checks` does not hold, and its message gives the id.
+  neither `final_checks` nor `advisory_checks` holds, and its message gives the id.
   Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it

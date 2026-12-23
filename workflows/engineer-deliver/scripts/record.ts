@@ -54,9 +54,13 @@ function apply(journal: Journal, step: Step): Leave[] {
     return applied.undo && undone.kind === 'unit' ? [...applied.remarks, ...unitLeft(journal, undone, facts(journal, undone))] : applied.remarks;
   };
   switch (step.kind) {
-    case 'check':
-      applyChecks(journal, step, given<{ results: CheckResult[] }>('checked')?.results ?? []);
-      return [];
+    case 'check': {
+      const { advice } = journal;
+      const applied = applyChecks(journal, step, given<{ results: CheckResult[] }>('checked')?.results ?? []);
+      // Before the code goes back: cut off after that, the same checks pass and nothing tells why.
+      for (const { scope, text } of applied.remarks) addRemarks(scope, [text]);
+      return act(applied, advice ?? step);
+    }
     case 'consult':
       return act(applyDecision(journal, step, given<Decision>('decided')), step.stuck as Step);
     case 'validate': {

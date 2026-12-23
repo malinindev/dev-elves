@@ -74,12 +74,14 @@ describe('the preflight of a run', () => {
     expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, a PreToolUse command hook)`);
     expect(refused.stderr).toContain('does not name as git-pre-push');
     expect(preflight('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, final_checks: 'true || gate-check --all' }).output).toEqual({ ready: true });
+    // An advisory check covers a gate too, and is not tried on the start commit.
+    expect(preflight('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, advisory_checks: 'gate-check --all; false' }).output).toEqual({ ready: true });
     // Each gate names the check of final_checks that covers it: one only in commit_checks sees one commit at a time.
     const bare = preflight('true', {}, { publish_gates: `${id},git-pre-push=none` }).stderr;
     expect(bare).toContain(`publish_gates names the gate ${id} without the check that covers it`);
     const perCommit = preflight('true', {}, { publish_gates: `${id}=gate-check,git-pre-push=none`, commit_checks: 'true # gate-check', final_checks: 'true' });
     expect(perCommit.output).toBeNull();
-    expect(perCommit.stderr).toContain(`publish_gates says the gate ${id} is covered by "gate-check", which final_checks does not run`);
+    expect(perCommit.stderr).toContain(`publish_gates says the gate ${id} is covered by "gate-check", which neither final_checks nor advisory_checks runs`);
     // A second hook of a kind already named is a gate of its own.
     writeJson(join(preflight.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
     const other = `claude-pretooluse:${createHash('sha256').update('GATE_TOKEN=x scripts/other.sh').digest('hex').slice(0, 8)}`;

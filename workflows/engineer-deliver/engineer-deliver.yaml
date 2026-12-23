@@ -115,7 +115,7 @@ nodes:
           when: "$pick.output.kind == 'check'"
           script: check
           runtime: bun
-          # The commands get 45 minutes per pull request, the app's start 25.
+          # The commands get 45 minutes per pull request, the app's start 25, advisory_checks 20.
           timeout: 14400000
           with:
             prs: $pick.output.prs
@@ -133,7 +133,9 @@ nodes:
                     passed: { type: boolean }
                     app_started: { type: boolean }
                     log: { type: string }
-                  required: [pr, passed, app_started, log]
+                    advised: { type: boolean }
+                    advice: { type: string }
+                  required: [pr, passed, app_started, log, advised, advice]
             required: [results]
 
         - id: consult

@@ -54,6 +54,16 @@ inputs:
       decision by Codex; what stays red is an open remark. Each command fails on what it finds: a
       tool that exits 0 with findings is wrapped so it does not (/setup-repo). Empty:
       commit_checks runs instead.
+  advisory_checks:
+    default: ""
+    section: Checks
+    description: >-
+      A check that advises and never blocks, for one whose findings are an opinion or change from
+      run to run, such as a check that asks a model. It runs once per pull request, after
+      commit_checks and final_checks pass. When it exits non-zero, the author reads its output,
+      fixes what is right, and names each finding it leaves, with the reason, in the open remarks
+      of the pull request. $PR_BASE is the branch or commit the pull request stands on. Empty: no
+      such check.
   verify_command:
     default: ""
     section: Checks
@@ -92,10 +102,11 @@ inputs:
       each hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
       codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's
       compact JSON for a hook with no command). Each is written id=<words of the final_checks
-      command that runs its check over the whole branch>, or id=none for a gate that stops
+      or advisory_checks command that runs its check over the whole branch>, or id=none for a gate that stops
       nothing. A run refuses to start when the repository has a gate this list does not name, or
-      names without a check final_checks runs, and says which. A push a gate refuses is fixed and
-      published again; the pack never gets around a gate.
+      names without a check either of them runs, and says which. A push a gate refuses is fixed and
+      published again; the pack never gets around a gate. The one exception is a hook that runs an
+      advisory check and itself lets the same commits through the second time.
 
   qa_start_command:
     default: ""
@@ -252,6 +263,7 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      advisory_checks: { input: advisory_checks }
       verify_command: { input: verify_command }
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
@@ -287,6 +299,7 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      advisory_checks: { input: advisory_checks }
       verify_command: { input: verify_command }
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
@@ -324,6 +337,7 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      advisory_checks: { input: advisory_checks }
       verify_command: { input: verify_command }
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
@@ -361,6 +375,7 @@ bindings:
       max_returns: { input: max_returns }
       commit_checks: { input: commit_checks }
       final_checks: { input: final_checks }
+      advisory_checks: { input: advisory_checks }
       verify_command: { input: verify_command }
       integration_command: { input: integration_command }
       qa_start_command: { input: qa_start_command }
