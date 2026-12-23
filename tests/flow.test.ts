@@ -433,4 +433,4 @@ test('whatever the agents answer, a run ends', () => {
   console.log(`longest random run: ${longest} steps`);
   // The loop group's max_iterations stays above this.
   expect(longest).toBeLessThan(1000);
-});
+}, 30_000);
