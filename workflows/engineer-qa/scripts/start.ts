@@ -80,7 +80,7 @@ async function start() {
   }
   const lanes = laneCount(loginTest, users);
   // A round cut off by a crash goes on: what its testers recorded stays.
-  if (!cutOff(asked, dir)) planLanes(asked, lanes);
+  if (!cutOff(asked, lanes, dir)) planLanes(asked, lanes);
   startWave(dir);
   const guard = join(packDir(), '.shared', 'qa-tool-guard.ts');
   signedIn.lanes.forEach((_, index) => writeFileSync(join(dir, 'lanes', String(index + 1), 'accounts.json'), JSON.stringify(loginTest.trim() ? (users[index] ?? []) : [])));

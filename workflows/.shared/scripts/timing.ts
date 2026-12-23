@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { emit, runId } from 'archon:script';
-import { EARLIER_RUNS } from '../take-over.ts';
+import { EARLIER_RUNS } from '../earlier-run.ts';
 
 type Spend = { source: string; value?: number; reason?: string };
 type Tokens = { source: string; value?: { input?: number; output?: number; cacheRead?: number } };

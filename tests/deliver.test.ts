@@ -653,6 +653,14 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     expect(w.remarks()).toEqual([]);
     expect(w.git('show', 'refs/ew/undone/run-1/uncommitted:for-the-hook.txt')).toBe('x');
     expect(readFileSync(join(w.artifacts, 'undone.md'), 'utf8')).toContain('refs/ew/undone/run-1/uncommitted');
+    // The same for commits on no branch, in a clean checkout.
+    const ended = w.journal();
+    w.git('checkout', '-q', '--detach');
+    w.commit('on-no-branch.txt');
+    writeJson(join(w.artifacts, 'journal.json'), { ...ended, outcome: 'not-published' });
+    w.goOn('completed');
+    expect(w.git('show', 'refs/ew/undone/run-2/head:on-no-branch.txt')).toBe('on-no-branch.txt');
+    expect(readFileSync(join(w.artifacts, 'undone.md'), 'utf8')).toContain('refs/ew/undone/run-2/head');
     expect(drive(w).steps).toEqual(['publish', 'watch', 'finish']);
     expect(w.journal().outcome).toBe('published');
   }, 60_000);

@@ -49,10 +49,10 @@ export type Round = { checks: { id: string; device: string }[]; finished: boolea
 const roundFile = (dir: string) => join(dir, 'round.json');
 export const roundChecks = (dir = QA_DIR()) => read<Round>(roundFile(dir), { checks: [], finished: true }).checks;
 export const finishRound = (judged: boolean, dir = QA_DIR()) => write(roundFile(dir), { checks: roundChecks(dir), finished: true, judged } satisfies Round);
-/** Whether a round over these checks was cut off: its lanes go on, with what they recorded. */
-export function cutOff(checks: { id: string; device: string }[], dir = QA_DIR()): boolean {
+/** Whether a round over these checks in as many lanes was cut off: its lanes go on, with what they recorded. */
+export function cutOff(checks: { id: string; device: string }[], lanes: number, dir = QA_DIR()): boolean {
   const round = read<Round>(roundFile(dir), { checks: [], finished: true });
-  return !round.finished && existsSync(join(dir, 'lanes')) && JSON.stringify(round.checks) === JSON.stringify(checks);
+  return !round.finished && existsSync(laneDir(lanes, dir)) && !existsSync(laneDir(lanes + 1, dir)) && JSON.stringify(round.checks) === JSON.stringify(checks);
 }
 
 const waveFile = (dir: string) => join(dir, 'lanes', 'wave.json');

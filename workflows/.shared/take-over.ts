@@ -5,31 +5,23 @@
 // skills/_shared/continue-run.ts readies the checkout for Archon and starts such a run.
 import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
+import { EARLIER_RUNS, HEAD_FILE, hasPlan } from './earlier-run.ts';
 import { goOn, leftovers } from './flow.ts';
-import { cleanUp, commitOf, currentBranch, git, isClean, keepUndone } from './git-stack.ts';
+import { cleanUp, commitOf, currentBranch, git, keepUndone } from './git-stack.ts';
 import { branchesOf, type Journal } from './journal.ts';
 import { dropRemarks } from './remarks.ts';
+import { EARLIER_APPS } from './qa-app.ts';
 import type { Round } from './qa-lanes.ts';
 import { removeCopy, reviewState, stopReview } from './review-job.ts';
-
-/** The earlier run's artifacts, or '' in a run that began by itself. */
-export const earlierRun = () => process.env.ADOPTED_RUN_DIR ?? '';
-/** Whether a run got as far as a reviewed plan. */
-export const hasPlan = (run: string) => Boolean(run) && existsSync(join(run, 'plan', 'approved-doc.md'));
-/** The runs this one goes on from, the first one first, for the table of time and cost. */
-export const EARLIER_RUNS = 'earlier-runs.json';
-/** Where the checkout stood before continue-run.ts put it on the branch Archon asks for. */
-export const HEAD_FILE = 'checkout-head';
 
 // Not taken over: Archon's own files, the reviewers' checkout, what the browser and the apps left,
 // and what is written anew at the end.
 const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'report.md', 'timing.md', HEAD_FILE];
 
-/** Keeps what is not committed where the next step, which starts from a clean checkout, does not lose it. */
+/** Keeps what is not committed, or committed on no branch, where the next step, which starts from a clean checkout, does not lose it. */
 function setAside(from: string, to: string) {
-  if (isClean()) return;
   const kept = keepUndone(`refs/ew/undone/${basename(from)}`, {});
-  appendFileSync(join(to, 'undone.md'), `- What was not committed when run ${basename(from)} ended is kept in the run's repository: ${kept.join(', ')}\n`);
+  if (kept.length) appendFileSync(join(to, 'undone.md'), `- What was not committed, or on no branch, when run ${basename(from)} ended is kept in the run's repository: ${kept.join(', ')}\n`);
 }
 
 /** Puts HEAD back on the branch the earlier run was stopped on; its files and index are as they were. */
@@ -94,8 +86,8 @@ export function takeOver(from: string, to: string, spec: string, now: number): {
   const skipped = (path: string) => OWN.includes(relative(from, path)) || relative(from, path) === EARLIER_RUNS;
   cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: path => !skipped(path) });
   // The recorded tests name the addresses of the apps, so the apps keep their ports.
-  const apps = join('qa-runtime', 'apps.json');
-  if (existsSync(join(from, apps))) cpSync(join(from, apps), join(to, apps), { recursive: true });
+  const apps = ['apps.json', EARLIER_APPS].map(name => join(from, 'qa-runtime', name)).find(existsSync);
+  if (apps) cpSync(apps, join(to, 'qa-runtime', EARLIER_APPS), { recursive: true });
   for (const path of jsonFiles(to)) {
     const text = readFileSync(path, 'utf8');
     if (!text.includes(from)) continue;

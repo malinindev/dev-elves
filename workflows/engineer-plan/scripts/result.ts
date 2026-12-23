@@ -61,12 +61,13 @@ function approved(plan: Extracted) {
   mkdirSync(join(artifacts, 'qa'), { recursive: true });
   write('plan/slices.json', JSON.stringify(prs.map(pr => ({ ...pr, units: pr.units.map(id => ({ id, title: title(id) })) })), null, 2));
   write('plan/requirements.json', JSON.stringify([...new Set(plan.requirements)]));
-  write('plan/approved-doc.md', readFileSync(join(artifacts, 'doc.md'), 'utf8'));
   write('qa/scenarios.md', plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
   // Per scenario: the criterion it proves, whether its video is the criterion's, the units it exercises.
   write('qa/scenarios.json', JSON.stringify(plan.scenarios.map(({ id, criterion, main, title, devices, units }) => ({ id, criterion, main, title, devices, units })), null, 2));
   const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
   if (files.length) write(SCENARIO_FILES, JSON.stringify(files, null, 2));
+  // Last: a run that goes on from this one takes it as the word that the plan is whole.
+  write('plan/approved-doc.md', readFileSync(join(artifacts, 'doc.md'), 'utf8'));
   emit({ status: 'approved', reason: '', units: plan.units.length, prs: prs.length, scenarios: plan.scenarios.length });
 }
 

@@ -42,6 +42,8 @@ const PIDS_FILE = () => join(APPS_RECORD_DIR(), 'app.pids');
 const STOP_GRACE_MS = 30_000;
 /** The URL of each app, kept from the first start: `[{ name, url }]`. Not in qa/, which a continued run takes over. */
 const APPS_FILE = () => join(RUNTIME_DIR(), 'apps.json');
+/** The same of the run this one goes on from (take-over.ts): its ports are kept, which apps to start is chosen anew. */
+export const EARLIER_APPS = 'earlier-apps.json';
 const READY_TIMEOUT_MS = 5 * 60_000;
 /** The settings of the QA start, kept so a restart of the apps between testers starts the same ones. */
 const SETTINGS_FILE = () => join(RUNTIME_DIR(), 'settings.json');
@@ -155,11 +157,13 @@ export async function startApps(settings: Settings, deadline: number, remember =
     writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
     if (seeded.status !== 0) return { problem: 'environment', error: `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}` };
   }
-  const saved = existsSync(APPS_FILE()) ? (JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[]) : [];
+  const load = (file: string) => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Running[]) : []);
+  const saved = load(APPS_FILE());
+  const known = [...saved, ...load(join(RUNTIME_DIR(), EARLIER_APPS))];
   const chosen = saved.length ? apps.filter(app => saved.some(s => s.name === app.name)) : appsForChange(apps, settings.base);
   const running: Running[] = [];
   for (const app of chosen) {
-    const kept = saved.find(s => s.name === app.name);
+    const kept = known.find(s => s.name === app.name);
     const port = kept ? Number(new URL(kept.url).port) : await freePort();
     const started = await startApp(app, port, guard, deadline, redact);
     if ('error' in started) {

@@ -1,0 +1,17 @@
+// The run an Engineering run goes on from (`--adopt`): where it is, and what its files say of how
+// far it got. Both sides read it: take-over.ts in the new run, and skills/_shared/continue-run.ts,
+// which starts that run and may not stop the earlier one before it knows it can be taken over.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** The earlier run's artifacts, or '' in a run that began by itself. */
+export const earlierRun = () => process.env.ADOPTED_RUN_DIR ?? '';
+/** Whether a run got as far as a reviewed plan. */
+export const hasPlan = (run: string) => Boolean(run) && existsSync(join(run, 'plan', 'approved-doc.md'));
+/** Whether a run is of a version before 0.13.0, whose progress is unreadable now: it kept it in a file of its own, and its plan did not list the requirements. */
+export const isTooOld = (run: string) => existsSync(join(run, 'build', 'state.json')) || (hasPlan(run) && !existsSync(join(run, 'plan', 'requirements.json')));
+export const TOO_OLD = 'is of a version of the pack before 0.13.0, whose progress this one cannot read: let it end on its own version, or start a new run.';
+/** The runs this one goes on from, the first one first, for the table of time and cost. Written once the work is taken over. */
+export const EARLIER_RUNS = 'earlier-runs.json';
+/** Where the checkout stood before continue-run.ts put it on the branch Archon asks for. */
+export const HEAD_FILE = 'checkout-head';

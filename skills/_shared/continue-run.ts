@@ -13,6 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { EARLIER_RUNS, HEAD_FILE, isTooOld, TOO_OLD } from '../../workflows/.shared/earlier-run.ts';
 
 type Run = {
   id: string;
@@ -42,18 +43,20 @@ const ended = (each: Run) => ENDED.includes(each.status);
 const [id = '', ...flags] = process.argv.slice(2);
 if (!id || id.startsWith('-')) fail('usage: bun continue-run.ts <run-id> [flags of `archon workflow run`]');
 
+/** The run whose checkout this one took over; one that only replaced another (`--supersedes`) has its own. */
+const parent = (each: Run) => (each.metadata?.continuation?.mode === 'supersede' ? null : each.adopted_from_run_id);
 /** The runs of one work, oldest first: each took over the checkout of one before it. */
 function family(of: Run): Run[] {
   let first = of;
-  while (first.adopted_from_run_id) first = get(first.adopted_from_run_id);
+  for (let above = parent(first); above; above = parent(first)) first = get(above);
   const runs = [first];
-  for (const each of runs) runs.push(...(each.leave_behind?.adopted_by ?? []).map(get).filter(heir => heir.metadata?.continuation?.mode !== 'supersede'));
+  for (const each of runs) runs.push(...(each.leave_behind?.adopted_by ?? []).map(get).filter(parent));
   return runs.sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at));
 }
 /** Whether a run has the work: one refused before it took it over (a login, a setting) has none, and one cut off in that has not all. */
 function carries(each: Run): boolean {
   const has = (file: string) => existsSync(join(artifactsOf(each), file));
-  return (has('doc.md') || has('draft.md')) && (!each.adopted_from_run_id || has('earlier-runs.json'));
+  return (has('doc.md') || has('draft.md')) && (!parent(each) || has(EARLIER_RUNS));
 }
 /**
  * Ends a run and leaves its checkout. Archon cancels only a run some process works on, so one that
@@ -84,6 +87,7 @@ if (other) fail(`Run ${other.id} goes on with this work already and is ${other.s
 // The newest one that has the work has all of it.
 const from = runs.findLast(carries) ?? (runs[0] as Run);
 if (!from.leave_behind?.worktreeLive || !from.leave_behind.worktree) fail(`The checkout of run ${from.id} is gone, as after a run that published its pull requests: go on in those, or start a new run.`);
+if (isTooOld(artifactsOf(from))) fail(`Run ${from.id} ${TOO_OLD}`);
 if (!ended(asked)) {
   console.error(`Stopping run ${id}, which is ${asked.status}.`);
   stop(asked);
@@ -94,9 +98,10 @@ const branch = from.leave_behind.branch ?? '';
 const git = (...args: string[]) => run('git', args, checkout);
 const current = () => spawnSync('git', ['branch', '--show-current'], { cwd: checkout, encoding: 'utf8' }).stdout.trim();
 if (!branch) fail(`Archon does not say which branch run ${from.id} began on.`);
-if (current() !== branch) {
+const head = current();
+if (head !== branch) {
   // HEAD alone moves, a half-done rebase stays one; take-over.ts puts it back.
-  writeFileSync(join(artifactsOf(from), 'checkout-head'), `${current() || git('rev-parse', 'HEAD')}\n`);
+  writeFileSync(join(artifactsOf(from), HEAD_FILE), `${head || git('rev-parse', 'HEAD')}\n`);
   git('symbolic-ref', 'HEAD', `refs/heads/${branch}`);
 }
 

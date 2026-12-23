@@ -224,14 +224,15 @@ describe('blind QA lanes', () => {
     }
   });
 
-  test('a round cut off goes on where it stopped; a finished one, or one over other checks, starts afresh', () => {
+  test('a round cut off goes on where it stopped; a finished one, or one over other checks or lanes, starts afresh', () => {
     const dir = qa();
-    expect(cutOff(checksOf('AE1'), dir)).toBe(false);
+    expect(cutOff(checksOf('AE1'), 1, dir)).toBe(false);
     planLanes(checksOf('AE1', 'AE2'), 1, dir);
-    expect(cutOff(checksOf('AE1', 'AE2'), dir)).toBe(true);
-    expect(cutOff(checksOf('AE1'), dir)).toBe(false);
+    expect(cutOff(checksOf('AE1', 'AE2'), 1, dir)).toBe(true);
+    expect(cutOff(checksOf('AE1'), 1, dir)).toBe(false);
+    expect(cutOff(checksOf('AE1', 'AE2'), 2, dir)).toBe(false);
     finishRound(true, dir);
-    expect(cutOff(checksOf('AE1', 'AE2'), dir)).toBe(false);
+    expect(cutOff(checksOf('AE1', 'AE2'), 1, dir)).toBe(false);
   });
 
   /** Two lanes in a run's artifacts with these scenarios planned, and one's tester in the listing. */

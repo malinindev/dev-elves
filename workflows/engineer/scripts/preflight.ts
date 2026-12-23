@@ -12,11 +12,11 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
+import { earlierRun, hasPlan } from '../../.shared/earlier-run.ts';
 import { MCP_FILE, stepServers, writeStepMcp } from '../../.shared/mcp.ts';
 import { paced } from '../../.shared/pace.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
-import { earlierRun, hasPlan } from '../../.shared/take-over.ts';
 
 // The check commands run side by side to their end, so the run knows they pass before it changes
 // anything. One still running after this is stopped with all it started and passes: it resolved

@@ -359,7 +359,7 @@ describe('blind QA start', () => {
 describe('blind QA starts the apps the change touches', () => {
   const server = `node -e "require('http').createServer((q, r) => r.end('ok')).listen(process.env.PORT)"`;
   const apps = `- name: shop\n  paths: [apps/shop/]\n  start: ${server}\n- name: admin\n  paths: [apps/admin/]\n  start: ${server}\n`;
-  function qaStart(changed: string, qaApps: string, devices = 'desktop', home = process.env.HOME ?? '') {
+  function qaStart(changed: string, qaApps: string, devices = 'desktop', home = process.env.HOME ?? '', earlier: object[] = []) {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const sh = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
@@ -372,6 +372,7 @@ describe('blind QA starts the apps the change touches', () => {
     sh('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'change');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    if (earlier.length) writeJson(join(artifacts, 'qa-runtime', 'earlier-apps.json'), earlier);
     const bin = join(dir, 'bin');
     mkdirSync(bin);
     fakePlaywright(bin);
@@ -391,6 +392,14 @@ describe('blind QA starts the apps the change touches', () => {
   test('every app when the change is in shared code', () => {
     const started = qaStart('packages/ui/button.js', apps);
     expect(started.apps.split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);
+  });
+  test('those of the run it goes on from keep their ports, and one added to the settings since starts too', () => {
+    const free = Bun.serve({ port: 0, fetch: () => new Response('ok') });
+    const url = `http://localhost:${free.port}`;
+    free.stop(true);
+    const lines = qaStart('packages/ui/button.js', apps, 'desktop', undefined, [{ name: 'shop', url, ready: '/' }, { name: 'gone', url, ready: '/' }]).apps.split('\n');
+    expect(lines[0]).toBe(`shop: ${url}`);
+    expect(lines[1]).toStartWith('admin: ');
   });
   test("an app starts in the run's environment: a login profile puts no other program first", () => {
     const guarded = `- name: shop\n  paths: [apps/shop/]\n  start: case "$PATH" in /from-profile*) exit 1;; esac; ${server}\n`;

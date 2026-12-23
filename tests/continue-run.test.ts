@@ -18,6 +18,7 @@ function runsOf(runs: Record<string, { status?: string; from?: string; files?: s
   writeJson(file, Object.fromEntries(names.map((id, at) => {
     const { status = 'failed', from = null, files = ['doc.md', 'earlier-runs.json'], more } = runs[id] ?? {};
     mkdirSync(join(root, 'artifacts', 'runs', id), { recursive: true });
+    mkdirSync(join(root, 'artifacts', 'runs', id, 'build'));
     for (const name of files) writeFileSync(join(root, 'artifacts', 'runs', id, name), '[]');
     return [id, {
       id, status, started_at: `2026-12-23T0${at}:00:00Z`, workflow_name: 'engineer', output_root: root, adopted_from_run_id: from,
@@ -64,6 +65,16 @@ describe('the run it goes on from', () => {
     const go = runsOf({ a: {}, refused: { from: 'a', files: [] }, c: { from: 'a', status: 'running' } });
     for (const id of ['a', 'refused']) expect(go(id)).toMatchObject({ adopted: undefined, said: expect.stringContaining('Run c goes on with this work already') });
     expect(go('c')).toMatchObject({ adopted: 'c', status: 'cancelled' });
+  });
+  test('is not the run that one replaced with fresh work of its own', () => {
+    const replaces = { metadata: { continuation: { mode: 'supersede' }, inputs: { task: 'x' } } };
+    const go = runsOf({ old: {}, a: { from: 'old', files: ['doc.md'], status: 'running', more: replaces }, b: { from: 'a' } });
+    expect(go('b').said).toContain('Run a goes on with this work already');
+    expect(go('a')).toMatchObject({ adopted: 'b', status: 'cancelled' });
+    expect(go('old').adopted).toBe('old');
+  });
+  test('is not one of before 0.13.0, which goes on by itself on its version', () => {
+    expect(runsOf({ a: { status: 'running', files: ['doc.md', 'build/state.json'] } })('a')).toMatchObject({ adopted: undefined, status: 'running', said: expect.stringContaining('before 0.13.0') });
   });
   test('is not one whose checkout is gone, nor one of another stage, and nothing of them is stopped', () => {
     expect(runsOf({ a: { status: 'running', more: { leave_behind: { worktreeLive: false } } } })('a')).toMatchObject({ status: 'running', said: expect.stringContaining('checkout of run a is gone') });
