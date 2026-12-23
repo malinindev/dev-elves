@@ -93,6 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/malinindev/engineering-workflows/ma
 | PR | Что проверено |
 | --- | --- |
 | [#35](https://github.com/malinindev/engineering-workflows-demo/pull/35) → [#36](https://github.com/malinindev/engineering-workflows-demo/pull/36) | Два перевода подряд: посреди QA и посреди публикации. Через 45 секунд после первого QA продолжилось с тех же сценариев, план, код и ревью не повторялись. После второго каждый PR открыт один раз |
+| [#37](https://github.com/malinindev/engineering-workflows-demo/pull/37) → [#38](https://github.com/malinindev/engineering-workflows-demo/pull/38) | Процесс убит посреди подзадачи с незакоммиченным файлом: новый автор закончил её и пошёл дальше. Второй перевод — посреди сценария QA: сценарий начался заново и не потерял попытку. QA 6 из 6, CI зелёный с первого push |
 
 Прогоны версий до 0.12.0. С 0.13.0 Engineering устроен иначе: один автор вместо сессии на каждый шаг.
 
