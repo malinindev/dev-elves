@@ -17,3 +17,6 @@ Follow `references/run-and-follow.md` with:
 - workflow: `engineer`
 - inputs: `task` = the task, complete. For a bug: what happens, what should happen, how to
   reproduce it.
+
+When the user asks to go on with a run after the pack was updated ("update and continue"), go to
+section 5 of the same file.

@@ -1,7 +1,7 @@
 # A small bug from scratch to a pull request, with no remark: the author writes the one unit, the
 # checks pass, the background review is clean, Codex finds every requirement met, and CI is green.
 preflight: { ready: true }
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1 }
+start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
 plan__plan: { status: planned, reason: "" }
 round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
 decide: { fix: false, done: true }

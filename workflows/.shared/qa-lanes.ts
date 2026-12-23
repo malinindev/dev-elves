@@ -44,15 +44,15 @@ const write = (file: string, value: unknown) => writeFileSync(file, JSON.stringi
 /** The test file of a check: its own, by its ID and project, so no test stands for two checks. */
 export const ownFile = (check: { id: string; device: string }) => (check.device === 'desktop' ? `tests/${check.id}.spec.ts` : `tests/${check.device}/${check.id}.spec.ts`);
 
-/** The checks of this round, and whether it was cut off before its report. */
-type Round = { checks: { id: string; device: string }[]; finished: boolean };
+/** The checks of this round, whether it was cut off before its report, and whether testers ran in it. */
+export type Round = { checks: { id: string; device: string }[]; finished: boolean; judged?: boolean };
 const roundFile = (dir: string) => join(dir, 'round.json');
 export const roundChecks = (dir = QA_DIR()) => read<Round>(roundFile(dir), { checks: [], finished: true }).checks;
-export const finishRound = (dir = QA_DIR()) => write(roundFile(dir), { checks: roundChecks(dir), finished: true } satisfies Round);
-/** Whether a round over these checks was cut off: its lanes go on, with what they recorded. */
-export function cutOff(checks: { id: string; device: string }[], dir = QA_DIR()): boolean {
+export const finishRound = (judged: boolean, dir = QA_DIR()) => write(roundFile(dir), { checks: roundChecks(dir), finished: true, judged } satisfies Round);
+/** Whether a round over these checks in as many lanes was cut off: its lanes go on, with what they recorded. */
+export function cutOff(checks: { id: string; device: string }[], lanes: number, dir = QA_DIR()): boolean {
   const round = read<Round>(roundFile(dir), { checks: [], finished: true });
-  return !round.finished && existsSync(join(dir, 'lanes')) && JSON.stringify(round.checks) === JSON.stringify(checks);
+  return !round.finished && existsSync(laneDir(lanes, dir)) && !existsSync(laneDir(lanes + 1, dir)) && JSON.stringify(round.checks) === JSON.stringify(checks);
 }
 
 const waveFile = (dir: string) => join(dir, 'lanes', 'wave.json');
@@ -226,6 +226,16 @@ const withStop = (seen: Omit<Result, 'lane'>, lane: number, why: string): Result
 
 /** Whether the lane has a group picked and not yet recorded. */
 export const groupInHand = (lane: number, dir = QA_DIR()) => read<{ checks: Check[] }>(join(laneDir(lane, dir), 'current.json'), { checks: [] }).checks.length > 0;
+
+/** Puts every lane's group in hand back at the head of its queue: the run it was picked in is over, and its session does not count. */
+export function putBack(dir = QA_DIR()) {
+  for (let lane = 1; lane <= MAX_LANES; lane += 1) {
+    if (!groupInHand(lane, dir)) continue;
+    const [queue, current] = ['queue.json', 'current.json'].map(name => join(laneDir(lane, dir), name)) as [string, string];
+    write(queue, [...read<{ checks: Check[] }>(current, { checks: [] }).checks, ...read<Check[]>(queue, [])]);
+    write(current, { checks: [], started: 0 });
+  }
+}
 
 /** Whether the lane's accounts (written by start) include a second user. */
 export function hasSecondUser(lane: number, dir = QA_DIR()): boolean {

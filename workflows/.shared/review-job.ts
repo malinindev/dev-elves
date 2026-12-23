@@ -13,7 +13,7 @@ import { reviewRound, type Round } from './revmux-round.ts';
 
 /** A round ends itself within an hour; one still running after this hangs. */
 const HANGS_MS = 70 * 60_000;
-const copy = () => join(process.env.ARTIFACTS_DIR ?? '', 'review-copy');
+const copy = (artifacts = process.env.ARTIFACTS_DIR ?? '') => join(artifacts, 'review-copy');
 
 function checkout(commit: string) {
   const at = copy();
@@ -60,11 +60,12 @@ export function stopReview(job: Job) {
   }
 }
 
-/** Removes the copy; the reports stay. */
-export function removeCopy() {
-  if (!existsSync(copy())) return;
-  spawnSync('git', ['worktree', 'remove', '--force', copy()]);
-  rmSync(copy(), { recursive: true, force: true });
+/** Removes the copy a run made; the reports stay. */
+export function removeCopy(artifacts?: string) {
+  const at = copy(artifacts);
+  if (!existsSync(at)) return;
+  spawnSync('git', ['worktree', 'remove', '--force', at]);
+  rmSync(at, { recursive: true, force: true });
 }
 
 if (import.meta.main) {

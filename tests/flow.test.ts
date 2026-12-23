@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { answer, applyAuthor, applyChecks, applyDecision, applyReplay, applyReview, applyValidation, applyWatch, unitLeft, type AuthorResult, drafts, type Facts, leftovers, LIMITS, lookFirst, needsLook, nextStep, reviewToStart } from '../workflows/.shared/flow.ts';
+import { answer, applyAuthor, applyChecks, applyDecision, applyReplay, applyReview, applyValidation, applyWatch, unitLeft, type AuthorResult, drafts, type Facts, goOn, leftovers, LIMITS, lookFirst, needsLook, nextStep, reviewToStart } from '../workflows/.shared/flow.ts';
 import type { Journal, Step } from '../workflows/.shared/journal.ts';
 import { keyOf } from '../workflows/.shared/journal.ts';
 import type { Reviewed } from '../workflows/.shared/review-loop.ts';
@@ -13,7 +13,7 @@ function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, units: of, status: 'pending' as const, observed: '', test: '' })),
     requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, replayed: false, stale: [], pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
     red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unpushed: [], unreviewed: [],
-    stopped: false, publish_count: units.length, outcome: '', reason: '',
+    stopped: false, new_author: false, publish_count: units.length, outcome: '', reason: '',
   };
 }
 const said = (over: Partial<AuthorResult> = {}): AuthorResult => ({ status: 'done', summary: 'did it', stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [], ...over });
@@ -32,13 +32,15 @@ type World = {
   /** Red checks: `name`, or `name@place in the stack`. */
   watch: (j: Journal) => { red: string[]; comments: number; unsure?: string[] };
   goOn: boolean;
+  /** Whether the run is stopped in this step and goes on in a new one, without the review under way. */
+  newRun: () => boolean;
   /** Steps the author takes while a background review runs. */
   reviewSteps: number;
   hoursPerStep: number;
 };
 const calm: World = {
   author: step => [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'], touched: step.kind === 'fix-review' || step.kind === 'fix-checks' ? [step.pr ?? 0] : step.kind.startsWith('fix') ? [0] : [] })],
-  checks: () => true, review: () => round(), decision: () => 'continue', qa: () => 'pass', requirement: () => 'met', replay: () => true, watch: () => ({ red: [], comments: 0 }), goOn: true, reviewSteps: 1, hoursPerStep: 0,
+  checks: () => true, review: () => round(), decision: () => 'continue', qa: () => 'pass', requirement: () => 'met', replay: () => true, watch: () => ({ red: [], comments: 0 }), goOn: true, newRun: () => false, reviewSteps: 1, hoursPerStep: 0,
 };
 /** Drives the rules as pick and record do, and returns the steps taken. */
 function drive(j: Journal, over: Partial<World> = {}, most = 400) {
@@ -70,6 +72,12 @@ function drive(j: Journal, over: Partial<World> = {}, most = 400) {
     steps.push(step);
     log.push([step.kind, step.unit ?? step.key ?? step.scenarios?.join('+') ?? step.prs?.map(p => `pr-${p + 1}`).join('+') ?? ''].join(' ').trim());
     if (step.kind === 'finish') return { log, steps, j, remarks };
+    if (world.newRun()) {
+      j.job = null;
+      goOn(j, now);
+      log.push('new run');
+      continue;
+    }
     if (step.kind === 'ask') answer(j, world.goOn, now);
     else if (step.kind === 'wait-review') {
       reviewing = 0;
@@ -410,12 +418,17 @@ test('whatever the agents answer, a run ends', () => {
       },
       checks: () => !chance(bad), review: () => (chance(bad * 0.2) ? null : round(chance(bad) ? 1 : 0)), decision: () => (chance(0.1) ? null : chance(0.5) ? 'continue' : 'stop'),
       qa: () => (chance(bad) ? (chance(0.5) ? 'fail' : 'blocked') : 'pass'), requirement: () => (chance(0.1) ? null : chance(bad) ? 'not-met' : 'met'), replay: () => (chance(0.1) ? null : !chance(bad)), watch: () => ({ red: chance(bad) ? ['e2e'] : [], comments: chance(bad) ? 3 : 0 }),
-      goOn: chance(0.7), reviewSteps: Math.floor(random() * 6), hoursPerStep: random() * 2,
+      goOn: chance(0.7), reviewSteps: Math.floor(random() * 6), hoursPerStep: random() * 2, newRun: () => chance(0.03),
     }, 1200);
     longest = Math.max(longest, steps.length);
     expect(['published', 'not-published', 'stopped']).toContain(j.outcome);
     expect(j.publish_count > 0 || j.outcome === 'stopped').toBe(true);
     expect(new Set(j.scenarios.map(keyOf)).size).toBe(j.scenarios.length);
+    if (j.outcome === 'published') continue;
+    // What ended a run without its pull requests published is tried again in a new one.
+    goOn(j, 0);
+    drive(j, {}, 1200);
+    expect(j).toMatchObject({ outcome: 'published' });
   }
   console.log(`longest random run: ${longest} steps`);
   // The loop group's max_iterations stays above this.

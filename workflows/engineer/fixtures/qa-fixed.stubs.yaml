@@ -3,7 +3,7 @@
 # fail; the checks run on each fix, Codex decides one the author is stuck on, QA's recordings replay,
 # and the pull request carries an open remark.
 preflight: { ready: true }
-start: { base: abc123, has_spec: false, spec_approved: false, task_key: PPW-1 }
+start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
 plan__plan: { status: planned, reason: "" }
 plan__review-ended: { failed: false }
 revise: { status: fixed, summary: "grounding-1 fixed" }

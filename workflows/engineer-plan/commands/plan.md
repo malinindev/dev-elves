@@ -32,6 +32,9 @@ requirements and its Key Decisions: treat every Key Decision as
    - Otherwise plan from the task. The document must then start with the requirements (R-IDs) and
      acceptance examples (AE-IDs, given / when / then) you derive from the task. For a bug, the
      first acceptance example reproduces it.
+   - When `$ARTIFACTS_DIR/draft.md` exists, an earlier run of this task was cut off while it planned
+     and left that draft. Check it against the task and the code, keep what holds, and finish it as
+     the document rather than plan from nothing.
 2. The plan lives at `$ARTIFACTS_DIR/doc.md`. If the skill wrote it anywhere else, such as
    `docs/plans/` in the checkout, move it there and delete the copy: no planning document is
    committed to the repository.

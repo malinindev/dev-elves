@@ -214,6 +214,20 @@ describe('time and cost of a run', () => {
     expect(table).toContain('| pr-1 | 2 | 8 min | 900k |');
     expect(readFileSync(join(artifacts, 'report.md'), 'utf8')).toContain('## Time, tokens and cost by step');
   });
+  test('a run that goes on from earlier ones names what each of them took', () => {
+    const workspace = scratch();
+    const artifacts = join(workspace, 'artifacts', 'runs', 'run-3');
+    mkdirSync(artifacts, { recursive: true });
+    mkdirSync(join(workspace, 'logs'));
+    const step = (ms: number) => JSON.stringify({ type: 'node_complete', duration_ms: ms, execution: { path: 'plan__draft', node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 1 }, tokens: { source: 'provider', value: { input: 1000, output: 0 } } } } });
+    writeFileSync(join(workspace, 'logs', 'run-1.jsonl'), step(600_000));
+    writeFileSync(join(workspace, 'logs', 'run-3.jsonl'), step(60_000));
+    writeJson(join(artifacts, 'earlier-runs.json'), ['run-1', 'run-2']);
+    expect(runScript('.shared/scripts/timing.ts', {}, { artifacts, env: { WORKFLOW_ID: 'run-3' } }).output).toMatchObject({ total: '1 min over 1 steps, 1k tokens, $1.00' });
+    const table = readFileSync(join(artifacts, 'timing.md'), 'utf8');
+    expect(table).toContain('- run-1: 10 min over 1 steps, 1k tokens, $1.00');
+    expect(table).toContain("- run-2: Archon's log of it is gone");
+  });
   test('a run with no log says so instead of a table', () => {
     const workspace = scratch();
     const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');

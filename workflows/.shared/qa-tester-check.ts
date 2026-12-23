@@ -90,7 +90,7 @@ export async function testerPathProblem(settings: Settings, playwright: string, 
     const started = await startApps(settings, Date.now() + 15 * 60_000, false);
     if ('problem' in started) return `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`;
     const second = Boolean(settings.login.trim()) && users[0]?.length === 2;
-    writeTestProject(started.apps, false, settings.login, playwright, second, project);
+    writeTestProject(started.apps, false, playwright, second, project);
     // Every lane's accounts sign in; the path is walked in the first lane, as the others are the same.
     const { error: signInError, lanes } = signIn(settings.login, settings.users, project);
     if (signInError) return signInError;
