@@ -3,14 +3,14 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { testerServer } from '../workflows/.shared/qa-app.ts';
-import { type Check, pickGroup, planLanes, WAVE_MS } from '../workflows/.shared/qa-lanes.ts';
+import { type Check, cutOff, pickGroup, planLanes, startWave, WAVE_MS } from '../workflows/.shared/qa-lanes.ts';
 import { fakePlaywright, outcomes, PACK, profileHome, runScript, scratch, writeJson } from './helpers.ts';
 
 const onDesktop = (...ids: string[]) => ids.map(id => ({ id, device: 'desktop', main: false }));
 
 describe('an app that stops during QA', () => {
   /** A lane with AE1-AE3 in hand and AE4 queued, whose app ran on a port nothing answers now. */
-  async function stoppedApp(start: string, step = 'lane-record', { stops = true, wave = 0 } = {}) {
+  async function stoppedApp(start: string, step = 'lane-record', { stops = true, wave = 0, login = '' } = {}) {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const qa = join(artifacts, 'qa');
@@ -34,18 +34,19 @@ describe('an app that stops during QA', () => {
     }
     writeJson(join(artifacts, 'qa-runtime', 'sessions.json'), [{ auth: '', second: '' }]);
     writeJson(join(artifacts, 'qa-runtime', 'apps.json'), [{ name: 'shop', url, ready: '/' }]);
-    writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: shop\n  paths: [apps/shop/]\n  start: ${start}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' });
+    writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: shop\n  paths: [apps/shop/]\n  start: ${start}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login, users: '' });
     const bin = join(dir, 'bin');
     fakePlaywright(bin);
     const answer = { results: [{ id: 'AE1', status: 'pass' }, { id: 'AE2', status: 'fail' }, { id: 'AE3', status: 'blocked', blocked_by: 'tool', evidence: 'net::ERR_CONNECTION_REFUSED' }].map(r => ({ device: 'desktop', observed: 'seen', done_before: '', looks: [], blocked_by: '', evidence: '', ...r })), summary: '' };
     const listing = outcomes(artifacts, [{ node_id: 'qa__testers.tester-1', state: 'completed', output: answer, loop_group_path: [{ groupId: 'qa__testers', iteration: 1 }] }]);
-    const env = { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing };
+    const env = { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing, ...(login && { QA_FAIL_SIGN_IN: '1' }) };
     // A round cut off before its record step takes the group in hand in its next pick, the same way.
     const recorded = runScript(`engineer-qa/scripts/${step}.ts`, { lanes: '1' }, { artifacts, cwd: dir, env });
     const lane = (file: string) => JSON.parse(readFileSync(join(qa, 'lanes', '1', file), 'utf8'));
     const answers = await fetch(url).then(r => r.text(), () => 'nothing');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
-    return { recorded, answers, results: lane('results.json'), queue: lane('queue.json'), current: lane('current.json') };
+    const finish = () => runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '' }, { artifacts, cwd: dir, env }).output;
+    return { qa, finish, recorded, answers, results: lane('results.json'), queue: lane('queue.json'), current: lane('current.json') };
   }
 
   test('is started again on its port, and what the tester saw on it, but a pass, is checked again', async () => {
@@ -74,6 +75,24 @@ describe('an app that stops during QA', () => {
     const late = await stoppedApp(fails, 'lane-record', { stops: false, wave: WAVE_MS + 1000 });
     expect(late.queue).toEqual([]);
     expect(late.results.at(-1).observed).toStartWith('Not checked: the app was started again during QA and did not start: ');
+  }, 60_000);
+
+  test('whose accounts cannot sign in after the start: QA waits for a person, with the checks left in the queue', async () => {
+    const server = `node -e "require('http').createServer((q, r) => r.end('back')).listen(process.env.PORT)"`;
+    for (const step of ['lane-record', 'lane-pick']) {
+      const { qa, finish, recorded, queue, current } = await stoppedApp(server, step, { login: "await page.goto('/');" });
+      expect(recorded.output).toMatchObject({ finished: true });
+      expect(current.checks).toEqual([]);
+      expect(queue.map((c: Check) => c.id)).toEqual(['AE4', 'AE2', 'AE3']);
+      expect(finish()).toMatchObject({ ran: true, passed: false, problem: 'sign-in', reason: expect.stringContaining('qa_login_test did not sign in') });
+      // What was seen before stands, and nothing is called unchecked.
+      expect(JSON.parse(readFileSync(join(qa, 'results.json'), 'utf8')).map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass']);
+      const checks = ['AE1', 'AE2', 'AE3', 'AE4'].map(id => ({ id, device: 'desktop' }));
+      expect(cutOff(checks, 1, qa)).toBe(true);
+      expect(pickGroup(1, qa)).toEqual([]);
+      startWave(qa);
+      expect(pickGroup(1, qa).map(c => c.id)).toEqual(['AE4', 'AE2', 'AE3']);
+    }
   }, 60_000);
 
   test('that does not start again leaves the checks not done as not checked, with why', async () => {
@@ -235,6 +254,19 @@ describe('blind QA start', () => {
     expect(starts()).toBe(2);
     first.stop();
   }, 30_000);
+  test('an app started ahead that serves a build starts again when the review changed the code', () => {
+    for (const [command, expected] of [[`echo build >/dev/null; echo start >> "$HOME/starts"; ${server}`, 2], [`echo start >> "$HOME/starts"; ${server}`, 1]] as const) {
+      const first = start({ command }, { env: { HOME: scratch() } });
+      const again = () => runScript('engineer-qa/scripts/start.ts', first.inputs, { artifacts: first.artifacts, cwd: first.dir, env: { PATH: first.path, HOME: String(first.home) } }).output;
+      const starts = () => readFileSync(join(String(first.home), 'starts'), 'utf8').trim().split('\n').length;
+      again();
+      expect(starts()).toBe(1);
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'a fix of the review'], { cwd: first.dir });
+      expect(again()).toMatchObject({ problem: '' });
+      expect(starts()).toBe(expected);
+      first.stop();
+    }
+  }, 60_000);
   test('the stop step removes only a secrets folder of its own', async () => {
     const result = start({});
     const elsewhere = scratch();
@@ -373,7 +405,7 @@ describe('blind QA starts the apps the change touches', () => {
     const started = qaStart('packages/ui/button.js', apps);
     expect(started.apps.split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);
   });
-  test('those of the run it goes on from keep their ports, and one added to the settings since starts too', () => {
+  test('apps started again in the same run keep their ports, and one added to the settings since starts too', () => {
     const free = Bun.serve({ port: 0, fetch: () => new Response('ok') });
     const url = `http://localhost:${free.port}`;
     free.stop(true);

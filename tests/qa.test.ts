@@ -53,6 +53,12 @@ describe('blind QA result', () => {
     expect(recorded().map((r: { id: string; device: string; status: string }) => `${r.id} ${r.device} ${r.status}`)).toEqual(['AE1 desktop pass', 'AE3 desktop fail', 'AE1 mobile pass']);
     expect(report()).toContain('1 of 1 checks passed.');
   });
+  test('results a run of 0.17 left, which had no word on the windows, are read as they are', () => {
+    const { looks: _, ...older } = pass('AE1');
+    const { output, recorded } = finish([older], { asked: ['AE1'], before: [{ ...older, id: 'AE3' }] });
+    expect(output).toMatchObject({ ran: true, passed: true });
+    expect(recorded()).toEqual([pass('AE3'), pass('AE1')]);
+  });
   test('a round in which no scenario was carried out is no QA result: the environment failed', () => {
     const blocked = (id: string) => ({ id, device: 'desktop', status: 'blocked', observed: 'the sign-in page rejects the account', looks: [], lane: 1 });
     const all = finish([blocked('AE1'), blocked('AE2')]);
@@ -176,11 +182,10 @@ describe('blind QA lanes', () => {
     const dir = qa();
     planned(dir, 'AE1!', 'AE2!', 'AE3');
     filmed(dir, 'AE1');
-    // The videos to finish are those of the main scenarios that passed.
-    expect(record(dir, [answer('AE1', 'pass'), answer('AE2', 'pass'), answer('AE3', 'pass')]).map(r => r.id)).toEqual(['AE1']);
+    record(dir, [answer('AE1', 'pass'), answer('AE2', 'pass'), answer('AE3', 'pass')]);
     expect(lane(dir, 1, 'queue.json')).toEqual([expect.objectContaining({ id: 'AE2', attempt: 2, note: expect.stringContaining('there is no video of it') })]);
     pickGroup(1, dir);
-    expect(record(dir, null).map(r => r.id)).toEqual(['AE2']);
+    record(dir, null);
     expect(lane(dir, 1, 'results.json').map((r: Answer) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE3 pass', 'AE2 pass']);
     // One that fails is not recorded again.
     planned(dir, 'AE1!');
@@ -252,7 +257,7 @@ describe('blind QA lanes', () => {
     expect(step('lane-record', outcomes(artifacts, [tester(1, 1, { results: [answer('AE1', 'pass'), answer('AE3', 'fail')], summary: 'new' }), tester(2, 1)]))).toEqual({ finished: false });
     expect(lane(dir, 1, 'results.json').map((r: Answer) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE3 fail']);
     expect(readFileSync(videoOf({ id: 'AE1', device: 'desktop' }, dir), 'utf8')).toBe('video AE1');
-    expect(readFileSync(`${videoOf({ id: 'AE1', device: 'desktop' }, dir)}.args`, 'utf8')).toContain('between(t,0.70,2.70)+between(t,57.70,60.20)');
+    expect(readFileSync(videoOf({ id: 'AE1', device: 'desktop' }, dir).replace(/webm$/, 'half.webm.args'), 'utf8')).toContain('between(t,0.70,2.70)+between(t,57.70,60.20)');
     // An earlier round's answer is not this one's: the tester that failed now gave none.
     expect(step('lane-pick')).toMatchObject({ has1: false, has2: true, work2: expect.stringContaining('It is checked again. The tester stopped without an answer.') });
     expect(step('lane-record', outcomes(artifacts, [tester(2, 1, { results: [answer('AE2', 'pass')], summary: 'old' }), tester(2, 2)]))).toEqual({ finished: true });
@@ -267,6 +272,20 @@ describe('blind QA lanes', () => {
     const again = step('lane-pick', outcomes(artifacts, [tester(1, 1, { results: [answer('AE1', 'fail'), answer('AE3', 'fail')], summary: 'lane one' }), tester(2, 1)]));
     expect(lane(dir, 1, 'results.json').map((r: { id: string }) => r.id)).toEqual(['AE1', 'AE3']);
     expect(again).toMatchObject({ finished: false, has1: false, has2: true });
+  });
+
+  test('a video a cut-off run did not come to make is made by the next step', () => {
+    const { dir, step } = lanes('## AE1: t\n\nSteps.\n', ['AE1!'], [[], []]);
+    filmed(dir, 'AE1');
+    const video = videoOf({ id: 'AE1', device: 'desktop' }, dir);
+    writeJson(join(dir, 'lanes', '1', 'queue.json'), []);
+    writeJson(join(dir, 'lanes', '1', 'results.json'), [{ ...answer('AE1', 'pass'), lane: 1 }]);
+    expect(step('lane-record')).toEqual({ finished: true });
+    expect(readFileSync(video, 'utf8')).toBe('video AE1');
+    // One that is there is not made again.
+    writeFileSync(video, 'made');
+    step('lane-record');
+    expect(readFileSync(video, 'utf8')).toBe('made');
   });
 
   test('a video keeps what was done and what came of it, and nothing of the time between', () => {

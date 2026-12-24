@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { answer, applyAuthor, applyDecision, applyValidation, applyWatch, type AuthorResult, drafts, type Facts, goOn, leftovers, LIMITS, lookFirst, needsLook, nextStep, type ReviewEnd } from '../workflows/.shared/flow.ts';
+import { answer, applyAuthor, applyDecision, applyValidation, applyWatch, type AuthorResult, drafts, type Facts, goOn, leftovers, LIMITS, lookFirst, needsLook, nextStep, type ReviewEnd, unanswered } from '../workflows/.shared/flow.ts';
 import type { Journal, Step } from '../workflows/.shared/journal.ts';
 import { keyOf } from '../workflows/.shared/journal.ts';
 
@@ -118,10 +118,27 @@ describe('the code review', () => {
       expect(j).toMatchObject({ outcome: 'published', prs: [{ review: 'did not complete after 2 rounds' }] });
     }
   });
+  test('an author who cannot fix what a whole round found leaves it as an open remark, and the review is not called incomplete', () => {
+    for (const over of [{ status: 'stuck', summary: 'needs another library' }, { status: 'failed', summary: 'needs another library' }] as const) {
+      const { log, j, remarks } = reviewed({ rounds: 5, findings }, { ...over, fixed: ['b'] });
+      expect(count(log, 'consult')).toBe(0);
+      expect(remarks).toEqual([expect.stringContaining('The code review (revmux) was stopped before its end: '), '[major] wrong']);
+      expect(remarks[0]).toContain('needs another library');
+      expect(j.prs[0]).toMatchObject({ review: 'stopped after 5 rounds with 1 serious finding open', reviewed: 't1' });
+    }
+  });
+  test('a finding counts as fixed in its own round: another round may give the same ID to another one', () => {
+    const [first, second, only] = [{ id: '1/a' }, { id: '2/a' }, { id: '2/b' }];
+    expect(unanswered([first, second, only], ['1/a'])).toEqual([second, only]);
+    expect(unanswered([first, second, only], ['a', 'b'])).toEqual([first, second]);
+    // What two failed rounds both found is said once.
+    const same = { gating: true, line: '[major] wrong' };
+    expect(reviewed({ rounds: 3, problem: 'p', failures: 2, findings: [{ id: '2/a', ...same }, { id: '3/a', ...same }] }).remarks).toEqual([expect.any(String), '[major] wrong']);
+  });
   test('an author who never gets a review done is not asked for a decision about it', () => {
     const { log, remarks } = drive(journal([['U1']], []), { author: step => [step.kind === 'review' ? null : said(), facts()] });
     expect([count(log, 'review'), count(log, 'consult')]).toEqual([LIMITS.attempts, 0]);
-    expect(remarks[0]).toContain('did not complete');
+    expect(remarks[0]).toContain('was stopped before its end: The step ended without an answer.');
   });
 });
 
@@ -139,6 +156,25 @@ describe('a login that expired', () => {
     expect(steps.filter(s => s.kind === 'validate').map(s => s.requirements)).toEqual([null, []]);
     expect(j.scenarios.map(s => s.status)).toEqual(['pass', 'pass']);
     expect(leftovers(j)).toEqual([]);
+  });
+  test('of the test accounts in the middle of QA keeps what the testers saw before it', () => {
+    const j = journal([['U1']], [['AE1', ['U1']], ['AE2', ['U1']]]);
+    const current: Step = { kind: 'validate', attempt: 1, consulted: false, note: '', scenarios: ['AE1@desktop', 'AE2@desktop'], requirements: null };
+    j.todo = [{ kind: 'validate', scenarios: null, requirements: null }];
+    applyValidation(j, current, { qa: { problem: 'sign-in', sign_in: 'no sign-in', results: [{ id: 'AE1', device: 'desktop', status: 'fail', observed: 'empty', looks: [] }] }, requirements: null });
+    expect(j.scenarios.map(s => s.status)).toEqual(['fail', 'pending']);
+    expect(j.step).toMatchObject({ kind: 'ask', stuck: { kind: 'validate', scenarios: current.scenarios } });
+    expect(j.todo).toHaveLength(1);
+  });
+  test('goes on with the same step in a new run too, from where the branches were when it began', () => {
+    const j = journal();
+    const before = { b1: 'c1' };
+    j.step = { kind: 'ask', attempt: 1, consulted: false, note: 'Codex: codex login', stuck: { kind: 'fix-validation', attempt: 2, consulted: false, note: '', before } };
+    goOn(j, 0);
+    expect(j.step).toMatchObject({ kind: 'fix-validation', attempt: 1, before, note: expect.stringContaining('Codex: codex login') });
+    j.step = { kind: 'ask', attempt: 1, consulted: false, note: '' };
+    goOn(j, 0);
+    expect(j.step).toBeNull();
   });
   test('of GitHub stops the wait for CI', () => {
     let expired = true;
@@ -290,6 +326,13 @@ describe('validation', () => {
     expect(count(older.log, 'validate')).toBe(1);
     expect(leftovers(older.j).map(l => l.text)).toEqual(['QA saw in scenario AE1@desktop: The dialog has no background. It was so before this change: the same on the base commit']);
     expect(drafts(older.j)).toEqual([]);
+  });
+  test('a window the author changed stays named when nobody could look at it again', () => {
+    const { j } = drive(journal(), {
+      looks: (key, at) => (key.startsWith('AE1') && !at.fix_rounds ? ['The dialog has no background.'] : []),
+      qa: (key, at) => (key.startsWith('AE1') && at.fix_rounds ? 'blocked' : 'pass'),
+    });
+    expect(leftovers(j).map(l => l.text)).toContain('QA saw in scenario AE1@desktop: The dialog has no background. The author changed it, and it was not looked at again');
   });
   test('a bug the author cannot reproduce changes nothing and is told as not confirmed', () => {
     const { log, j } = drive(journal(), { qa: key => (key.startsWith('AE1') ? 'fail' : 'pass'), author: step => [said(step.kind === 'fix-validation' ? { unconfirmed: [{ id: 'AE1', why: 'works' }] } : {}), facts({ files: step.kind === 'fix-validation' ? [] : ['a.ts'] })] });

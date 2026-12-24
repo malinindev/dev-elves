@@ -36,7 +36,11 @@ export type Facts = {
   /** After `review`: what revmux's own files say of it. */
   review?: ReviewEnd;
 };
-/** `problem`: why its last round is no verdict, or ''; `failures`: such rounds at its end, one after another. */
+/**
+ * `problem`: why its last round is no verdict, or ''; `failures`: such rounds at its end, one after
+ * another. `findings`: those of its last complete round and of the ones that failed after it, each
+ * `<round>/<ID>`: every round counts its findings anew.
+ */
 export type ReviewEnd = { rounds: number; problem: string; failures: number; findings: { id: string; gating: boolean; line: string }[] };
 
 export type AuthorResult = {
@@ -44,7 +48,7 @@ export type AuthorResult = {
   summary: string;
   /** What a person has to sign in to again before the step can go on, or ''. */
   sign_in: string;
-  /** review: findings of the last round fixed after it, by ID. */
+  /** review: findings fixed after their round, `<round>/<ID>`. */
   fixed: string[];
   /** After QA has run: the scenarios a change may have touched, by ID. */
   affected: string[];
@@ -68,6 +72,13 @@ export type Validation = {
 };
 /** `unsure`: what could not be learnt of CI, true until the next watch; `remarks` stay; `sign_in`: GitHub no longer takes the login. */
 export type Watched = { red: Red[]; comments: number; unsure: string[]; remarks: string[]; sign_in: string };
+
+/** The findings nobody fixed. A bare ID names one only when no other round has the same. */
+export const unanswered = <T extends { id: string }>(findings: T[], fixed: string[]): T[] => {
+  const bare = (id: string) => id.slice(id.indexOf('/') + 1);
+  const alone = (id: string) => findings.filter(f => bare(f.id) === bare(id)).length === 1;
+  return findings.filter(({ id }) => !fixed.includes(id) && !(fixed.includes(bare(id)) && alone(id)));
+};
 
 const step = (kind: Step['kind'], fields: Partial<Step> = {}): Step => ({ kind, attempt: 1, consulted: false, note: '', ...fields });
 const scopeOf = (journal: Journal, pr?: number) => (pr === undefined || journal.prs.length < 2 ? WHOLE : (journal.prs[pr]?.name ?? WHOLE));
@@ -165,6 +176,9 @@ export function finish(journal: Journal, outcome: Journal['outcome'], reason = '
   Object.assign(journal, { stage: 'finished', step: null, todo: [], outcome, reason });
 }
 
+/** The step that waited for a sign-in, to go on with once a person has renewed it. */
+const signedIn = (stuck: Step, note: string): Step => ({ ...stuck, attempt: 1, note: `This step stopped for a sign-in (${note}), which a person has renewed. Go on from what is done already.` });
+
 /**
  * A person's answer to a pause. `goOn` works on: for as long again after the time ran out, or with
  * the same step once more after a sign-in; otherwise what is ready is published.
@@ -173,7 +187,7 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
   const { stuck, note = '' } = journal.step ?? {};
   journal.step = null;
   if (goOn) {
-    if (stuck) journal.step = { ...stuck, attempt: 1, note: `This step stopped for a sign-in (${note}), which a person has renewed. Go on from what is done already.` };
+    if (stuck) journal.step = signedIn(stuck, note);
     else journal.deadline = now + LIMITS.hours * 3_600_000;
     journal.mcp_down = [];
     return [];
@@ -213,7 +227,8 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
 export function goOn(journal: Journal, now: number) {
   journal.new_author = true;
   journal.deadline = now + LIMITS.hours * 3_600_000;
-  if (journal.step?.kind === 'ask' || journal.step?.kind === 'finish') journal.step = null;
+  if (journal.step?.kind === 'ask') journal.step = journal.step.stuck ? signedIn(journal.step.stuck, journal.step.note) : null;
+  if (journal.step?.kind === 'finish') journal.step = null;
   if (journal.outcome === 'not-published') Object.assign(journal, { stage: 'publish', todo: [{ kind: 'publish' }], outcome: '', reason: '' });
   if (journal.outcome === 'stopped') Object.assign(journal, { stage: 'build', stopped: false, publish_count: journal.prs.length, outcome: '', reason: '' });
 }
@@ -238,8 +253,12 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
   }
   if (!result || problem || status === 'stuck') {
     const why = problem || result?.summary || 'The step is stuck.';
+    if (current.consulted) return giveUp(journal, current, why);
     // Nobody decides on a review that does not run: the code goes on without it.
-    if (current.consulted || current.kind === 'review') return giveUp(journal, current, why);
+    if (current.kind === 'review') {
+      journal.step = null;
+      return { remarks: reviewEnded(journal, current, result?.fixed ?? [], facts, why).map(text => ({ scope: scopeOf(journal, current.pr), text })), undo: 'uncommitted' };
+    }
     journal.step = step('consult', { stuck: current, note: why });
     return { remarks: [] };
   }
@@ -251,7 +270,7 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
       unitDone(journal, current);
       return { remarks: [...said, ...(facts.files.length ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${result.summary}` }])] };
     case 'review':
-      return { remarks: [...said, ...reviewEnded(journal, current, result, facts).map(text => ({ scope, text }))] };
+      return { remarks: [...said, ...reviewEnded(journal, current, result.fixed, facts).map(text => ({ scope, text }))] };
     case 'fix-validation':
       validationFixed(journal, result, facts);
       return { remarks: said };
@@ -285,21 +304,26 @@ function unitDone(journal: Journal, current: Step) {
 const unreviewed = (current: Step, { review }: Facts) =>
   current.kind === 'review' && review?.problem && review.failures < LIMITS.reviewFailures ? `The review has no complete last round: ${review.problem}` : '';
 
-/** Ends the review of a pull request; returns what it leaves open. The ones below, changed or not, are not reviewed again. */
-function reviewEnded(journal: Journal, current: Step, result: AuthorResult, { review, tips }: Facts): string[] {
+/**
+ * Ends the review of a pull request; returns what it leaves open, after `cutShort`, why its author
+ * could not take it to its end. The ones below, changed or not, are not reviewed again.
+ */
+function reviewEnded(journal: Journal, current: Step, fixed: string[], { review, tips }: Facts, cutShort = ''): string[] {
   const at = current.pr ?? 0;
   journal.prs.slice(0, at + 1).forEach((pr, i) => { pr.reviewed = tips[i] ?? pr.reviewed; });
   const pr = journal.prs[at] as Pr;
   pr.status = 'done';
-  const open = (review?.findings ?? []).filter(f => !result.fixed.includes(f.id));
+  const open = unanswered(review?.findings ?? [], fixed);
+  // Rounds that failed may each have found the same.
+  const lines = [...new Set(open.map(f => f.line))];
   const rounds = `${review?.rounds ?? 0} ${review?.rounds === 1 ? 'round' : 'rounds'}`;
   if (!review || review.problem) {
     pr.review = `did not complete after ${rounds}`;
-    return [`The code review (revmux) did not complete, so this code went on without a clean review: ${review?.problem || 'it left no report'}`, ...open.map(f => f.line)];
+    return [`The code review (revmux) did not complete, so this code went on without a clean review: ${[review?.problem || 'it left no report', cutShort].filter(Boolean).join('. ')}`, ...lines];
   }
   const gating = open.filter(f => f.gating).length;
-  pr.review = gating ? `stopped after ${rounds} with ${gating} serious ${gating === 1 ? 'finding' : 'findings'} open` : `clean after ${rounds}`;
-  return open.map(f => f.line);
+  pr.review = gating ? `stopped after ${rounds} with ${gating} serious ${gating === 1 ? 'finding' : 'findings'} open` : cutShort ? `stopped after ${rounds}` : `clean after ${rounds}`;
+  return [...(cutShort ? [`The code review (revmux) was stopped before its end: ${cutShort}`] : []), ...lines];
 }
 
 /** The last round of fixes starts with an independent look at what survived the ones before. */
@@ -323,7 +347,7 @@ function validationFixed(journal: Journal, result: AuthorResult, facts: Facts) {
   if (!facts.files.length) return;
   const { scenarios, requirements } = openFindings(journal);
   const fixed = looks.filter(l => l.status === 'open');
-  for (const look of fixed) look.status = 'fixed';
+  for (const look of fixed) look.status = 'changed';
   const again = keysOf(journal, [...result.affected, ...scenarios.map(keyOf), ...fixed.map(l => l.scenario)]);
   const ids = requirements.map(r => r.id);
   if (journal.stage === 'validate') return void journal.todo.unshift({ kind: 'validate', scenarios: again, requirements: ids });
@@ -366,11 +390,6 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
       unitDone(journal, current);
       for (const unit of journal.prs[current.pr ?? 0]?.units ?? []) if (unit.id === current.unit) unit.left = true;
       return { remarks: leave(`Unit ${current.unit} was left before it was done: ${why}`), undo: 'uncommitted' };
-    case 'review': {
-      const pr = journal.prs[current.pr ?? 0] as Pr;
-      Object.assign(pr, { status: 'done', review: 'did not complete' });
-      return { remarks: leave(`The code review (revmux) did not complete, so this code went on without a clean review: ${why}`), undo: 'uncommitted' };
-    }
     case 'fix-validation':
       if (journal.stage === 'publish') journal.delivery_bug_fixed = true;
       else journal.fix_rounds = LIMITS.fixRounds;
@@ -408,10 +427,9 @@ export function applyValidation(journal: Journal, current: Step, found: Validati
   journal.step = null;
   const signIn = found.qa?.sign_in;
   if (signIn) journal.step = step('ask', { stuck: { ...current, requirements: [] }, note: signIn });
-  else {
-    journal.todo.shift();
-    takeResults(journal, current, found.qa);
-  }
+  else journal.todo.shift();
+  // What the testers saw before a sign-in failed stands, whatever a person answers.
+  takeResults(journal, signIn ? (current.scenarios ?? []).filter(key => found.qa?.results.some(r => keyOf(r) === key)) : (current.scenarios ?? []), found.qa);
   const leave: Leave[] = [];
   if (found.requirements) {
     if (current.requirements === null) {
@@ -436,15 +454,17 @@ export function applyValidation(journal: Journal, current: Step, found: Validati
 }
 
 /** Writes down what QA found of the scenarios it was asked for, and of the windows on the way. */
-function takeResults(journal: Journal, current: Step, qa: Validation['qa']) {
-  for (const s of journal.scenarios.filter(s => current.scenarios?.includes(keyOf(s)))) {
+function takeResults(journal: Journal, asked: string[], qa: Validation['qa']) {
+  for (const s of journal.scenarios.filter(s => asked.includes(keyOf(s)))) {
     const got = qa?.results.find(r => keyOf(r) === keyOf(s));
     const why = got?.observed || qa?.problem || 'blind QA gave no result';
     if (got && got.status !== 'blocked') Object.assign(s, { status: got.status, observed: got.observed });
     else if (s.status === 'fail') Object.assign(s, { status: 'unproven', observed: `It failed: ${s.observed} It could not be checked again: ${why}` });
     else Object.assign(s, { status: 'blocked', observed: why });
+    // Looked at again; one that is still wrong is reported anew.
+    if (got && got.status !== 'blocked') for (const look of journal.looks) if (look.scenario === keyOf(s) && look.status === 'changed') look.status = 'fixed';
     for (const text of got?.looks ?? []) {
-      if (journal.looks.some(l => l.text === text && l.status !== 'fixed')) continue;
+      if (journal.looks.some(l => l.text === text && l.status !== 'fixed' && l.status !== 'changed')) continue;
       journal.looks.push({ id: `L${journal.looks.length + 1}`, scenario: keyOf(s), text, status: 'open', why: '' });
     }
   }
@@ -485,7 +505,7 @@ export function leftovers(journal: Journal): Leave[] {
   ].map(whole).concat(
     published ? draftReasons(journal, true).map(({ at, why }) => ({ scope: scopeOf(journal, at), text: `This pull request is left a draft: ${why}.` })) : [],
     journal.scenarios.filter(s => said[s.status]).map(s => ({ scope: scopeOf(journal, prOfScenario(journal, s)), text: `QA: scenario ${s.id} (${s.device}), “${s.title}”, ${said[s.status]}${s.observed ? `: ${s.observed}` : '.'}` })),
-    journal.looks.filter(l => l.status !== 'fixed').map(l => whole(`QA saw in scenario ${l.scenario}: ${l.text.replace(/[.\s]+$/, '')}.${{ open: '', fixed: '', older: ' It was so before this change', left: ' Not fixed' }[l.status]}${l.why && `: ${l.why}`}`)),
+    journal.looks.filter(l => l.status !== 'fixed').map(l => whole(`QA saw in scenario ${l.scenario}: ${l.text.replace(/[.\s]+$/, '')}.${{ open: '', fixed: '', changed: ' The author changed it, and it was not looked at again', older: ' It was so before this change', left: ' Not fixed' }[l.status]}${l.why && `: ${l.why}`}`)),
     Object.entries(journal.requirements).filter(([, r]) => met[r.status]).map(([id, r]) => whole(`Requirement ${id} ${met[r.status]}: ${r.evidence}`)),
   );
 }

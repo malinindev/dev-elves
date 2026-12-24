@@ -40,19 +40,32 @@ const write = (file: string, value: unknown) => {
   renameSync(`${file}.tmp`, file);
 };
 
-/** The checks of this round, whether it was cut off before its report, and whether testers ran in it. */
-export type Round = { checks: Named[]; finished: boolean; judged?: boolean };
+/** A list of results: before 0.18.0 they had no `looks`, and a run may go on from those. */
+export const readResults = (file: string): Result[] => read<(Omit<Result, 'looks'> & Partial<Result>)[]>(file, []).map(result => ({ ...result, looks: result.looks ?? [] }));
+
+/**
+ * The checks of this round, whether it was cut off before its report, and whether testers ran in
+ * it. `signed_out`: why the accounts could not sign in when the apps started again: the round waits
+ * for a person, with the checks left in the lanes.
+ */
+export type Round = { checks: Named[]; finished: boolean; judged?: boolean; signed_out?: string };
 const roundFile = (dir: string) => join(dir, 'round.json');
-export const roundChecks = (dir = QA_DIR()) => read<Round>(roundFile(dir), { checks: [], finished: true }).checks;
+const round = (dir: string) => read<Round>(roundFile(dir), { checks: [], finished: true });
+export const roundChecks = (dir = QA_DIR()) => round(dir).checks;
+export const signedOut = (dir = QA_DIR()) => round(dir).signed_out ?? '';
 export const finishRound = (judged: boolean, dir = QA_DIR()) => write(roundFile(dir), { checks: roundChecks(dir), finished: true, judged } satisfies Round);
 /** Whether a round over these checks in as many lanes was cut off: its lanes go on, with what they have. */
 export function cutOff(checks: Named[], lanes: number, dir = QA_DIR()): boolean {
-  const round = read<Round>(roundFile(dir), { checks: [], finished: true });
-  return !round.finished && existsSync(laneDir(lanes, dir)) && !existsSync(laneDir(lanes + 1, dir)) && JSON.stringify(round.checks) === JSON.stringify(checks);
+  const last = round(dir);
+  return !last.finished && existsSync(laneDir(lanes, dir)) && !existsSync(laneDir(lanes + 1, dir)) && JSON.stringify(last.checks) === JSON.stringify(checks);
 }
 
 const waveFile = (dir: string) => join(dir, 'lanes', 'wave.json');
-export const startWave = (dir = QA_DIR(), now = Date.now()) => write(waveFile(dir), now);
+/** The apps have started and the accounts are signed in: the testers may work. */
+export function startWave(dir = QA_DIR(), now = Date.now()) {
+  write(waveFile(dir), now);
+  if (signedOut(dir)) write(roundFile(dir), { checks: roundChecks(dir), finished: false } satisfies Round);
+}
 const waveOver = (dir: string) => Date.now() - read<number>(waveFile(dir), Date.now()) > WAVE_MS;
 
 /** Empties every lane and deals the checks out one by one, in turn, the desktop's first; their earlier videos go. */
@@ -78,11 +91,12 @@ const queued = (lane: number, dir: string) => read<Check[]>(join(laneDir(lane, d
 
 /**
  * Takes the lane's next group off its queue: the first check and up to GROUP_SIZE - 1 more on the
- * same device. Notes it, with when it started, for `recordLane`. Empty when the queue is.
+ * same device. Notes it, with when it started, for `recordLane`. Empty when the queue is, or when
+ * the round waits for a sign-in.
  */
 export function pickGroup(lane: number, dir = QA_DIR(), now = Date.now()): Check[] {
   const folder = laneDir(lane, dir);
-  if (!existsSync(folder)) return [];
+  if (!existsSync(folder) || signedOut(dir)) return [];
   const queue = queued(lane, dir);
   const group = queue.filter(check => check.device === queue[0]?.device).slice(0, GROUP_SIZE);
   write(join(folder, 'current.json'), { checks: group, started: now } satisfies Current);
@@ -150,21 +164,20 @@ function outcome(check: Check, answers: Answer[] | null, errors: ToolError[], se
 /**
  * Takes the answer of the lane's tester (null when it gave none: it failed or stopped) for the
  * group it had: keeps each result, and puts back each check that has none with the reason.
- * `stopped` names the apps that stopped during the session. Returns the main scenarios that passed.
+ * `stopped` names the apps that stopped during the session.
  */
-export function recordLane(lane: number, answer: { results: Answer[]; summary: string } | null, dir = QA_DIR(), stopped = ''): Result[] {
+export function recordLane(lane: number, answer: { results: Answer[]; summary: string } | null, dir = QA_DIR(), stopped = '') {
   const folder = laneDir(lane, dir);
   const { checks, started } = inHand(lane, dir);
-  if (!checks.length) return [];
+  if (!checks.length) return;
   const errors = readFileSync(toolErrorsFile(lane, dir), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as ToolError).filter(e => e.at >= started);
   const second = hasSecondUser(lane, dir);
   const after = checks.map(check => outcome(check, answer?.results ?? null, errors, second, stopped, isRecorded(check, lane, dir)));
   const fresh = after.filter(each => 'status' in each).map((seen): Result => ({ ...seen, lane }));
-  write(join(folder, 'results.json'), [...read<Result[]>(join(folder, 'results.json'), []), ...fresh]);
+  write(join(folder, 'results.json'), [...readResults(join(folder, 'results.json')), ...fresh]);
   write(join(folder, 'queue.json'), [...queued(lane, dir), ...after.filter(each => 'attempt' in each)]);
   write(join(folder, 'current.json'), { checks: [], started: 0 } satisfies Current);
   if (answer?.summary.trim()) appendFileSync(join(folder, 'summary.md'), `${answer.summary.trim()}\n\n`);
-  return fresh.filter(seen => seen.status === 'pass' && checks.some(check => check.main && check.id === seen.id));
 }
 
 /** Whether the lane has a group picked and not yet recorded. */
@@ -188,7 +201,7 @@ export function abandonLanes(lanes: number, why: string, dir = QA_DIR()) {
     const folder = laneDir(lane, dir);
     if (!existsSync(folder)) continue;
     const left = [...inHand(lane, dir).checks, ...queued(lane, dir)].map(({ id, device, kept }): Result => ({ ...(kept ?? { id, device, status: 'blocked', observed: `Not checked: ${why}`, looks: [] }), lane }));
-    write(join(folder, 'results.json'), [...read<Result[]>(join(folder, 'results.json'), []), ...left]);
+    write(join(folder, 'results.json'), [...readResults(join(folder, 'results.json')), ...left]);
     write(join(folder, 'queue.json'), []);
     write(join(folder, 'current.json'), { checks: [], started: 0 } satisfies Current);
   }
@@ -196,34 +209,37 @@ export function abandonLanes(lanes: number, why: string, dir = QA_DIR()) {
 
 /**
  * Takes the answers of every lane's group in hand, `answerOf(lane)` (null when its tester gave
- * none), and makes the videos of the main scenarios that passed. An app that stopped is started
- * again before the next testers, and so are all of them once the wave has lasted an hour; when they
- * do not start, the lanes' work ends.
+ * none), and makes the videos of the scenarios that passed, also those a cut-off run did not come
+ * to. An app that stopped is started again before the next testers, and so are all of them once the
+ * wave has lasted an hour; when they do not start, the lanes' work ends, and when the accounts
+ * cannot sign in, it waits.
  */
 export async function recordSessions(lanes: number, answerOf: (lane: number) => { results: Answer[]; summary: string } | null, dir = QA_DIR()) {
   const stopped = (await appsDown()).join(', ');
   const numbers = Array.from({ length: Math.min(lanes, MAX_LANES) }, (_, i) => i + 1).filter(lane => groupInHand(lane, dir));
-  await finishVideos(numbers.flatMap(lane => recordLane(lane, answerOf(lane), dir, stopped)), dir);
+  for (const lane of numbers) recordLane(lane, answerOf(lane), dir, stopped);
+  await finishVideos(laneResults(dir).results.filter(seen => seen.status === 'pass'), dir);
   if (lanesFinished(lanes, dir) || (!stopped && !waveOver(dir))) return;
   // Under the step's time: the seed takes up to 5 minutes, each app up to 5 more.
-  const error = await restartApps(Date.now() + 25 * 60_000);
-  if (error) abandonLanes(lanes, `the app${stopped ? ` (${stopped})` : ''} was started again during QA and did not start: ${error.slice(0, 1000)}`, dir);
+  const { error, signedOut: waits } = await restartApps(Date.now() + 25 * 60_000);
+  if (waits) write(roundFile(dir), { checks: roundChecks(dir), finished: false, signed_out: error } satisfies Round);
+  else if (error) abandonLanes(lanes, `the app${stopped ? ` (${stopped})` : ''} was started again during QA and did not start: ${error.slice(0, 1000)}`, dir);
   else startWave(dir);
 }
 
-/** Whether every lane's queue is empty. */
-export const lanesFinished = (lanes: number, dir = QA_DIR()): boolean => Array.from({ length: lanes }, (_, i) => queued(i + 1, dir)).every(queue => !queue.length);
+/** Whether every lane's queue is empty, or waits for a sign-in. */
+export const lanesFinished = (lanes: number, dir = QA_DIR()): boolean => Boolean(signedOut(dir)) || Array.from({ length: lanes }, (_, i) => queued(i + 1, dir)).every(queue => !queue.length);
 
 const lanesOf = (dir: string) => Array.from({ length: MAX_LANES }, (_, i) => i + 1).filter(lane => existsSync(laneDir(lane, dir)));
 /** What an earlier session saw of checks QA stopped before it came to them again. */
 export const seenLeft = (dir = QA_DIR()): Result[] =>
-  lanesOf(dir).flatMap(lane => [...inHand(lane, dir).checks, ...queued(lane, dir)].flatMap(({ kept }) => (kept ? [{ ...kept, lane }] : [])));
+  lanesOf(dir).flatMap(lane => [...inHand(lane, dir).checks, ...queued(lane, dir)].flatMap(({ kept }) => (kept ? [{ ...kept, looks: kept.looks ?? [], lane }] : [])));
 
 /** The results every lane kept, and the testers' summaries. */
 export function laneResults(dir = QA_DIR()): { results: Result[]; summary: string } {
   const folders = lanesOf(dir).map(lane => laneDir(lane, dir));
   return {
-    results: folders.flatMap(folder => read<Result[]>(join(folder, 'results.json'), [])),
+    results: folders.flatMap(folder => readResults(join(folder, 'results.json'))),
     summary: folders.map(folder => (existsSync(join(folder, 'summary.md')) ? readFileSync(join(folder, 'summary.md'), 'utf8').trim() : '')).filter(Boolean).join('\n\n'),
   };
 }

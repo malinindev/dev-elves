@@ -53,7 +53,8 @@ nodes:
     display: { label: "Plan review (revmux)" }
     depends_on: [plan, sign-in]
     trigger_rule: none_failed_min_one_success
-    when: "$plan.output.status == 'planned'"
+    # A plan that could not be written for want of a login is written here, once a person has signed in.
+    when: &has-plan "$plan.output.status == 'planned' || $plan.output.status == 'blocked' && $plan.output.sign_in != ''"
     loop_group:
       max_iterations: 10
       until_bash: 'd=$reviewed.output.done; [ "$d" = true ]'
@@ -72,7 +73,7 @@ nodes:
           retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
           with:
             task_name: plan
-            signed_in: "$plan.output.sign_in $LOOP_PREV.ask-review.output.sign_in"
+            signed_in: "$plan.output.sign_in $LOOP_PREV.reviewed.output.sign_in"
           output_format:
             type: object
             additionalProperties: false
@@ -89,21 +90,20 @@ nodes:
           trigger_rule: all_done
           script: reviewed
           runtime: bun
-          with:
-            said: { from: $ask-review.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false
             properties:
               done: { type: boolean }
-            required: [done]
+              sign_in: { type: string }
+            required: [done, sign_in]
 
         - id: sign-in-review
           display: { label: "Sign in again" }
           depends_on: [reviewed]
           when: "$reviewed.output.done == 'false'"
           wait:
-            attention: $ask-review.output.sign_in
+            attention: $reviewed.output.sign_in
             form: select
             options:
               - { id: continue, label: Signed in, does: Goes on from the same place. }
@@ -112,7 +112,7 @@ nodes:
   - id: extract
     display: { label: "Execution data" }
     depends_on: [review]
-    when: "$plan.output.status == 'planned'"
+    when: *has-plan
     trigger_rule: all_done
     command: extract
     mcp: { path: .ew-mcp.json, optional: true }

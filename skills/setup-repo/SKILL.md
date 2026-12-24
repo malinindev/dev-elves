@@ -136,7 +136,8 @@ is caught by CI: after the push the run waits for CI on every pull request and f
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
-  one. Say what else the app needs to work in a browser, such as a backend or emulators. When the
+  one, and then with the word `build` in the command: QA starts the app while the code is still
+  reviewed, and by that word it knows to start it again when the code has changed. Say what else the app needs to work in a browser, such as a backend or emulators. When the
   project starts that separately (for example with its dev command), do not start it in the QA
   command: tell the user it must be running during a task, and that such tasks then run one at a
   time, since they share it. When the QA command starts them itself, they stop with it: QA
@@ -233,15 +234,15 @@ Leave out what you cannot find. Never invent a script the project does not have.
 Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
 files, and the full test suites stay in CI; name each check you wrapped because its tool exits 0
 on findings, and each gate on the push folded into a check command. For each setting left out,
-say what that means: without `commit_checks`, only the author checks its own work; without a
-way to start the app, blind QA does not run and a UI change's pull requests say so in their open
+say what that means: without `commit_checks`, the author runs the lint and types it finds in the
+project; without a way to start the app, blind QA does not run and a UI change's pull requests say so in their open
 remarks; without `qa_login_test`, QA tests as a guest; without `review_bots`, no bot is
 asked to review.
 
 Ask, in one message, unless the user already said:
 
-- **Languages.** `doc_language`, the language of the brief, the specification, the plan and the
-  report; and `title_language`, the language of document titles and pull request titles. Suggest
+- **Languages.** `doc_language`, the language of the brief, the specification and the plan (what
+  goes into a pull request, the report included, is in English); and `title_language`, the language of document titles and pull request titles. Suggest
   what the repository shows: the language of recent pull request titles
   (`gh pr list --state merged --limit 10 --json title`) for titles, and the language the user
   writes to you in for documents. Write both as the language's English name, such as `Russian`.

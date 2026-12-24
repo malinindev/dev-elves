@@ -14,7 +14,7 @@ type Slice = { name: string; title: string; branch: string; units: string[] };
 type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[]; requirements: string[]; mcp: string[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-const planned = JSON.parse(input('planned')) as { status: string; reason: string };
+const planned = JSON.parse(input('planned')) as { status: string; reason: string; sign_in: string };
 const text = input('extracted');
 const extracted = (text && text !== 'null' ? JSON.parse(text) : null) as Extracted | null;
 
@@ -79,7 +79,9 @@ function approved(plan: Extracted) {
 const twice = (ids: string[]) => new Set(ids).size !== ids.length;
 const fail = (reason: string, status = 'blocked') => emit({ status, reason, units: 0, prs: 0, scenarios: 0 });
 if (import.meta.main) {
-  if (planned.status !== 'planned') fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
+  // One that waited for a sign-in was written after it, in the review's step, if it could be.
+  const resumed = planned.status === 'blocked' && planned.sign_in.trim() && extracted?.units.length;
+  if (planned.status !== 'planned' && !resumed) fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
   else if (!extracted?.units.length) refuse('the plan has no implementation units');
   else if (twice(extracted.units.map(u => u.id))) fail(`The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`);
   else if (twice(extracted.scenarios.map(s => s.id))) fail(`The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`);

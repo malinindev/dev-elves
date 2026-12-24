@@ -8,6 +8,7 @@ import { applyAuthor, applyDecision, applyValidation, applyWatch, type Applied, 
 import { changedFiles, cleanUp, commitOf, forkPoint, keepUndone, refsOf, restore, stackProblem } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
+import { latestOutput } from '../../.shared/outcomes.ts';
 import { appendProgress } from '../../.shared/progress.ts';
 import { confirmPublished, SEEN, SEEN_NEXT, writeReport } from '../../.shared/pull-requests.ts';
 import { QA_DIR } from '../../.shared/qa-app.ts';
@@ -107,6 +108,7 @@ if (journal.step && number > journal.applied) {
   // Comments count as seen once the watch that found them is recorded.
   if (existsSync(SEEN_NEXT())) renameSync(SEEN_NEXT(), SEEN());
 }
-const report = given<Parameters<typeof writeReport>[0]>('report');
+// Read from the listing: a binding to a report that failed would fail this step with it.
+const report = latestOutput('work.report') as Parameters<typeof writeReport>[0] | null;
 if (report) writeReport(report);
 emit({ finished: journal.stage === 'finished' });

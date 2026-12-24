@@ -31,14 +31,16 @@ its recommended choice wherever it would ask. What it does not know:
   {{after_fix}}
 - A round that fails or loses a reviewer: run it again once. When that fails too, stop the review and
   return `done`: the pipeline sees it in the archive and goes on. When the cause is a login that no
-  longer works (`codex login status`, `claude auth status`), return it in `sign_in` instead.
+  longer works (the round's log says so; `codex login status` cannot tell), return it in `sign_in`
+  instead.
 - Commit locally and never push.
 
 {{changed_below}}
 
-Return `done` when the review has ended, clean or not. In `fixed`, the IDs of the findings of the
-last round that you fixed after it: every other one goes into the pull request as an open remark, so do
-not repeat them in `remarks`. In `summary`, how many rounds there were and why the review ended.
+Return `done` when the review has ended, clean or not. In `fixed`, the findings you fixed after their
+round, each as `<round>/<ID>`, such as `02-after-fix/bugs-1`: those of the last round in which every
+reviewer reported, and of the rounds that failed after it. Every other one goes into the pull request as
+an open remark, so do not repeat them in `remarks`. In `summary`, how many rounds there were and why the review ended.
 
 The branches, bottom first, as they were when this step first started:
 

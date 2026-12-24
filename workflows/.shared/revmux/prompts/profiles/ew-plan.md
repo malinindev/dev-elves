@@ -36,8 +36,8 @@ Any of these may read `none provided`; calibrate to what you were given.
 ## Severity bar
 
 Severity is what goes wrong if the plan is executed as written, and whether fixing it later
-changes the plan itself. The build checks every unit with the project's linter, types and tests
-and reviews its code, so a mistake those catch costs less there than here.
+changes the plan itself. The build runs the tests of every unit and, before the review of a pull
+request's code, the project's linter and types, so a mistake those catch costs less there than here.
 
 - **critical** — the plan cannot work, breaks something users rely on, or loses data.
 - **major** — fixing it changes the plan's structure: a unit is missing, must be split or merged,

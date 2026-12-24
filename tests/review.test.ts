@@ -29,10 +29,10 @@ describe('how a review ended', () => {
       problem: '',
       failures: 0,
       findings: [
-        { id: 'b-1', gating: true, line: '[major] Lost write (src/a.ts:12)' },
-        { id: 'b-2', gating: false, line: '[minor] Name the hook' },
-        { id: 'q1', gating: false, line: '[question] Should the cap apply to admins?' },
-        { id: 'o-1', gating: false, line: '[question] Is the old flag still read? (a.ts:3)' },
+        { id: '2-round/b-1', gating: true, line: '[major] Lost write (src/a.ts:12)' },
+        { id: '2-round/b-2', gating: false, line: '[minor] Name the hook' },
+        { id: '2-round/q1', gating: false, line: '[question] Should the cap apply to admins?' },
+        { id: '2-round/o-1', gating: false, line: '[question] Is the old flag still read? (a.ts:3)' },
       ],
     });
   });
@@ -42,11 +42,18 @@ describe('how a review ended', () => {
   });
   test('a round some reviewer did not report in, was cut off or is broken is no verdict: the last whole one stands', () => {
     const good = { sources: whole, findings: [major] };
-    expect(ended(good, null)).toMatchObject({ rounds: 2, failures: 1, problem: 'the round ended without a report', findings: [{ id: 'b-1' }] });
-    expect(ended(good, null, '{"sources":')).toMatchObject({ failures: 2, findings: [{ id: 'b-1' }] });
-    expect(ended(good, { sources: { expected: 3, reported: 2, degraded: ['bugs'] }, findings: [] })).toMatchObject({ failures: 1, problem: '2 of 3 reviewers reported; degraded: bugs', findings: [{ id: 'b-1' }] });
+    expect(ended(good, null)).toMatchObject({ rounds: 2, failures: 1, problem: 'the round ended without a report', findings: [{ id: '1-round/b-1' }] });
+    expect(ended(good, null, '{"sources":')).toMatchObject({ failures: 2, findings: [{ id: '1-round/b-1' }] });
+    expect(ended(good, { sources: { expected: 3, reported: 2, degraded: ['bugs'] }, findings: [] })).toMatchObject({ failures: 1, problem: '2 of 3 reviewers reported; degraded: bugs', findings: [{ id: '1-round/b-1' }] });
     // With no whole round, what one of them found is better than nothing.
-    expect(ended({ findings: [minor] }, null)).toMatchObject({ failures: 2, findings: [{ id: 'b-2' }] });
+    expect(ended({ findings: [minor] }, null)).toMatchObject({ failures: 2, findings: [{ id: '1-round/b-2' }] });
+  });
+  test('what a round that failed after the last whole one did find stands beside it', () => {
+    const partial = { sources: { expected: 2, reported: 1, degraded: [] }, findings: [{ ...major, severity: 'critical', title: 'Lost page' }] };
+    expect(ended({ sources: whole, findings: [minor] }, { sources: whole, findings: [major] }, partial, null).findings.map(f => `${f.id} ${f.line}`)).toEqual(['2-round/b-1 [major] Lost write (src/a.ts:12)', '3-round/b-1 [critical] Lost page (src/a.ts:12)']);
+  });
+  test('a finding revmux could not verify is told as one', () => {
+    expect(ended({ sources: whole, findings: [{ ...major, verdict: 'unverified' }, { ...minor, verdict: 'confirmed' }] }).findings.map(f => f.line)).toEqual(['[major] Lost write (src/a.ts:12) (nobody verified it)', '[minor] Name the hook']);
   });
   test('a review nobody ran is a problem of its own', () => {
     expect(ended()).toEqual({ rounds: 0, problem: 'no round of it was run', failures: 0, findings: [] });

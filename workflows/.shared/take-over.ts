@@ -8,13 +8,13 @@ import { basename, join, relative } from 'node:path';
 import { EARLIER_RUNS, HEAD_FILE, hasPlan } from './earlier-run.ts';
 import { goOn, leftovers } from './flow.ts';
 import { cleanUp, commitOf, currentBranch, git, keepUndone } from './git-stack.ts';
-import { branchesOf, type Journal } from './journal.ts';
+import { branchesOf, current, type Journal } from './journal.ts';
 import { dropRemarks } from './remarks.ts';
 import { putBack, type Round } from './qa-lanes.ts';
 
 // Not taken over: Archon's own files, what the browser and the apps left, the lines told to the
 // person who waits, and what is written anew at the end. `review-copy` is what 0.17 and before left.
-const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'progress.md', 'report.md', 'timing.md', HEAD_FILE];
+const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'progress.md', 'report.md', join('ship', 'told.json'), 'timing.md', HEAD_FILE];
 
 /** Keeps what is not committed, or committed on no branch, where the next step, which starts from a clean checkout, does not lose it. */
 function setAside(from: string, to: string) {
@@ -92,7 +92,7 @@ export function takeOver(from: string, to: string, spec: string, now: number): {
   restoreHead(from, to, before);
   reopenQa(from, to, before);
   putBack(join(to, 'qa'));
-  const journal = JSON.parse(readFileSync(join(to, 'journal.json'), 'utf8')) as Journal;
+  const journal = current(JSON.parse(readFileSync(join(to, 'journal.json'), 'utf8')) as Journal, to);
   // Said at the end of the earlier run, and said again at the end of this one if it still holds.
   dropRemarks(leftovers(journal));
   goOn(journal, now);

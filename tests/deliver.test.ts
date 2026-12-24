@@ -50,9 +50,12 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   };
   const pick = (answered = '') => script('pick', { answered }) as unknown as Picked;
   const record = (picked: Picked, found: Record<string, unknown> = {}) => {
-    const none = { author: null, decided: null, qa: null, requirements: null, watched: null, report: null };
-    const given = Object.fromEntries(Object.entries({ ...none, ...found }).map(([name, value]) => [name, JSON.stringify(value)]));
-    return (script('record', { number: String(picked.number), ...given }) as { finished: boolean }).finished;
+    const none = { author: null, decided: null, qa: null, requirements: null, watched: null };
+    const { report, ...steps } = found;
+    const given = Object.fromEntries(Object.entries({ ...none, ...steps }).map(([name, value]) => [name, JSON.stringify(value)]));
+    // A report asked for and not given is one that failed.
+    const listing = outcomes(root, picked.report ? [{ node_id: 'work.report', state: report ? 'completed' : 'failed', output: report }] : []);
+    return (script('record', { number: String(picked.number), ...given }, { NODE_OUTCOMES_FILE: listing }) as { finished: boolean }).finished;
   };
   const journal = () => JSON.parse(readFileSync(join(artifacts, 'journal.json'), 'utf8')) as Journal;
   const remarks = (): string[] => (existsSync(join(artifacts, 'remarks.json')) ? JSON.parse(readFileSync(join(artifacts, 'remarks.json'), 'utf8')).map((r: { scope: string; text: string }) => `${r.scope}: ${r.text}`) : []);
@@ -286,6 +289,25 @@ describe('a login that expired', () => {
     w.signOut(false);
     expect(w.pick('stop').kind).toBe('finish');
     expect(w.journal().outcome).toBe('not-published');
+  }, 30_000);
+  test('of Codex asks before a step of its own, which would end the run', () => {
+    const w = world({ a: ['U1'] });
+    const codex = (body: string) => writeFileSync(join(w.bin, 'codex'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    // What is stored still looks signed in.
+    codex('[ "$1" = login ] && exit 0; echo "Your access token could not be refreshed. Please log out and sign in again." >&2; exit 1');
+    const asks = { kind: 'ask', judge: false, question: expect.stringContaining('The Codex login has expired: run `codex login` on the machine of this run.') };
+    writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'validate', step: null, todo: [{ kind: 'validate', scenarios: null, requirements: null }] });
+    expect(w.pick()).toMatchObject(asks);
+    // Still not signed in: it asks again.
+    expect(w.pick('continue')).toMatchObject(asks);
+    codex('echo "You have hit your usage limit" >&2; exit 1');
+    expect(w.pick('continue')).toMatchObject({ kind: 'validate', judge: true });
+    codex('echo "401 Unauthorized" >&2; exit 1');
+    const stuck = { kind: 'publish', attempt: 1, consulted: false, note: '' };
+    writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), step: { kind: 'consult', attempt: 1, consulted: false, note: 'refused', stuck } });
+    expect(w.pick()).toMatchObject(asks);
+    codex('exit 0');
+    expect(w.pick('continue').kind).toBe('consult');
   }, 30_000);
   test('of the test accounts asks before QA goes on without them', () => {
     const w = world({ a: ['U1'] }, {}, [scenario('AE1')]);
@@ -660,7 +682,27 @@ test('48 hours after the start the run asks, and the answer goes to the next ste
   expect(w.journal().outcome).toBe('stopped');
 });
 
+test('a report that failed costs its words, not what the step beside it found', () => {
+  const w = world({ a: ['U1'] });
+  writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'publish', step: null, pushes: 1, open: 1, todo: [{ kind: 'watch' }] });
+  const watch = w.pick();
+  expect(watch).toMatchObject({ kind: 'watch', report: true });
+  w.record(watch, { watched: { red: [], comments: 2, unsure: [], remarks: [], sign_in: '' } });
+  expect(w.journal().comments_left).toBe(2);
+  expect(existsSync(join(w.artifacts, 'ship', 'told.json'))).toBe(false);
+  // It is asked for again before the end.
+  writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), step: null, todo: [] });
+  expect(w.pick()).toMatchObject({ kind: 'finish', report: true });
+}, 30_000);
+
 describe('a run that goes on in a new one, on another version of the pack', () => {
+  test('its report is written anew: what the earlier one said of itself stays there', () => {
+    const w = world({ a: ['U1'] });
+    writeJson(join(w.artifacts, 'ship', 'told.json'), { summary: 'Nothing was published.', person: [] });
+    writeJson(join(w.artifacts, 'ship', 'prs.json'), []);
+    w.goOn();
+    expect(['told.json', 'prs.json'].map(file => existsSync(join(w.artifacts, 'ship', file)))).toEqual([false, true]);
+  }, 30_000);
   test('keeps the plan, the finished units and the work under way, and tells its new author so', () => {
     const w = world({ a: ['U1'], b: ['U2'] }, { task_key: 'PDF-7' });
     w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
@@ -807,7 +849,7 @@ describe('a run that goes on in a new one, on another version of the pack', () =
       ...older, prs: [{ ...a, status: 'reviewing' }, { ...b, status: 'done' }], scenarios: older.scenarios.map(({ main: _main, ...s }) => s),
       step: { kind: 'fix-review', attempt: 1, consulted: false, note: '' }, todo: [{ kind: 'replay', scenarios: [] }, { kind: 'publish' }], loops: {}, job: null,
     });
-    w.script('init');
-    expect(w.journal()).toMatchObject({ new_author: false, reruns: 0, looks: [], base: w.all.base, step: null, todo: [{ kind: 'publish' }], prs: [{ status: 'review', reviewed: '' }, { status: 'done' }], scenarios: [{ main: true }] });
+    w.goOn();
+    expect(w.journal()).toMatchObject({ new_author: true, reruns: 0, looks: [], base: w.all.base, step: null, todo: [{ kind: 'publish' }], prs: [{ status: 'review', reviewed: '' }, { status: 'done' }], scenarios: [{ main: true }] });
   });
 });

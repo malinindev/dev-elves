@@ -44,6 +44,8 @@ const PIDS_FILE = () => join(APPS_RECORD_DIR(), 'app.pids');
 const STOP_GRACE_MS = 30_000;
 /** The URL of each app, kept from the first start: a round's testers are told them once. */
 const APPS_FILE = () => join(RUNTIME_DIR(), 'apps.json');
+/** The commit the checkout was on when the apps last started. */
+const STARTED_ON_FILE = () => join(RUNTIME_DIR(), 'started-on');
 const READY_TIMEOUT_MS = 5 * 60_000;
 /** The settings of the QA start, kept so a restart of the apps between testers starts the same ones. */
 const SETTINGS_FILE = () => join(RUNTIME_DIR(), 'settings.json');
@@ -94,11 +96,7 @@ function appsForChange(apps: App[], base: string): App[] {
   const touched = apps.filter(app => app.paths.some(path => changed.some(file => file.startsWith(path))));
   return touched.length ? touched : apps;
 }
-/** The names of the apps a round needs, none when qa_apps cannot be read. */
-export function neededApps(settings: Settings): string[] {
-  const apps = configuredApps(settings);
-  return typeof apps === 'string' ? [] : appsForChange(apps, settings.base).map(app => app.name);
-}
+const headCommit = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -175,6 +173,7 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
     writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
     if (seeded.status !== 0) return { problem: 'environment', error: `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}` };
   }
+  writeFileSync(STARTED_ON_FILE(), headCommit());
   const saved = existsSync(APPS_FILE()) ? (JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[]) : [];
   const running: Running[] = [];
   for (const app of appsForChange(apps, settings.base)) {
@@ -433,16 +432,16 @@ export async function appsDown(): Promise<string[]> {
 /**
  * Starts the apps of this QA again, on their ports and after the seed, and signs in again: a
  * restarted emulator may not know the earlier sessions. Run between the testers' sessions, never
- * during one. Returns why it failed, or ''.
+ * during one. Returns why it failed, or ''; `signedOut`: the apps started, and the accounts could not sign in.
  */
-export async function restartApps(deadline: number): Promise<string> {
-  if (!existsSync(SETTINGS_FILE())) return 'QA kept no record of how it started the apps.';
+export async function restartApps(deadline: number): Promise<{ error: string; signedOut: boolean }> {
+  if (!existsSync(SETTINGS_FILE())) return { error: 'QA kept no record of how it started the apps.', signedOut: false };
   const settings = JSON.parse(readFileSync(SETTINGS_FILE(), 'utf8')) as Settings;
   const started = await startApps(settings, deadline);
-  if ('problem' in started) return started.error;
+  if ('problem' in started) return { error: started.error, signedOut: false };
   const { error } = signIn(settings.login, settings.users, started.apps[0]?.url ?? '');
   if (error) stopApp();
-  return error;
+  return { error, signedOut: Boolean(error) };
 }
 
 /** Whether the process a `<pid> <start time>` line names still runs. */
@@ -461,10 +460,20 @@ export function noteAhead(pid: number) {
   mkdirSync(RUNTIME_DIR(), { recursive: true });
   writeFileSync(AHEAD_FILE(), `${pid} ${startTime(pid)}`);
 }
-/** The apps the last start left running and answering, or [] when one of them does not. */
-export async function runningApps(): Promise<Running[]> {
-  if (!existsSync(PIDS_FILE()) || !existsSync(APPS_FILE()) || (await appsDown()).length) return [];
-  return JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[];
+/** A start command that builds serves what it built, not what the code has become since. */
+const servesBuild = (app: App) => /\bbuild\b/.test(app.start);
+/**
+ * The apps the last start left running, when a round can use them: they are all it needs, they
+ * answer, and none serves a build of code that has changed. Otherwise [].
+ */
+export async function runningApps(settings: Settings): Promise<Running[]> {
+  const configured = configuredApps(settings);
+  if (typeof configured === 'string' || !existsSync(PIDS_FILE()) || !existsSync(APPS_FILE()) || (await appsDown()).length) return [];
+  const running = JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[];
+  const needed = appsForChange(configured, settings.base);
+  const startedOn = existsSync(STARTED_ON_FILE()) ? readFileSync(STARTED_ON_FILE(), 'utf8') : '';
+  const usable = needed.every(app => running.some(({ name }) => name === app.name)) && (startedOn === headCommit() || !needed.some(servesBuild));
+  return usable ? running : [];
 }
 
 /**

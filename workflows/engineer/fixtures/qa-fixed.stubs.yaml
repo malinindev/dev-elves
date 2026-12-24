@@ -1,8 +1,10 @@
-# A UI feature. A login expires during the plan review, a person signs in again and the review goes on.
+# A UI feature. No plan can be written before a person signs in; the review's step writes it then. A login
+# expires during that review too, a person signs in again and the review goes on.
 # The author fixes what QA's one lane saw fail, Codex decides one the author is stuck on, QA rechecks
 # the scenario the fix touches, and the pull request carries an open remark.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
-plan__plan: { status: planned, reason: "", sign_in: "" }
+plan__plan: { status: blocked, reason: "The design cannot be opened.", sign_in: "Figma asks to sign in again" }
+plan__sign-in: { decision: continue, text: "" }
 sign-in-review: { decision: continue, text: "" }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", devices: [desktop], units: [U1], steps: "Open the report.", files: [], to_make: [] }], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 1 }
@@ -53,9 +55,9 @@ fixture:
       - { sign_in: "Codex is not signed in: run codex login", fixed: [], summary: "Stopped at the login." }
       - { sign_in: "", fixed: [grounding-1], summary: "Two rounds, clean." }
     reviewed:
-      - { done: false }
-      - { done: true }
+      - { done: false, sign_in: "Codex is not signed in: run codex login" }
+      - { done: true, sign_in: "" }
   authored: pr-with-remarks
-  reached: [ask-review, reviewed, sign-in-review, plan__extract, author, tester-1, requirements, consult, watch, report, deliver__on-qa-completed, finish]
+  reached: [plan__sign-in, ask-review, reviewed, sign-in-review, plan__extract, author, tester-1, requirements, consult, watch, report, deliver__on-qa-completed, finish]
   inputs:
     task: Add a usage report for admins

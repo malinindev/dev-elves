@@ -6,6 +6,7 @@ import { emit, input } from 'archon:script';
 import { answer, lookFirst, needsLook, nextStep } from '../../.shared/flow.ts';
 import { cleanUp, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
+import { expiredLogin } from '../../.shared/logins.ts';
 import { awaitPlanned } from '../../.shared/mcp.ts';
 import { appendProgress } from '../../.shared/progress.ts';
 import { hasReport } from '../../.shared/pull-requests.ts';
@@ -45,6 +46,12 @@ if (AUTHOR.includes(step.kind)) {
   if (down.length) console.error(`Warning, not an error: the plan needs these MCP servers, and they do not answer: ${down.join(', ')}. The author goes on and tries them again.`);
   if (refused.length) step = { kind: 'ask', attempt: 1, consulted: false, note: `The plan needs these MCP servers, and their sign-in has expired: ${refused.join(', ')}. Sign in on the machine of this run: \`claude\`, then \`/mcp\`.`, stuck: step };
 }
+const judges = (each: Step) => each.kind === 'validate' && (each.requirements === null || (each.requirements ?? []).length > 0);
+// Codex does these itself, and Archon ends the whole loop when it cannot: its login is asked for before.
+if (step.kind === 'consult' || judges(step)) {
+  const expired = expiredLogin();
+  if (expired) step = { kind: 'ask', attempt: 1, consulted: false, note: expired, stuck: step };
+}
 const author = AUTHOR.includes(step.kind);
 if (step.kind === 'consult' && step.stuck) step.stuck.before ??= refsOf(branchesOf(journal));
 journal.step = step;
@@ -58,7 +65,7 @@ const settings = {
   title_language: input('title_language'), task_key: input('task_key'), after_fix: input('commit_checks'),
   before_review: input('final_checks').trim() || input('commit_checks'), advisory: input('advisory_checks'),
 };
-const judge = step.kind === 'validate' && (step.requirements === null || (step.requirements ?? []).length > 0);
+const judge = judges(step);
 emit({
   number: journal.number,
   kind: author ? 'author' : step.kind,

@@ -35,7 +35,8 @@ when behaviour changes.
 - A started run can move to a newer version: `skills/_shared/continue-run.ts` starts a run in the
   checkout of the earlier one, and `workflows/.shared/take-over.ts` brings its plan, code, reviews
   and results. So the files of a run are read by later versions: a new field of the journal gets
-  its default in `START` (`engineer-deliver/scripts/init.ts`), a renamed or moved file is read under
+  its default in `START` (`workflows/.shared/journal.ts`) and whoever reads a journal of another run
+  reads it through `current`, a renamed or moved file is read under
   its old name too, and a file that only one run may use goes on the list take-over leaves behind.
 - An MCP server is never the reason a run fails: every server of an agent step is behind
   `workflows/.shared/mcp-bridge.ts`, which always connects. Only one the bridge cannot serve (a sign-in

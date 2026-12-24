@@ -195,7 +195,9 @@ nodes:
               sign_in: { type: string }
             required: [red, comments, unsure, remarks, sign_in]
 
-        # Written while CI runs, and again after a fix; `settle` puts it together with the rest.
+        # Written while CI runs, and again after a fix; `settle` puts it together with the rest. Its
+        # tries last through an outage. When they all fail, the loop does too, as with every node of
+        # it; `record` has taken the step by then, so a resumed run goes on after it.
         - id: report
           display: { label: "Report" }
           depends_on: [pick]
@@ -203,7 +205,7 @@ nodes:
           context: fresh
           command: report
           model: ['@ew-assistant', sonnet]
-          retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
+          retry: { max_attempts: 5, on_error: all, delay_ms: 60000 }
           output_format:
             type: object
             additionalProperties: false
@@ -215,7 +217,8 @@ nodes:
         - id: record
           display: { label: "Record the step" }
           depends_on: [pick, author, consult, qa, requirements, watch, report]
-          trigger_rule: none_failed_min_one_success
+          # After a report that failed too. A binding to any other step that failed fails this one.
+          trigger_rule: all_done
           script: record
           runtime: bun
           with:
@@ -225,7 +228,6 @@ nodes:
             qa: { from: $qa.output, if_skipped: null }
             requirements: { from: $requirements.output, if_skipped: null }
             watched: { from: $watch.output, if_skipped: null }
-            report: { from: $report.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false

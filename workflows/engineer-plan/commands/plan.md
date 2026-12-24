@@ -116,7 +116,8 @@ requirements and its Key Decisions: treat every Key Decision as
      that only helps, such as library documentation, is not needed. The run waits for a needed
      server that does not answer, and goes on without any other.
    - The Verification Contract names the tests a unit adds or changes, the existing test files of the
-     files it changes, and the project's commit checks, which run before every commit (empty: none):
+     files it changes, and the project's commit checks, which run once before a pull request's review
+     and after a later fix, never before each commit (empty: none):
      `$INPUTS.commit_checks`
      Never ask for a module's or a folder's existing tests as a whole: CI runs them.
 4. A login that no longer works (Codex, or an MCP server the task cannot be planned without): do not go

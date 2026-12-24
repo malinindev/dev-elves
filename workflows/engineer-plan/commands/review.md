@@ -4,7 +4,8 @@ You wrote the plan at `$ARTIFACTS_DIR/doc.md`. Now it is checked against the cod
 do not know your reasons. Nobody answers questions during this step.
 
 What the step before stopped on, and a person has done since (empty: nothing): $INPUTS.signed_in
-When it is about work of the plan you left open, finish that first. When rounds of the review are in
+When it is about work of the plan you left open, finish that first, by the rules of that step; when
+there is no plan yet, that is all of it. When rounds of the review are in
 the archive below already, go on after the last one.
 
 Use the `revmux:revmux` skill. The request is: **revmux fix until clean, three rounds at most, ask no
@@ -37,8 +38,8 @@ choice wherever it would ask), but for what follows.
   > detail of the code that the build's checks and review will catch.
 - A round that fails or loses a reviewer: run it again once. When that fails too, stop the review and
   return: the pipeline sees it in the archive and goes on. When the cause is a login that no longer
-  works (`codex login status`, `claude auth status`), return what to sign in to and the command for it
-  in `sign_in`: a person does it, and you get this step again.
+  works (the round's log says so; `codex login status` cannot tell), return what to sign in to and the
+  command for it in `sign_in`: a person does it, and you get this step again.
 
 ## How to change the plan
 
@@ -68,8 +69,9 @@ A review must not make the plan grow, and a fix that brings in a new mistake cos
 ## Return
 
 - `sign_in`: empty, but for a login that no longer works.
-- `fixed`: the IDs of the findings of the last round that the plan answers now. The serious ones among
-  the others go to the author of the code.
+- `fixed`: the findings the plan answers now, each as `<round>/<ID>`, such as `02-after-fix/bugs-1`:
+  those of the last round in which every reviewer reported, and of the rounds that failed after it.
+  The serious ones among the others go to the author of the code.
 - `summary`: how many rounds there were and why the review ended.
 
 ## The task, word for word

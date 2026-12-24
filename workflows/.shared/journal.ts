@@ -5,8 +5,8 @@
 // is done again.
 //
 // A run may go on from the journal of an earlier version of the pack (take-over.ts): a field added
-// here gets its first value in engineer-deliver's init, which fills in what an older journal lacks
-// and drops the steps this version no longer has.
+// here gets its first value in START, and `current` fills in what an older journal lacks and drops
+// the steps this version no longer has. Whoever takes a journal from another run reads it through it.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Refs } from './git-stack.ts';
@@ -38,9 +38,10 @@ export type Scenario = {
 };
 /**
  * What a tester saw wrong with a window on the way through a scenario. open: the author has not
- * answered it; fixed; older: it was there before this change; left: not fixed, with why.
+ * answered it; changed: the author changed it, and no tester has looked again yet; fixed: one has;
+ * older: it was there before this change; left: not fixed, with why.
  */
-export type Look = { id: string; scenario: string; text: string; status: 'open' | 'fixed' | 'older' | 'left'; why: string };
+export type Look = { id: string; scenario: string; text: string; status: 'open' | 'changed' | 'fixed' | 'older' | 'left'; why: string };
 export type Requirement = { status: 'met' | 'not-met' | 'unclear' | 'unconfirmed'; evidence: string };
 /** A red check: `pr` is the number on GitHub, `at` the place in the stack. */
 export type Red = { name: string; pr: number; at: number; url: string };
@@ -119,6 +120,36 @@ export type Journal = {
   outcome: '' | 'published' | 'not-published' | 'stopped';
   reason: string;
 };
+
+/** Counters and lists before the first step; an older journal that lacks one gets it from here. */
+export const START = {
+  stage: 'build', todo: [], step: null, number: 0, applied: 0, looks: [],
+  requirements: {}, requirements_checked: false, fix_rounds: 0,
+  pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0, red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unreviewed: [],
+  stopped: false, new_author: false, mcp_down: [], outcome: '', reason: '',
+} satisfies Partial<Journal>;
+
+const STEPS = ['unit', 'review', 'fix-validation', 'publish', 'fix-delivery', 'consult', 'validate', 'watch', 'finish'];
+const WORK = ['validate', 'fix-validation', 'publish', 'watch', 'fix-delivery'];
+/**
+ * A journal as this version reads it, with the plan's scenarios in the run's `artifacts`. Before
+ * 0.18.0 the pack checked and reviewed a pull request in steps of its own and replayed QA's
+ * recordings: a pull request that was in those is reviewed by its author now, and what was left of
+ * them later on is dropped.
+ */
+export function current(earlier: Journal, artifacts: string): Journal {
+  const journal: Journal = { ...START, ...earlier };
+  const known = (step: Journal['step']) => Boolean(step && STEPS.includes(step.kind) && (!step.stuck || STEPS.includes(step.stuck.kind)));
+  const planned = join(artifacts, 'qa', 'scenarios.json');
+  const main = new Set((existsSync(planned) ? (JSON.parse(readFileSync(planned, 'utf8')) as { id: string; main?: boolean }[]) : []).filter(s => s.main).map(s => s.id));
+  return {
+    ...journal,
+    prs: journal.prs.map(pr => ({ ...pr, status: ['building', 'done'].includes(pr.status) ? pr.status : 'review', reviewed: pr.reviewed ?? '', review: pr.review ?? '' })),
+    scenarios: journal.scenarios.map(s => ({ ...s, main: s.main ?? main.has(s.id) })),
+    todo: journal.todo.filter(todo => WORK.includes(todo.kind)),
+    step: known(journal.step) || journal.step?.kind === 'ask' ? journal.step : null,
+  };
+}
 
 const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'journal.json');
 export const exists = () => existsSync(file());

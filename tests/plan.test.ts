@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runScript, scratch, writeJson } from './helpers.ts';
+import { fakeTools, outcomes, runScript, scratch, writeJson } from './helpers.ts';
 
 describe('plan result', () => {
   type Unit = { id: string; title: string; depends_on: string[] };
@@ -9,10 +9,10 @@ describe('plan result', () => {
   const scenario = (over: object = {}) => ({ id: 'AE1', criterion: 'R1', main: true, title: 'shows two decimals', devices: ['desktop'], units: ['U1'], steps: 'Enter 100, 10, 3. See 36.67.', ...over });
   const slice = (name: string, units: string[], over: object = {}) => ({ name, title: `Adds ${name}`, branch: `feature/${name}`, units, ...over });
   const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, slices, requirements: ['R1', 'R2', 'R1'], mcp: ['figma', 'figma'] });
-  function run(stack: string, extracted: unknown = plan(), planned: object = { status: 'planned', reason: '' }) {
+  function run(stack: string, extracted: unknown = plan(), planned: object = {}) {
     const artifacts = join(scratch(), 'artifacts');
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const inputs = { planned: JSON.stringify(planned), extracted: JSON.stringify(extracted), stack };
+    const inputs = { planned: JSON.stringify({ status: 'planned', reason: '', sign_in: '', ...planned }), extracted: JSON.stringify(extracted), stack };
     const { output } = runScript('engineer-plan/scripts/result.ts', inputs, { artifacts });
     const read = (file: string) => readFileSync(join(artifacts, file), 'utf8');
     return { output, artifacts, read, prs: () => JSON.parse(read('plan/slices.json')).map((s: { units: Unit[] }) => s.units.map(u => u.id)) };
@@ -63,6 +63,10 @@ describe('plan result', () => {
     const blocked = run('auto', null, { status: 'blocked', reason: 'R3 cannot work' });
     expect(blocked.output).toMatchObject({ status: 'blocked', reason: 'R3 cannot work', units: 0 });
     expect(existsSync(join(blocked.artifacts, 'plan', 'slices.json'))).toBe(false);
+    // One that waited for a sign-in was written after it, or still could not be.
+    const waited = { status: 'blocked', reason: 'Figma asks to sign in', sign_in: 'Figma' };
+    expect(run('auto', plan(), waited).output).toMatchObject({ status: 'approved', units: 2 });
+    expect(run('auto', plan([], [], []), waited).output).toMatchObject({ status: 'blocked', reason: 'Figma asks to sign in' });
     expect(run('auto', null, { status: 'needs-spec', reason: 'no direction' }).output).toMatchObject({ status: 'needs-spec', reason: 'no direction' });
   });
 });
@@ -70,35 +74,51 @@ describe('plan result', () => {
 describe('the end of the plan review', () => {
   const major = { id: 'g-1', severity: 'major', title: 'U3 reads a missing table', file: '/runs/1/revmux/tasks/plan/01/input/context/doc.md', line: 7, body: 'Why it fails.', fix: 'Read the other one.' };
   const minor = { id: 's-1', severity: 'minor', title: 'Name the hook', file: 'a.ts', line: 3 };
-  function reviewed(rounds: (object[] | null)[], said: object | null) {
-    const artifacts = join(scratch(), 'artifacts');
+  /** `said`: what the planner's step answered, null when it failed. */
+  function reviewed(rounds: (object[] | { degraded: object[] } | null)[], said: object | null, signedOut = false) {
+    const root = scratch();
+    const artifacts = join(root, 'artifacts');
+    fakeTools(join(root, 'bin'), signedOut ? ['codex'] : []);
+    const listing = outcomes(root, [{ node_id: 'plan__review.ask-review', state: said ? 'completed' : 'failed', output: said ?? undefined }]);
+    const env = { PATH: `${join(root, 'bin')}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing };
     rounds.forEach((findings, at) => {
       const round = join(artifacts, 'revmux', 'tasks', 'plan', `0${at + 1}-round`);
       mkdirSync(join(round, 'input'), { recursive: true });
-      if (findings) writeJson(join(round, 'findings.json'), { sources: { expected: 2, reported: 2, degraded: [] }, findings });
+      const lost = findings && 'degraded' in findings;
+      if (findings) writeJson(join(round, 'findings.json'), { sources: { expected: 2, reported: lost ? 1 : 2, degraded: [] }, findings: lost ? findings.degraded : findings });
     });
-    const { output } = runScript('engineer-plan/scripts/reviewed.ts', { said: JSON.stringify(said) }, { artifacts });
+    const { output } = runScript('engineer-plan/scripts/reviewed.ts', {}, { artifacts, env });
     const read = (...file: string[]) => (existsSync(join(artifacts, ...file)) ? readFileSync(join(artifacts, ...file), 'utf8') : '');
     return { output, handed: read('plan', 'open-findings.md'), remarks: read('remarks.json') };
   }
   const over = (...fixed: string[]) => ({ sign_in: '', fixed, summary: 's' });
 
   test('serious findings of the last round go to the author of the code, whole, but those the planner answered', () => {
-    const { output, handed, remarks } = reviewed([[major], [major, { ...major, id: 'g-2', severity: 'critical', title: 'The page shows through' }, minor]], over('g-1'));
-    expect(output).toEqual({ done: true });
-    expect(handed).toBe('### CRITICAL g-2: The page shows through\n\n- Where: doc.md:7\n\nWhy it fails.\n\nFix: Read the other one.\n');
+    const { output, handed, remarks } = reviewed([[major], [major, { ...major, id: 'g-2', severity: 'critical', title: 'The page shows through' }, minor]], over('02-round/g-1'));
+    expect(output).toEqual({ done: true, sign_in: '' });
+    expect(handed).toBe('### CRITICAL 02-round/g-2: The page shows through\n\n- Where: doc.md:7\n\nWhy it fails.\n\nFix: Read the other one.\n');
     // Minor findings of the plan are nobody's work.
     expect(remarks).toBe('');
     expect(reviewed([[major], [minor]], over()).handed).toBe('');
   });
   test('a review that failed hands over what the last whole round found, and the pull request says so', () => {
     const { output, handed, remarks } = reviewed([[major], null], null);
-    expect(output).toEqual({ done: true });
-    expect(handed).toContain('### MAJOR g-1: ');
+    expect(output).toEqual({ done: true, sign_in: '' });
+    expect(handed).toContain('### MAJOR 01-round/g-1: ');
     expect(JSON.parse(remarks)).toEqual([expect.objectContaining({ text: 'The plan was not reviewed to the end: the round ended without a report.' })]);
     expect(reviewed([], null).remarks).toContain('no round of it was run');
   });
   test('a login that expired leaves the review open', () => {
-    expect(reviewed([null], { ...over(), sign_in: 'Codex: run codex login' })).toEqual({ output: { done: false }, handed: '', remarks: '' });
+    expect(reviewed([null], { ...over(), sign_in: 'Codex: run codex login' })).toEqual({ output: { done: false, sign_in: 'Codex: run codex login' }, handed: '', remarks: '' });
+    // Also when the planner did not see that it was a login.
+    expect(reviewed([[major], null], over(), true)).toEqual({ output: { done: false, sign_in: 'The Codex login has expired: run `codex login` on the machine of this run.' }, handed: '', remarks: '' });
+  });
+  test('what a round that lost a reviewer found is handed over with what the last whole round did', () => {
+    const { handed } = reviewed([[major], { degraded: [] }, { degraded: [{ ...major, title: 'Another' }] }], over('01-round/g-1'));
+    expect(handed).toBe('### MAJOR 03-round/g-1: Another\n\n- Where: doc.md:7\n\nWhy it fails.\n\nFix: Read the other one.\n');
+    expect(reviewed([[major], { degraded: [] }], over()).handed).toContain('### MAJOR 01-round/g-1: ');
+  });
+  test('a finding revmux could not verify is handed over as one', () => {
+    expect(reviewed([[{ ...major, verdict: 'unverified' }]], over()).handed).toContain('### MAJOR 01-round/g-1: U3 reads a missing table (nobody verified it)\n');
   });
 });

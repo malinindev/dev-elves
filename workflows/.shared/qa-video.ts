@@ -2,7 +2,7 @@
 // names the file and writes down when each of its actions ran, and the time the tester spent
 // thinking between them is cut out here.
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { keyOf } from './journal.ts';
 import { laneDir, QA_DIR } from './qa-app.ts';
@@ -56,8 +56,12 @@ export const isRecorded = (scenario: Named, lane: number, dir = QA_DIR()) => {
   const raw = rawVideo(scenario, laneDir(lane, dir));
   return existsSync(raw) && existsSync(callsFile(raw));
 };
-/** Makes the finished video of each of these scenarios its lane recorded. */
+/** Makes the finished video of each of these scenarios its lane recorded and that has none yet; one is there only whole. */
 export async function finishVideos(scenarios: (Named & { lane: number })[], dir = QA_DIR()) {
-  await Promise.all(scenarios.filter(s => isRecorded(s, s.lane, dir)).map(s => cut(rawVideo(s, laneDir(s.lane, dir)), videoOf(s, dir))));
+  await Promise.all(scenarios.filter(s => isRecorded(s, s.lane, dir) && !existsSync(videoOf(s, dir))).map(async s => {
+    const [made, half] = [videoOf(s, dir), videoOf(s, dir).replace(/webm$/, 'half.webm')];
+    await cut(rawVideo(s, laneDir(s.lane, dir)), half);
+    renameSync(half, made);
+  }));
 }
 export const dropVideo = (scenario: Named, dir = QA_DIR()) => rmSync(videoOf(scenario, dir), { force: true });
