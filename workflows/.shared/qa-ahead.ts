@@ -1,8 +1,8 @@
 // Starts QA's apps while the last pull request is still reviewed, so blind QA does not wait for them:
-// a development server takes over what the review still changes, and an app whose command builds is
-// started again when it did (runningApps). A process of its own,
-// for the step that begins it ends at once. Nothing depends on it: when it fails, or starts too few
-// apps, QA starts them itself (engineer-qa/start).
+// a development server takes over what the review still changes, and apps that serve a build or data
+// of a seed are started again when it did (runningApps). A process of its own, for the step that
+// begins it ends at once. Nothing depends on it: when it fails, or starts too few apps, QA starts
+// them itself (engineer-qa/start).
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';

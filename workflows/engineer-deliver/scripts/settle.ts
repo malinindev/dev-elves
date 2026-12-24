@@ -74,10 +74,10 @@ function syncRemarks(prs: Published[], all: Remark[]): string[] {
   });
 }
 
-/** The outcome in one line, with CI as the last watch saw it. */
+/** The outcome in one line, with CI as the last watch saw it: a repository without CI has no red check either. */
 export function outcomeLine(journal: Journal, prs: Published[]): string {
   if (journal.outcome !== 'published' || !prs.length) return `Not published. ${journal.reason}`.trim();
-  const ci = journal.red.length ? `CI is red: ${journal.red.map(r => r.name).join(', ')}` : journal.stopped || journal.ci_unsure.length ? 'the state of CI is not known' : journal.not_ours.length ? 'CI is green but for checks that fail on the base branch too' : 'CI is green';
+  const ci = journal.red.length ? `CI is red: ${journal.red.map(r => r.name).join(', ')}` : journal.stopped || journal.ci_unsure.length ? 'the state of CI is not known' : journal.not_ours.length ? 'no check is red but those that fail on the base branch too' : 'no CI check is red';
   const held = drafts(journal, true).length;
   return `Published: ${prs.map(pr => pr.url).join(', ')}; ${ci}.${held ? ` ${held === 1 ? 'One is a draft' : `${held} are drafts`}: the open remarks say why.` : ''}`;
 }

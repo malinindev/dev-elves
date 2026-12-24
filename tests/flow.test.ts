@@ -261,9 +261,9 @@ describe('publication', () => {
   });
   test('a fix that went to GitHub is checked, also when its author stopped before the end or gave no answer', () => {
     const stopping = (last: AuthorResult | null) => {
-      const { log, steps, remarks } = drive(journal(), { watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: 0 }), author: step => (step.kind === 'fix-delivery' ? [last, facts({ moved: true })] : [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'] })]) });
+      const { log, steps, remarks } = drive(journal(), { watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: at.pushes === 1 ? 3 : 0 }), author: step => (step.kind === 'fix-delivery' ? [last, facts({ moved: true })] : [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'] })]) });
       expect(steps.some(s => s.kind === 'consult')).toBe(false);
-      expect(remarks).toEqual([expect.stringContaining("The author's last step was pushed, but it stopped before its end:")]);
+      expect(remarks).toEqual([expect.stringMatching(/^The author's last step was pushed, but it stopped before its end: .* Of 3 review comments some may have no answer\.$/)]);
       return log.slice(-3);
     };
     expect(stopping(said({ status: 'stuck', summary: 'a thread needs a person', affected: ['AE2'] }))).toEqual(['validate AE2@desktop', 'watch', 'finish']);

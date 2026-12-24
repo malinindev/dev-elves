@@ -401,6 +401,28 @@ describe('blind QA starts the apps the change touches', () => {
     expect(started).toMatchObject({ problem: '', names: ['shop'], settings: true });
     expect(started.apps).toMatch(/^http:\/\/localhost:\d+$/);
   });
+  test('of the apps started ahead, only those the change still touches once it is reviewed', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+    const commit = (file: string) => { mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), 'x'); git('add', file); git('commit', '-qm', file); };
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    const base = git('rev-parse', 'HEAD');
+    commit('apps/shop/page.js');
+    commit('apps/admin/page.js');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    const bin = join(dir, 'bin');
+    fakePlaywright(bin);
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const start = () => String(runScript('engineer-qa/scripts/start.ts', { checks: 'AE1@desktop', command: '', ready_path: '/', apps, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output?.apps);
+    const admin = start().match(/^shop: \S+\nadmin: (\S+)$/)?.[1];
+    git('rm', '-q', 'apps/shop/page.js');
+    git('commit', '-qm', 'the review takes it back');
+    expect(start()).toBe(String(admin));
+    runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
+  }, 30_000);
   test('every app when the change is in shared code', () => {
     const started = qaStart('packages/ui/button.js', apps);
     expect(started.apps.split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);

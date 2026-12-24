@@ -270,7 +270,9 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
   const scope = scopeOf(journal, current.pr);
   // Nobody said what a step that ended without an answer may have touched.
   const { remarks, ...answer } = result ?? { ...NO_ANSWER, affected: journal.scenarios.map(keyOf) };
-  const said = [...(landed ? [`The author's last step was pushed, but it stopped before its end: ${why}`] : []), ...remarks].map(text => ({ scope, text }));
+  // They count as seen by now, so no later watch brings them again.
+  const comments = current.kind === 'fix-delivery' && !current.only_ci && journal.comments_left ? ` Of ${journal.comments_left} review comments some may have no answer.` : '';
+  const said = [...(landed ? [`The author's last step was pushed, but it stopped before its end: ${why}${comments}`] : []), ...remarks].map(text => ({ scope, text }));
   switch (current.kind) {
     case 'unit':
       unitDone(journal, current);

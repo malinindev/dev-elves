@@ -178,7 +178,7 @@ describe('a run from the plan to its pull requests', () => {
     ]);
     const settled = w.script('settle');
     expect(settled).toEqual({ published: true, summary: 'Bills are split.', failed: [] });
-    expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; CI is green.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n');
+    expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; no CI check is red.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n');
     const listing = outcomes(w.artifacts, [{ node_id: 'settle', state: 'completed', output: settled }]);
     expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: 'Bills are split.' });
   }, 60_000);

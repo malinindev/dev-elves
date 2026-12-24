@@ -465,7 +465,7 @@ export function noteAhead(pid: number) {
 /** A start command that builds serves what it built, not what the code has become since. */
 const servesBuild = (app: App) => /\bbuild\b/.test(app.start);
 /**
- * The apps the last start left running, when a round can use them: they are all it needs, they
+ * The apps a round needs, when the last start left them all running and it can use them: they
  * answer, and no code has changed since when one serves a build or a seed made their data. Otherwise [].
  */
 export async function runningApps(settings: Settings): Promise<Running[]> {
@@ -475,7 +475,8 @@ export async function runningApps(settings: Settings): Promise<Running[]> {
   const needed = appsForChange(configured, settings.base);
   const startedOn = existsSync(STARTED_ON_FILE()) ? readFileSync(STARTED_ON_FILE(), 'utf8') : '';
   const usable = needed.every(app => running.some(({ name }) => name === app.name)) && (startedOn === headCommit() || !(settings.seed.trim() || needed.some(servesBuild)));
-  return usable ? running : [];
+  // The first of them is the one the accounts sign in at.
+  return usable ? running.filter(({ name }) => needed.some(app => app.name === name)) : [];
 }
 
 /**
