@@ -4,7 +4,7 @@
 import { appendFileSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { applyAuthor, applyDecision, applyValidation, applyWatch, reviewTakenBack, type Applied, type AuthorResult, type Decision, type Facts, type Leave, type Validation, type Watched } from '../../.shared/flow.ts';
+import { applyAuthor, applyDecision, applyValidation, applyWatch, reviewReopened, type Applied, type AuthorResult, type Decision, type Facts, type Leave, type Validation, type Watched } from '../../.shared/flow.ts';
 import { changedFiles, cleanUp, commitOf, currentBranch, forkPoint, git, keepUndone, refsOf, restore, stackProblem } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
@@ -65,10 +65,12 @@ function apply(journal: Journal, step: Step): Leave[] {
     cleanUp();
     // A checkout left on another branch is no reason to take back what is committed.
     if (commitOf(`refs/heads/${top}`) && currentBranch() !== top) git('checkout', '--quiet', top);
-    if (applied.undo !== 'all' && !stackProblem(journal.base, Object.keys(before), top)) return applied.remarks;
-    restore(before, top);
-    if (undone.kind !== 'review') return applied.remarks;
-    return reviewTakenBack(journal, undone, { problem: '', moved: false, files: [], tips: Object.values(before), review: reviewEnd(reviewTask(undone.pr ?? 0), true) }, kept.join(', '));
+    const back = applied.undo === 'all' || Boolean(stackProblem(journal.base, Object.keys(before), top));
+    if (back) restore(before, top);
+    if (undone.kind !== 'review' || !(back || kept.some(ref => /\/(uncommitted|head)$/.test(ref)))) return applied.remarks;
+    const why = back ? 'Its branches no longer stood on each other, so all its fixes were taken back' : 'Some of its fixes may not be on the branches, so what they were for is listed as open';
+    const now = { problem: '', moved: false, files: [], tips: Object.values(refsOf(Object.keys(before))), review: reviewEnd(reviewTask(undone.pr ?? 0), back) };
+    return reviewReopened(journal, undone, now, `${applied.why ? `${applied.why.replace(/[.\s]+$/, '')}. ` : ''}${why}. They are kept only in the repository of the run: ${kept.join(', ')}`);
   };
   switch (step.kind) {
     case 'consult':

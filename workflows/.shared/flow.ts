@@ -22,7 +22,9 @@ export const LIMITS = {
 
 export type Leave = { scope: string; text: string };
 /** What the caller does besides writing the journal: leave remarks, amend the plan, undo a step. */
-export type Applied = { remarks: Leave[]; undo?: 'uncommitted' | 'all'; amend?: string };
+export type Applied = { remarks: Leave[]; undo?: 'uncommitted' | 'all'; /** Why a review was cut short. */ why?: string; amend?: string };
+/** What an author that gave no answer said. */
+const NO_ANSWER: AuthorResult = { status: 'failed', summary: '', sign_in: '', fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] };
 /** What the caller saw in the checkout after an author's step. */
 export type Facts = {
   /** Why the next step cannot stand on the stack as it is, or ''. */
@@ -252,41 +254,50 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
     journal.step = { ...current, attempt: current.attempt + 1, note: `The attempt before did not hold: ${problem}` };
     return { remarks: [] };
   }
-  if (!result || problem || status === 'stuck') {
-    const why = problem || result?.summary || 'The step is stuck.';
+  const why = problem || (status === 'stuck' ? result?.summary || 'The step is stuck.' : '');
+  const landed = why !== '' && onGitHub(journal, current, facts);
+  if (why && !landed) {
     if (current.consulted) return giveUp(journal, current, why);
     // Nobody decides on a review that does not run: the code goes on without it.
     if (current.kind === 'review') {
       journal.step = null;
-      return { remarks: reviewEnded(journal, current, result?.fixed ?? [], facts, why).map(text => ({ scope: scopeOf(journal, current.pr), text })), undo: 'uncommitted' };
+      return { remarks: reviewEnded(journal, current, result?.fixed ?? [], facts, why).map(text => ({ scope: scopeOf(journal, current.pr), text })), undo: 'uncommitted', why };
     }
     journal.step = step('consult', { stuck: current, note: why });
     return { remarks: [] };
   }
   journal.step = null;
   const scope = scopeOf(journal, current.pr);
-  const said = result.remarks.map(text => ({ scope, text }));
+  // Nobody said what a step that ended without an answer may have touched.
+  const { remarks, ...answer } = result ?? { ...NO_ANSWER, affected: journal.scenarios.map(keyOf) };
+  const said = [...(landed ? [`The author's last step was pushed, but it stopped before its end: ${why}`] : []), ...remarks].map(text => ({ scope, text }));
   switch (current.kind) {
     case 'unit':
       unitDone(journal, current);
-      return { remarks: [...said, ...(facts.files.length ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${result.summary}` }])] };
+      return { remarks: [...said, ...(facts.files.length ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${answer.summary}` }])] };
     case 'review':
-      return { remarks: [...said, ...reviewEnded(journal, current, result.fixed, facts).map(text => ({ scope, text }))] };
+      return { remarks: [...said, ...reviewEnded(journal, current, answer.fixed, facts).map(text => ({ scope, text }))] };
     case 'fix-validation':
-      validationFixed(journal, result, facts);
+      validationFixed(journal, answer, facts);
       return { remarks: said };
     case 'publish':
       // What a hook refused was fixed on the way.
-      pushed(journal, facts.files.length ? keysOf(journal, result.affected) : [], []);
+      pushed(journal, facts.files.length ? keysOf(journal, answer.affected) : [], []);
       if (journal.stopped) journal.todo = [];
       return { remarks: said };
     case 'fix-delivery':
-      deliveryFixed(journal, current, result, facts);
+      deliveryFixed(journal, current, answer, facts);
       return { remarks: said };
     default:
       throw new Error(`${current.kind} is not an author's step`);
   }
 }
+
+type Answer = Omit<AuthorResult, 'remarks'>;
+
+/** Whether the step's work is on GitHub, whole, whatever its author says: then QA and CI look at it, and it is not taken back. */
+const onGitHub = (journal: Journal, current: Step, facts: Facts) =>
+  journal.stage === 'publish' && !facts.problem && (current.kind === 'publish' || (['fix-delivery', 'fix-validation'].includes(current.kind) && facts.moved));
 
 /** The branches went to GitHub: QA looks again at what the fix may have touched while CI runs. */
 function pushed(journal: Journal, scenarios: string[], requirements: string[]) {
@@ -328,12 +339,11 @@ function reviewEnded(journal: Journal, current: Step, fixed: string[], { review,
 }
 
 /**
- * The branches of a review that was cut short did not hold together and went back to where it
- * found them (`facts`, with the findings of every round): what it had fixed is open again. `kept`
- * says where its commits are. Returns what to leave open instead of what the review left.
+ * What a review that was cut short had fixed is not on its branches, or not all of it: no finding
+ * of `facts` counts as fixed. Returns what to leave open instead of what the review left.
  */
-export const reviewTakenBack = (journal: Journal, current: Step, facts: Facts, kept: string): Leave[] =>
-  reviewEnded(journal, current, [], facts, `its branches no longer stood on each other, so its fixes were taken back. They are only in the repository of the run: ${kept}`).map(text => ({ scope: scopeOf(journal, current.pr), text }));
+export const reviewReopened = (journal: Journal, current: Step, facts: Facts, why: string): Leave[] =>
+  reviewEnded(journal, current, [], facts, why).map(text => ({ scope: scopeOf(journal, current.pr), text }));
 
 /** The last round of fixes starts with an independent look at what survived the ones before. */
 export const needsLook = (journal: Journal, current: Step) =>
@@ -341,7 +351,7 @@ export const needsLook = (journal: Journal, current: Step) =>
 export const lookFirst = (current: Step): Step =>
   step('consult', { stuck: current, note: `These findings survived ${LIMITS.fixRounds - 1} rounds of fixes, and one round is left. Find the real cause of each and say what to change.` });
 
-function validationFixed(journal: Journal, result: AuthorResult, facts: Facts) {
+function validationFixed(journal: Journal, result: Answer, facts: Facts) {
   journal.todo.shift();
   if (journal.stage === 'publish') journal.delivery_bug_fixed = true;
   else journal.fix_rounds += 1;
@@ -364,7 +374,7 @@ function validationFixed(journal: Journal, result: AuthorResult, facts: Facts) {
   pushed(journal, again, ids);
 }
 
-function deliveryFixed(journal: Journal, current: Step, result: AuthorResult, facts: Facts) {
+function deliveryFixed(journal: Journal, current: Step, result: Answer, facts: Facts) {
   const baseline = (r: Red) => result.not_ours.some(each => each.name === r.name && each.pr === r.pr);
   journal.not_ours.push(...journal.red.filter(baseline));
   journal.known_red = [...new Set([...journal.known_red, ...journal.not_ours.map(r => r.name)])];
@@ -469,7 +479,8 @@ function takeResults(journal: Journal, asked: string[], qa: Validation['qa']) {
     const why = got?.observed || qa?.problem || 'blind QA gave no result';
     if (got && got.status !== 'blocked') Object.assign(s, { status: got.status, observed: got.observed });
     else if (s.status === 'fail') Object.assign(s, { status: 'unproven', observed: `It failed: ${s.observed} It could not be checked again: ${why}` });
-    else Object.assign(s, { status: 'blocked', observed: why });
+    // A failure nobody could look at again stays what it was, however often that is tried.
+    else if (s.status !== 'unproven' && s.status !== 'unconfirmed') Object.assign(s, { status: 'blocked', observed: why });
     // Looked at again; one that is still wrong is reported anew.
     if (got && got.status !== 'blocked') for (const look of journal.looks) if (look.scenario === keyOf(s) && look.status === 'changed') look.status = 'fixed';
     for (const text of got?.looks ?? []) {

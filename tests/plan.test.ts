@@ -68,7 +68,10 @@ describe('plan result', () => {
     // One that waited for a sign-in was written after it, or still could not be.
     const waited = { status: 'blocked', reason: 'Figma asks to sign in', sign_in: 'Figma' };
     expect(run('auto', plan(), waited).output).toMatchObject({ status: 'approved', units: 2 });
-    expect(run('auto', plan(), waited, 'failed').output).toMatchObject({ status: 'blocked', reason: 'The plan was not finished after the sign-in: the step that wrote it failed.' });
+    const unfinished = { status: 'blocked', reason: 'The plan was not finished after the sign-in: the step that was to finish it failed.' };
+    for (const status of ['blocked', 'planned']) expect(run('auto', plan(), { ...waited, status }, 'failed').output).toMatchObject(unfinished);
+    // A plan that waited for nothing is whole, whatever becomes of its review.
+    expect(run('auto', plan(), {}, 'failed').output).toMatchObject({ status: 'approved' });
     expect(run('auto', plan([], [], []), waited).output).toMatchObject({ status: 'blocked', reason: 'Figma asks to sign in' });
     expect(run('auto', null, { status: 'needs-spec', reason: 'no direction' }).output).toMatchObject({ status: 'needs-spec', reason: 'no direction' });
   });

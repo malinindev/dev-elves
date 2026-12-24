@@ -259,6 +259,16 @@ describe('publication', () => {
     expect(log.slice(log.indexOf('fix-delivery'))).toEqual(['fix-delivery', 'validate AE1@desktop', 'fix-validation', 'validate AE1@desktop', 'watch', 'finish']);
     expect(drafts(j)).toEqual([0]);
   });
+  test('a fix that went to GitHub is checked, also when its author stopped before the end or gave no answer', () => {
+    const stopping = (last: AuthorResult | null) => {
+      const { log, steps, remarks } = drive(journal(), { watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: 0 }), author: step => (step.kind === 'fix-delivery' ? [last, facts({ moved: true })] : [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'] })]) });
+      expect(steps.some(s => s.kind === 'consult')).toBe(false);
+      expect(remarks).toEqual([expect.stringContaining("The author's last step was pushed, but it stopped before its end:")]);
+      return log.slice(-3);
+    };
+    expect(stopping(said({ status: 'stuck', summary: 'a thread needs a person', affected: ['AE2'] }))).toEqual(['validate AE2@desktop', 'watch', 'finish']);
+    expect(stopping(null)).toEqual(['validate AE1@desktop+AE2@desktop', 'watch', 'finish']);
+  });
   test('a later push that was refused leaves no draft to be made ready', () => {
     const { j } = drive(Object.assign(journal([['U1']], []), { open: 1, stage: 'publish', pushes: 1, todo: [{ kind: 'publish' }] }), { decision: () => 'stop', author: () => [said({ status: 'stuck' }), facts({ problem: 'uncommitted changes' })] });
     expect(j).toMatchObject({ outcome: 'published', pushes: 1, open: 0 });
@@ -347,6 +357,16 @@ describe('validation', () => {
     expect(j.scenarios[0]?.status).toBe('unproven');
     expect(drafts(j)).toEqual([0]);
     expect(leftovers(j).map(l => l.text)).toContain('This pull request is left a draft: QA scenario AE1 (desktop) failed, and nobody could check it again.');
+  });
+  test('and stays one, with what was seen, when a later recheck is blocked too', () => {
+    let first = true;
+    const { log, j } = drive(journal(), {
+      qa: key => (key.startsWith('AE1') ? (first ? ((first = false), 'fail') : 'blocked') : 'pass'), watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: 0 }),
+      author: step => [said({ affected: ['AE1'] }), facts({ moved: step.kind === 'fix-delivery', files: step.kind === 'publish' ? [] : ['a.ts'] })],
+    });
+    expect(log.slice(-4)).toEqual(['fix-delivery', 'validate AE1@desktop', 'watch', 'finish']);
+    expect(j.scenarios[0]).toMatchObject({ status: 'unproven', observed: 'It failed: o It could not be checked again: o' });
+    expect(drafts(j)).toEqual([0]);
   });
   test('a requirement without a verdict is told as not shown, and starts no fix', () => {
     const { log, j } = drive(journal([['U1']], []), { requirement: id => (id === 'R1' ? 'met' : null) });

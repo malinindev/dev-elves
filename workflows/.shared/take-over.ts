@@ -16,10 +16,13 @@ import { putBack, type Round } from './qa-lanes.ts';
 // person who waits, and what is written anew at the end. `review-copy` is what 0.17 and before left.
 const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'progress.md', 'report.md', join('ship', 'told.json'), 'timing.md', HEAD_FILE];
 
-/** Keeps what is not committed, or committed on no branch, where the next step, which starts from a clean checkout, does not lose it. */
-function setAside(from: string, to: string) {
+/** Keeps what is not committed, or committed on no branch, and gives the next step a clean checkout of the top branch. */
+function startClean(from: string, to: string, branches: string[]) {
   const kept = keepUndone(`refs/ew/undone/${basename(from)}`, {});
   if (kept.length) appendFileSync(join(to, 'undone.md'), `- What was not committed, or on no branch, when run ${basename(from)} ended is kept in the run's repository: ${kept.join(', ')}\n`);
+  cleanUp();
+  const top = branches.filter(branch => commitOf(`refs/heads/${branch}`)).at(-1);
+  if (top) git('checkout', '--quiet', top);
 }
 
 /** Puts HEAD back on the branch the earlier run was stopped on; its files and index are as they were. */
@@ -31,10 +34,7 @@ function restoreHead(from: string, to: string, journal: Journal) {
   if (branches.includes(head)) return void git('symbolic-ref', 'HEAD', `refs/heads/${head}`);
   if (head && commitOf(head)) return void git('update-ref', '--no-deref', 'HEAD', head);
   // Nobody wrote down where it stood: the work not committed cannot be told from the branch's.
-  setAside(from, to);
-  cleanUp();
-  const top = branches.filter(branch => commitOf(`refs/heads/${branch}`)).at(-1);
-  if (top) git('checkout', '--quiet', top);
+  startClean(from, to, branches);
 }
 
 /** Every JSON file under `dir`, but those of installed packages. */
@@ -96,7 +96,7 @@ export function takeOver(from: string, to: string, spec: string, now: number): {
   // Said at the end of the earlier run, and said again at the end of this one if it still holds.
   dropRemarks(leftovers(journal));
   goOn(journal, now);
-  if (!journal.step) setAside(from, to);
+  if (!journal.step) startClean(from, to, branchesOf(journal));
   writeFileSync(join(to, 'journal.json'), JSON.stringify(journal, null, 2));
   taken();
   return { planned: true, base: journal.base };

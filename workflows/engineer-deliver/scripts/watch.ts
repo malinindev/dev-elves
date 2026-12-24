@@ -96,14 +96,13 @@ export function waiting(found: Said, seen: Set<string>, me: string, bots: Bot[])
 }
 
 type Asked = { number: number; login: string; command: string; since: number };
-/** Asks each bot to review each pull request, once per push; says which could not be asked. */
+/** Asks each bot to review each pull request, once per push; says which could not be asked. A watch that goes on asks those again. */
 function request(prs: Published[], bots: Bot[], push: number, file: string): { asked: Asked[]; remarks: string[] } {
   const before = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { push: number; asked: Asked[] }) : null;
-  if (before?.push === push) return { asked: before.asked, remarks: [] };
-  const asked: Asked[] = [];
+  const asked = before?.push === push ? before.asked : [];
   const remarks: string[] = [];
   for (const bot of bots) {
-    for (const pr of prs) {
+    for (const pr of prs.filter(({ number }) => !asked.some(a => a.number === number && a.login === bot.login))) {
       // GitHub's clock may run a little ahead of or behind this machine's.
       const since = Date.now() - 30_000;
       const run = () => Bun.spawnSync(['bash', '-c', bot.command.replaceAll('{number}', String(pr.number))], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;

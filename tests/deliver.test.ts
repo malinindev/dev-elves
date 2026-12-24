@@ -401,10 +401,17 @@ describe('what the author leaves in the checkout', () => {
       expect([at(), w.git('branch', '--show-current')]).toEqual([fixed, 'feature/b']);
       expect(w.remarks()).toEqual([expect.stringContaining('was stopped before its end: the branches conflict')]);
     }, 30_000);
+    test('names what it says it fixed when not all of its work is on the branches', () => {
+      for (const leave of [(each: World) => writeFileSync(join(each.dir, 'half.txt'), 'x'), (each: World) => { each.git('checkout', '-q', '--detach'); each.commit('loose.txt'); }]) {
+        const { w, fixed, at } = stuckReview(leave);
+        expect([at(), w.git('branch', '--show-current'), w.git('status', '--porcelain')]).toEqual([fixed, 'feature/b', '']);
+        expect(w.remarks()).toEqual([expect.stringMatching(/the branches conflict\. Some of its fixes may not be on the branches.*refs\/ew\/undone\//), expect.stringContaining('Rounds down')]);
+      }
+    }, 30_000);
     test('names what every round found when the branches had to go back', () => {
       const { w, before, at } = stuckReview(each => { each.git('checkout', '-q', 'feature/a'); each.commit('lower.txt'); });
       expect([at(), w.git('branch', '--show-current')]).toEqual([before, 'feature/b']);
-      expect(w.remarks()).toEqual([expect.stringContaining('its fixes were taken back'), expect.stringContaining('Loses the sum'), expect.stringContaining('Rounds down')]);
+      expect(w.remarks()).toEqual([expect.stringMatching(/the branches conflict\. Its branches no longer .* all its fixes were taken back/), expect.stringContaining('Loses the sum'), expect.stringContaining('Rounds down')]);
       expect(w.remarks()[0]).toContain('refs/ew/undone/');
       expect(w.journal().prs[1]).toMatchObject({ status: 'done', reviewed: before, review: 'stopped after 2 rounds with 2 serious findings open' });
     }, 30_000);
@@ -541,6 +548,17 @@ describe('after a push', () => {
     ]);
     w.github(prs => Object.assign(prs[0] as Pull, { silent: false }));
     expect(w.watch().found.comments).toBe(1);
+  }, 30_000);
+  test('a bot that could not be asked is asked again by the watch that goes on, the others are not', () => {
+    const w = published({}, { review_bots: 'one[bot]: echo one >> asked; test -e there\ntwo[bot]: echo two >> asked' });
+    const asked = () => readFileSync(join(w.dir, 'asked'), 'utf8').trim().split('\n');
+    writeFileSync(join(w.dir, 'asked'), '');
+    rmSync(join(w.artifacts, 'ship', 'asked.json'));
+    expect(w.watch().found.remarks).toContainEqual(expect.stringContaining('one[bot] could not be asked'));
+    writeFileSync(join(w.dir, 'there'), '');
+    writeFileSync(join(w.dir, 'asked'), '');
+    expect(w.watch().found.remarks).not.toContainEqual(expect.stringContaining('could not be asked'));
+    expect(asked()).toEqual(['one']);
   }, 30_000);
   test('comments of people and of the review bots wait for an answer once; those of other bots and of the run do not', () => {
     const thread = (id: string, comments: object[], isResolved = false) => ({ id, isResolved, path: 'a.ts', line: 3, comments: { nodes: comments } });
@@ -909,6 +927,16 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     write({ stage: 'validate', stale: ['b.ts'], todo: [] });
     w.script('init');
     expect(w.journal().todo).toEqual([{ ...again, scenarios: ['AE2@desktop'] }]);
+  }, 30_000);
+  test('a run of 0.17 stopped in a step this version does not have goes on from a clean checkout of the whole stack', () => {
+    const w = world({ a: ['U1'], b: ['U2'] }, {}, [scenario('AE1')]);
+    w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
+    w.git('branch', 'feature/b', 'feature/a');
+    writeFileSync(join(w.dir, 'U1.txt'), 'half');
+    writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'validate', prs: w.journal().prs.map(pr => ({ ...pr, status: 'done' })), step: { kind: 'fix-checks', attempt: 1, consulted: false, note: '' }, todo: [{ kind: 'validate', scenarios: null, requirements: null }] });
+    w.goOn();
+    expect([w.git('branch', '--show-current'), w.git('status', '--porcelain')]).toEqual(['feature/b', '']);
+    expect(w.git('show', 'refs/ew/undone/run-1/uncommitted:U1.txt')).toBe('half');
   }, 30_000);
   test('a pull request a 0.17 run had in review below another is reviewed on its own branch', () => {
     const w = world({ a: ['U1'], b: ['U2'] });
