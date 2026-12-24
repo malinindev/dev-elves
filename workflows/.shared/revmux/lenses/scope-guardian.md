@@ -13,7 +13,8 @@ is there, otherwise by `request.md`. The requirements, acceptance examples and d
 the planner's own words unless one of those two says the same. A requirement stricter than its source is
 where a plan starts to grow: “the list opens quickly” is not “10,000 rows open within 100 ms”, and a line
 that asks to check or to mind something is met when the result ends up right and nothing is lost on the
-way. Compare each requirement and example with the words it came from, and report the stricter ones
+way. Only a moment the source itself names, such as “never flashes empty while it loads”, was asked for.
+Compare each requirement and example with the words it came from, and report the stricter ones
 together with everything the plan builds for them.
 
 Work in this order:

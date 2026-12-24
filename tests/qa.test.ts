@@ -247,12 +247,12 @@ describe('blind QA lanes', () => {
     const { artifacts, dir, step, tester, browser } = lanes(
       '## AE1: share a file\n\nShare it with the second user.\n\n## Expected\n\nThe second user sees it.\n\n## AE2: rename\n\nRename it.\n\n## AE3: delete\n\nDelete it.\n', ['AE1!', 'AE2', 'AE3'],
       [['ann@example.com', 'bob@example.com'], ['cat@example.com', 'dan@example.com']]);
-    writeJson(join(artifacts, 'journal.json'), { looks: [{ text: 'The logo is blurred', status: 'older' }, { text: 'The menu is cut', status: 'fixed' }] });
+    writeJson(join(artifacts, 'journal.json'), { looks: [{ text: 'The logo is blurred', scenario: 'AE1', status: 'older' }, { text: 'The menu is cut', status: 'fixed' }] });
     const picked = step('lane-pick');
     expect(picked).toMatchObject({ finished: false, has1: true, has2: true, has3: false, work3: '' });
     // A heading inside a scenario's steps stays in it, and another scenario's section does not get in.
     expect(picked?.work1).toBe([
-      'Device: desktop', 'Your accounts:\nfirst user: ann@example.com\nsecond user: bob@example.com', 'Known, not to be reported in `looks` again:\n- The logo is blurred',
+      'Device: desktop', 'Your accounts:\nfirst user: ann@example.com\nsecond user: bob@example.com', 'Known, not to be reported in `looks` again unless worse than it says here:\n- The logo is blurred (in AE1)',
       '## AE1: share a file\n\nShare it with the second user.\n\n## Expected\n\nThe second user sees it.', 'Record it: `AE1.webm`.', '## AE3: delete\n\nDelete it.',
     ].join('\n\n'));
     expect(picked?.work2).toContain('## AE2: rename');

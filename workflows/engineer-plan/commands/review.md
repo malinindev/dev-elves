@@ -34,7 +34,8 @@ choice wherever it would ask), but for what follows.
   > it is, with its title, its fix and its severity. That the thing serves a requirement, an example or
   > a decision of `doc.md` is no reason to keep it: those are the planner's words. Nor is a flaw that
   > shows for a moment and puts itself right: a source that asks to check or to mind something is met
-  > when the result ends up right and nothing is lost on the way. Never turn such a finding into advice
+  > when the result ends up right and nothing is lost on the way. But a moment the source itself names,
+  > such as “never flashes empty while it loads”, was asked for. Never turn such a finding into advice
   > on how to build the thing better: when the source does need it, reject the finding.
 - `goal.md`, word for word, with what earlier rounds settled after it:
 

@@ -20,7 +20,7 @@ const sections = load('scenarios.md').split(planned.length ? new RegExp(`^(?=## 
 /** A scenario's section of scenarios.md: its `## ID: title` heading and steps. */
 const section = (id: string) => sections.find(part => part.startsWith(`## ${id}: `))?.trim() ?? `## ${id}`;
 /** What looked wrong before and is not the change's: nobody needs it twice. */
-const known = (exists() ? read().looks : []).filter(look => look.status === 'older' || look.status === 'left').map(look => `- ${look.text}`);
+const known = (exists() ? read().looks : []).filter(look => look.status === 'older' || look.status === 'left').map(look => `- ${look.text} (in ${look.scenario})`);
 
 function work(lane: number, checks: Check[]): string {
   if (!checks.length) return '';
@@ -33,7 +33,7 @@ function work(lane: number, checks: Check[]): string {
   return [
     `Device: ${checks[0]?.device}`,
     accounts.length ? `Your accounts:\n${accounts.map((user, i) => `${i ? 'second' : 'first'} user: ${user}`).join('\n')}` : '',
-    known.length ? `Known, not to be reported in \`looks\` again:\n${known.join('\n')}` : '',
+    known.length ? `Known, not to be reported in \`looks\` again unless worse than it says here:\n${known.join('\n')}` : '',
     ...listed,
   ].filter(Boolean).join('\n\n');
 }
