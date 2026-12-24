@@ -1,20 +1,21 @@
 // The plan stage's result, and the execution data later stages read from disk: the pull requests
 // with their branches and units (plan/slices.json), the IDs of the requirements, the MCP servers it
-// cannot do without, and the frozen acceptance scenarios blind QA
-// checks. What the plan's review left open is a remark already (review-decide.ts).
+// cannot do without, the frozen acceptance scenarios blind QA checks, and the files the author makes
+// for them.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { PLANNED_MCP } from '../../.shared/mcp.ts';
+import { lastOutput } from '../../.shared/outcomes.ts';
 import { SCENARIO_FILES } from '../../.shared/qa-app.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
-type Scenario = { id: string; criterion: string; main: boolean; title: string; devices: string[]; units: string[]; steps: string; files?: { name: string; content: string }[] };
+type Scenario = { id: string; criterion: string; main: boolean; title: string; devices: string[]; units: string[]; steps: string; files?: { name: string; content: string }[]; to_make?: { name: string; how: string }[] };
 type Slice = { name: string; title: string; branch: string; units: string[] };
 type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[]; requirements: string[]; mcp: string[] };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-const planned = JSON.parse(input('planned')) as { status: string; reason: string };
+const planned = JSON.parse(input('planned')) as { status: string; reason: string; sign_in: string };
 const text = input('extracted');
 const extracted = (text && text !== 'null' ? JSON.parse(text) : null) as Extracted | null;
 
@@ -65,10 +66,12 @@ function approved(plan: Extracted) {
   write('plan/requirements.json', JSON.stringify([...new Set(plan.requirements)]));
   write(PLANNED_MCP, JSON.stringify([...new Set(plan.mcp)]));
   write('qa/scenarios.md', plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
-  // Per scenario: the criterion it proves, whether its video is the criterion's, the units it exercises.
+  // Per scenario: the criterion it proves, whether its video goes into the pull request, the units it exercises.
   write('qa/scenarios.json', JSON.stringify(plan.scenarios.map(({ id, criterion, main, title, devices, units }) => ({ id, criterion, main, title, devices, units })), null, 2));
   const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
   if (files.length) write(SCENARIO_FILES, JSON.stringify(files, null, 2));
+  const missing = new Map(plan.scenarios.flatMap(s => (s.to_make ?? []).map(f => [f.name, f.how] as const)));
+  if (missing.size) write('qa/to-make.md', [...missing].map(([name, how]) => `- \`${name}\`: ${how}`).join('\n'));
   // Last: a run that goes on from this one takes it as the word that the plan is whole.
   write('plan/approved-doc.md', readFileSync(join(artifacts, 'doc.md'), 'utf8'));
   emit({ status: 'approved', reason: '', units: plan.units.length, prs: prs.length, scenarios: plan.scenarios.length });
@@ -77,7 +80,11 @@ function approved(plan: Extracted) {
 const twice = (ids: string[]) => new Set(ids).size !== ids.length;
 const fail = (reason: string, status = 'blocked') => emit({ status, reason, units: 0, prs: 0, scenarios: 0 });
 if (import.meta.main) {
-  if (planned.status !== 'planned') fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
+  // One that waited for a sign-in was written after it, or finished, in the review's step, if it
+  // could be. Only a step that reported says that the plan is whole.
+  const later = planned.status !== 'needs-spec' && planned.sign_in.trim() !== '' && Boolean(extracted?.units.length);
+  if (later && !lastOutput('review.ask-review')) fail('The plan was not finished after the sign-in: the step that was to finish it failed.');
+  else if (planned.status !== 'planned' && !later) fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
   else if (!extracted?.units.length) refuse('the plan has no implementation units');
   else if (twice(extracted.units.map(u => u.id))) fail(`The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`);
   else if (twice(extracted.scenarios.map(s => s.id))) fail(`The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`);

@@ -1,21 +1,23 @@
-// Stands between the QA tester and its browser server (Playwright's test MCP server) and gives
-// every tool call a limit: `bun qa-tool-guard.ts <limit-ms> <root> <log> <server command...>`. A call over it
-// is answered with an error the tester reads, and the server, which may be stuck in it, is ended
-// and started again on the next call, with the tester's own handshake. Archon holds a step's idle
-// limit while a tool call is open, so without this one hung call holds the whole run. The guard
-// also answers the server's question for the workspace itself, with `root`, the QA project: the
-// server writes tests and reads the files the tester adds only inside it, and the tester's client
-// would give its own working folder, the checkout, where neither is. Every error answer the tester
-// gets is appended to `log`, a JSON line each, so the pack can tell a scenario blocked by its tool
-// from one the tester left. The test server lists every browser tool but runs only some: the guard
-// runs reload, forward, the mouse and held keys itself, as fixed Playwright code, and hides the
-// rest. An answer that says a file was downloaded also gets what the file holds. It also cuts a
-// bare pause to MAX_PAUSE_S: waiting for the text expected ends sooner. A scenario gets SCENARIO_MS from its first page: after that only writing it down is let through.
+// Stands between a QA tester and its browser, Playwright's MCP server: `bun qa-tool-guard.ts
+// <settings as JSON> <server command...>` (GuardSettings in qa-app.ts). It does five things.
+// - Every call gets a limit. One over it is answered with an error the tester reads, and the
+//   server, which may be stuck in it, is ended and started again on the next call: Archon holds a
+//   step's idle limit while a call is open, so without this one hung call holds the whole run.
+// - The tools that would fake the app's state or read its code are neither listed nor run, and two
+//   of the pack's own are added (qa-guard-tools.ts).
+// - A session ends after 15 minutes per check: then only a video still running can be stopped.
+// - A video goes to the file of its scenario, with the cursor shown, and each action during it is
+//   written down with its time, so the pauses can be cut out (qa-video.ts).
+// - Every error answer goes to the lane's log, so the pack can tell a scenario blocked by its tool
+//   from one the tester left.
+// It also shows what a downloaded file holds, and cuts a bare pause to MAX_PAUSE_S.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { paced } from './pace.ts';
-import { downloads, MAX_PAUSE_S, ownCode, UNRUN } from './qa-guard-tools.ts';
+import { DEVICES, type GuardSettings } from './qa-app.ts';
+import { downloads, isGiven, isSeen, MAX_PAUSE_S, OWN_TOOLS, picture, refusal, SLOW_NETWORK, slowNetworkCode, VIEW_ORIGINAL } from './qa-guard-tools.ts';
+import { callsFile, rawVideo } from './qa-video.ts';
 
 type Message = {
   id?: string | number;
@@ -25,11 +27,14 @@ type Message = {
   error?: { message?: string };
 };
 
-const [limit, root, log, ...command] = process.argv.slice(2);
-const LIMIT_MS = Number(limit);
-const SCENARIO_MS = paced('EW_QA_SCENARIO_MS', 15 * 60_000);
-/** What still works for a scenario whose time is over: reading its recording, writing and running its test. */
-const WRITING = new Set(['generator_read_log', 'generator_write_test', 'test_run']);
+const [given = '', ...command] = process.argv.slice(2);
+const { limit_ms: LIMIT_MS, root, lane_dir: lane, video: mayRecord } = JSON.parse(given) as GuardSettings;
+const log = join(lane, 'tool-errors.jsonl');
+const current = join(lane, 'current.json');
+/** The checks of this session. */
+const checks = existsSync(current) ? (JSON.parse(readFileSync(current, 'utf8')) as { checks: { id: string; device: string; main?: boolean }[] }).checks : [];
+const SESSION_MS = paced('EW_QA_SCENARIO_MS', 15 * 60_000) * Math.max(1, checks.length);
+const began = Date.now();
 const INIT_ID = 'ew-qa-guard-init';
 
 let server: ChildProcess | undefined;
@@ -42,14 +47,28 @@ const open = new Map<string | number, ReturnType<typeof setTimeout>>();
 const tools = new Map<string | number, string>();
 /** Calls already answered by the guard, whose late answer from the server is dropped. */
 const answered = new Set<string | number>();
-/** The scenario under way, by the ID its plan starts with, and when it got its first page. */
-let scenario = { id: '', since: Date.now() };
+/** When each call went to the server, by its id. */
+const sentAt = new Map<string | number, number>();
+/** The recording under way, and the calls that start and end one. */
+let recording = '';
+const recorders = new Map<string | number, string>();
 /** What the tester sent while a restarted server was not ready yet. */
 let waiting: string[] | undefined;
-/** The tester's requests for the tool list, whose answers lose the tools no one runs. */
+/** The tester's requests for the tool list, whose answers lose the tools it does not get. */
 const listings = new Set<string | number>();
 /** Bare pauses the guard cut, by call id, with the seconds asked for: their answers say so. */
 const cut = new Map<string | number, number>();
+
+/** Writes down when an action ran, for the video it is seen in; the first line of the file is the start itself. */
+const noteAction = (id: string | number, failed: boolean) => {
+  const from = sentAt.get(id);
+  sentAt.delete(id);
+  const starts = recorders.get(id);
+  recorders.delete(id);
+  if (starts && !failed) recording = starts;
+  if (!recording || from === undefined || (!starts && !isSeen(tools.get(id) ?? ''))) return;
+  appendFileSync(callsFile(recording), `${JSON.stringify({ from, to: Date.now() })}\n`);
+};
 
 const parse = (line: string): Message => {
   try {
@@ -63,7 +82,7 @@ const toTester = (message: Message) => process.stdout.write(`${JSON.stringify({ 
 const noteAnswer = (id: string | number, message: Message, byGuard = false) => {
   const tool = tools.get(id);
   tools.delete(id);
-  if (!tool || !log || !(message.error || message.result?.isError)) return;
+  if (!tool || !(message.error || message.result?.isError)) return;
   const text = message.error?.message ?? (message.result?.content ?? []).map(part => part.text ?? '').join('\n');
   try {
     appendFileSync(log, `${JSON.stringify({ at: Date.now(), tool, text, ...(byGuard ? { by: 'guard' } : {}) })}\n`);
@@ -78,6 +97,8 @@ const failCall = (id: string | number, text: string) => {
   open.delete(id);
   // A call that never reached the server gets no late answer from it.
   if (sent) answered.add(id);
+  sentAt.delete(id);
+  recorders.delete(id);
   const message = { id, result: { content: [{ type: 'text', text }], isError: true } };
   noteAnswer(id, message, true);
   toTester(message);
@@ -118,6 +139,7 @@ function startServer(restart: boolean) {
     if (server !== child) return;
     server = undefined;
     waiting = undefined;
+    recording = '';
     for (const id of [...open.keys()]) failCall(id, 'Error: the browser tool stopped during this call. The next call starts it again, on a new page.');
   };
   // A server that did not start is one that stopped; a write to one that just ended is its exit.
@@ -127,10 +149,6 @@ function startServer(restart: boolean) {
   lines(child.stdout as NodeJS.ReadableStream, line => {
     if (server !== child) return;
     const message = parse(line);
-    if (message.method === 'roots/list' && message.id !== undefined) {
-      child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { roots: [{ uri: pathToFileURL(root).href, name: 'qa' }] } })}\n`);
-      return;
-    }
     if (message.id === INIT_ID && !message.method) {
       // The restarted server took the handshake: what the tester sent meanwhile goes on.
       if (initialized) child.stdin?.write(`${JSON.stringify(initialized)}\n`);
@@ -143,11 +161,13 @@ function startServer(restart: boolean) {
       if (answered.delete(message.id)) return;
       clearTimeout(open.get(message.id));
       open.delete(message.id);
+      noteAction(message.id, Boolean(message.error || message.result?.isError));
+      if (tools.get(message.id) === 'browser_stop_video') recording = '';
       noteAnswer(message.id, message);
       const asked = cut.get(message.id);
       cut.delete(message.id);
       if (listings.delete(message.id) && message.result?.tools) {
-        toTester({ ...message, result: { ...message.result, tools: message.result.tools.filter(tool => !UNRUN.has(tool.name)) } });
+        toTester({ ...message, result: { ...message.result, tools: [...message.result.tools.filter(tool => isGiven(tool.name, mayRecord)), ...OWN_TOOLS] } });
         return;
       }
       const content = message.result?.content ?? [];
@@ -166,14 +186,49 @@ function startServer(restart: boolean) {
   }
 }
 
-function toServer(line: string, answer = false) {
+function toServer(line: string) {
   if (!server) startServer(true);
-  // An answer to the server's own request (the workspace it asks for) is never held back.
-  if (waiting && !answer) {
-    waiting.push(line);
-    return;
+  if (waiting) waiting.push(line);
+  else server?.stdin?.write(`${line}\n`);
+}
+
+/** Answers a call of the tester's without the server. */
+const answerCall = (id: string | number, content: object[], isError = false) => {
+  const message = { id, result: { content, ...(isError && { isError }) } } as Message;
+  noteAnswer(id, message);
+  toTester(message);
+};
+/** The file of a recording the tester asks for: only a main scenario of this session gets one. */
+function recordingOf(filename: unknown): string {
+  const asked = basename(String(filename ?? '')).replace(/\.\w+$/, '');
+  const main = checks.filter(check => check.main);
+  const check = main.find(each => each.id === asked);
+  if (!check) throw new Error(main.length ? `give \`filename\` as the scenario it shows, one of ${main.map(each => `${each.id}.webm`).join(', ')}` : 'no scenario of yours gets a video');
+  return rawVideo(check, lane);
+}
+
+/** What a call of the tester's becomes for the server, or null when it is answered here. */
+function translated(id: string | number, name: string, args: Record<string, unknown>): { name: string; arguments: Record<string, unknown> } | null {
+  if (!isGiven(name, mayRecord)) throw new Error('you do not have this tool');
+  const wrong = refusal(name, args);
+  if (wrong) throw new Error(wrong);
+  if (name === VIEW_ORIGINAL) {
+    answerCall(id, [picture(String(args.name ?? ''), join(root, 'originals'))]);
+    return null;
   }
-  server?.stdin?.write(`${line}\n`);
+  if (name === SLOW_NETWORK) return { name: 'browser_run_code_unsafe', arguments: { code: slowNetworkCode(args.on === true) } };
+  if (name === 'browser_start_video') {
+    const file = recordingOf(args.filename);
+    mkdirSync(dirname(file), { recursive: true });
+    for (const old of [file, callsFile(file)]) rmSync(old, { force: true });
+    recorders.set(id, file);
+    return { name, arguments: { filename: file, size: DEVICES[checks[0]?.device ?? '']?.video ?? DEVICES.desktop?.video, cursor: true } };
+  }
+  if (name === 'browser_wait_for' && !args.text && !args.textGone && Number(args.time) > MAX_PAUSE_S) {
+    cut.set(id, Number(args.time));
+    return { name, arguments: { ...args, time: MAX_PAUSE_S } };
+  }
+  return { name, arguments: args };
 }
 
 lines(process.stdin, received => {
@@ -194,30 +249,21 @@ lines(process.stdin, received => {
     const id = message.id;
     const name = message.params?.name ?? '';
     tools.set(id, name);
-    const args = message.params?.arguments ?? {};
-    if (name === 'generator_setup_page') {
-      const own = /[\w.-]+/.exec(String(args.plan ?? ''))?.[0] ?? '';
-      if (own !== scenario.id) scenario = { id: own, since: Date.now() };
-    }
-    if (scenario.id && !WRITING.has(name) && Date.now() - scenario.since > SCENARIO_MS) {
-      failCall(id, `Error: the ${Math.round(SCENARIO_MS / 60_000)} minutes for scenario ${scenario.id} are over. Write its test from what you recorded, or report it blocked by the tool with this line as evidence, and go on with your next check.`);
+    if (Date.now() - began > SESSION_MS && name !== 'browser_stop_video') {
+      failCall(id, `Error: the ${Math.round(SESSION_MS / 60_000)} minutes of this session are over. Return your results now: what you saw of each scenario, and for one you did not get to, blocked by the tool with this line as evidence.`);
       return;
     }
-    let code: string | undefined;
+    let call: ReturnType<typeof translated>;
     try {
-      code = ownCode(name, args);
+      call = translated(id, name, message.params?.arguments ?? {});
     } catch (error) {
-      // The tester's own mistake, not the guard's: logged as the tool's answer.
-      const refused = { id, result: { content: [{ type: 'text', text: `Error: ${name}: ${error instanceof Error ? error.message : String(error)}.` }], isError: true } };
-      noteAnswer(id, refused);
-      toTester(refused);
+      // The tester's own mistake: logged as the tool's answer, not the guard's.
+      answerCall(id, [{ type: 'text', text: `Error: ${name}: ${error instanceof Error ? error.message : String(error)}.` }], true);
       return;
     }
-    if (code) line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, name: 'browser_run_code_unsafe', arguments: { intent: typeof args.intent === 'string' && args.intent ? args.intent : name, code } } });
-    else if (name === 'browser_wait_for' && !args.text && !args.textGone && Number(args.time) > MAX_PAUSE_S) {
-      cut.set(id, Number(args.time));
-      line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, arguments: { ...args, time: MAX_PAUSE_S } } });
-    }
+    if (!call) return;
+    line = JSON.stringify({ ...message, jsonrpc: '2.0', params: { ...message.params, ...call } });
+    sentAt.set(id, Date.now());
     open.set(
       id,
       setTimeout(() => {
@@ -229,7 +275,7 @@ lines(process.stdin, received => {
       }, LIMIT_MS),
     );
   }
-  toServer(line, message.id !== undefined && !message.method);
+  toServer(line);
 });
 process.stdin.on('end', () => {
   const ending = server;

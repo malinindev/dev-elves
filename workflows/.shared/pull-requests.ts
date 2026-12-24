@@ -16,6 +16,16 @@ const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'prs.json');
 /** The published pull requests, bottom first. */
 export const published = (): Published[] => (existsSync(file()) ? (JSON.parse(readFileSync(file(), 'utf8')) as Published[]) : []);
 
+/** What the report's agent wrote: the result in words, and what is left to a person. */
+export type Told = { summary: string; person: string[] };
+const told = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'told.json');
+export const readReport = (): Told | null => (existsSync(told()) ? (JSON.parse(readFileSync(told(), 'utf8')) as Told) : null);
+export const hasReport = () => existsSync(told());
+export function writeReport(report: Told) {
+  mkdirSync(join(told(), '..'), { recursive: true });
+  writeFileSync(told(), JSON.stringify(report, null, 2));
+}
+
 /** The comments seen on earlier watches, and those of the last one until it is recorded. */
 export const SEEN = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'seen.json');
 export const SEEN_NEXT = () => `${SEEN()}.next`;

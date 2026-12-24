@@ -1,18 +1,14 @@
-// Starts the project's apps for blind QA and wires the tester's only tools: Playwright's test MCP
-// server, whose browser tools record what the tester does as Playwright code, and whose generator
-// writes each scenario down as a test that replays without a model. The tester cannot read the
-// code it is testing. The pack signs in once with qa_login_test, without a model, and every page
-// and test of the tester starts from the saved session: the server never gets the secrets. The
-// tester adds only the files of qa_fixtures and those the plan's scenarios name, copied into
-// `qa/files/`, inside the QA project its browser tool works in. A start that fails is
-// a QA result, not a node failure: what is missing on this machine or in its environment is said,
-// never blamed on the change. Each line of qa_users is a lane: up to three testers work at once,
-// each with its own accounts, sessions and MCP config, and start deals the checks out to them. A
-// round over some checks leaves the results and recordings of the others as they are.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Gets everything ready for the testers of blind QA: the project's apps, which may have been started
+// while the code was reviewed, the sign-in of the test accounts, the files the scenarios need, and
+// the lanes, one per line of qa_users, with the checks dealt out to them. A tester has a browser
+// and nothing else: it cannot read the code, and no secret of qa_login_test reaches it. A start
+// that fails is a QA result, not a node failure: what is missing on this machine or in its
+// environment is said, never blamed on the change.
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { emit, input, packDir } from 'archon:script';
-import { laneCount, loginProblem, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, startApps, stopApp, writeTestProject, writeTesterConfigs } from '../../.shared/qa-app.ts';
+import { emit, input } from 'archon:script';
+import { readyApps } from '../../.shared/qa-ahead.ts';
+import { laneCount, laneDir, loginProblem, MADE_DIR, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, stopApp } from '../../.shared/qa-app.ts';
 import { cutOff, planLanes, startWave } from '../../.shared/qa-lanes.ts';
 import { fixtureFiles, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
@@ -41,54 +37,63 @@ function stageScenarioFiles(files: string): string[] {
   });
 }
 
-/** The checks asked for, `<ID>@<device>`: the pack's journal gives them, a device the settings do not allow left out. */
-const checks = () => input('checks').split(',').filter(Boolean).map(key => ({ id: key.slice(0, key.lastIndexOf('@')), device: key.slice(key.lastIndexOf('@') + 1) }));
+/** Copies the files the author made for the scenarios; a tester may change its copy, never the file. */
+function stageMade(files: string): string[] {
+  if (!existsSync(MADE_DIR())) return [];
+  const made = readdirSync(MADE_DIR(), { withFileTypes: true }).filter(entry => entry.isFile() && !entry.name.startsWith('.'));
+  return made.map(({ name }) => {
+    cpSync(join(MADE_DIR(), name), join(files, 'made', name));
+    return join(files, 'made', name);
+  });
+}
+
+/** The checks asked for, `<ID>@<device>`: the pack's journal gives them. */
+function checks() {
+  const plan = join(dir, 'scenarios.json');
+  const main = new Set((existsSync(plan) ? (JSON.parse(readFileSync(plan, 'utf8')) as { id: string; main: boolean }[]) : []).filter(s => s.main).map(s => s.id));
+  return input('checks').split(',').filter(Boolean).map(key => {
+    const [id, device] = [key.slice(0, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1)];
+    return { id, device, main: main.has(id) };
+  });
+}
 
 async function start() {
   const asked = checks();
   const scenarios = existsSync(join(dir, 'scenarios.md')) ? readFileSync(join(dir, 'scenarios.md'), 'utf8').trim() : '';
   const fail = (problem: string, error: string) => emit({ apps: '', login: '', users: '', fixtures: '', decisions: '', lanes: 0, problem, error });
   if (!scenarios || !asked.length) return fail('no-scenarios', '');
-  const playwright = playwrightDir();
-  if (!playwright) return fail('tool-missing', 'playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh');
-  const loginTest = input('login_test');
-  const login = loginProblem(loginTest);
-  if (login) return fail('environment', login);
+  if (!playwrightDir()) return fail('tool-missing', 'playwright-mcp, the testers\' browser, is not installed on this machine: run toolchain/setup.sh');
+  const login = input('login_test');
+  const unread = loginProblem(login);
+  if (unread) return fail('environment', unread);
   const users = qaUsers(input('users'));
   if (typeof users === 'string') return fail('not-configured', users);
   const fixtures = fixtureFiles(input('fixtures'));
   if (fixtures.problems.length) return fail('environment', `qa_fixtures: ${fixtures.problems.join(' ')}`);
-  // Copied now, before the seed and the apps run and could change them.
   let staged: string[];
   try {
     const files = resetQaFiles(dir);
-    staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files)];
+    staged = [...stageFixtures(fixtures.files, files), ...stageScenarioFiles(files), ...stageMade(files)];
   } catch (error) {
     return fail('environment', `The files for QA could not be copied: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const started = await startApps(
-    { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login: loginTest, users: input('users') },
-    DEADLINE,
-  );
+  const started = await readyApps({ apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login, users: input('users') }, DEADLINE);
   if ('problem' in started) return fail(started.problem, started.error);
-  const second = Boolean(loginTest.trim()) && users[0]?.length === 2;
-  writeTestProject(started.apps, input('devices').includes('mobile'), playwright, second);
-  const signedIn = signIn(loginTest, input('users'));
+  const signedIn = signIn(login, input('users'), started.apps[0]?.url ?? '');
   if (signedIn.error) {
     stopApp();
-    return fail('environment', signedIn.error);
+    return fail('sign-in', signedIn.error);
   }
-  const lanes = laneCount(loginTest, users);
-  // A round cut off by a crash goes on: what its testers recorded stays.
-  if (!cutOff(asked, lanes, dir)) planLanes(asked, lanes);
+  const isGuest = !login.trim();
+  const lanes = laneCount(login, users);
+  // A round cut off by a crash goes on with what its testers gave back.
+  if (!cutOff(asked.map(({ id, device }) => ({ id, device })), lanes, dir)) planLanes(asked, lanes, dir);
   startWave(dir);
-  const guard = join(packDir(), '.shared', 'qa-tool-guard.ts');
-  signedIn.lanes.forEach((_, index) => writeFileSync(join(dir, 'lanes', String(index + 1), 'accounts.json'), JSON.stringify(loginTest.trim() ? (users[index] ?? []) : [])));
-  writeTesterConfigs(signedIn.lanes, loginTest, playwright, guard);
+  signedIn.lanes.forEach((_, index) => writeFileSync(join(laneDir(index + 1, dir), 'accounts.json'), JSON.stringify(isGuest ? [] : (users[index] ?? []))));
   emit({
     apps: started.apps.map(app => (started.apps.length === 1 ? app.url : `${app.name}: ${app.url}`)).join('\n'),
-    login: loginTest.trim() ? 'yes' : 'no',
-    users: loginTest.trim() ? (second ? 'a first and a second user' : 'a first user only') : '',
+    login: isGuest ? 'no' : 'yes',
+    users: isGuest ? '' : users[0]?.length === 2 ? 'a first and a second user' : 'a first user only',
     fixtures: [...staged, ...(fixtures.truncated ? [`(only the first ${fixtures.files.length} files of qa_fixtures)`] : [])].join('\n'),
     decisions: existsSync(join(dir, 'decisions.md')) ? readFileSync(join(dir, 'decisions.md'), 'utf8').trim() : '',
     lanes,

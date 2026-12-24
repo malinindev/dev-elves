@@ -1,11 +1,9 @@
 # The run goes on from an earlier one that had its plan (`--adopt`): no new plan, straight to the
 # steps the earlier run's journal has left.
-preflight: { ready: true }
 start: { base: abc123, planned: true, has_spec: false, spec_approved: false, task_key: PPW-1 }
-deliver__init: { started: true }
-author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
-deliver__settle: { published: true, failed: [] }
-deliver__report: { summary: "Published." }
+init: { started: true, sign_in: '' }
+author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
+deliver__settle: { published: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Published." }
 timing: { total: "10 min over 8 steps, $1.10", file: "/a/timing.md" }
@@ -16,8 +14,8 @@ fixture:
   expect: completed
   iteration-stubs:
     pick:
-      - { number: 8, kind: author, step: "unit U2", task: "Build unit U2", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 9, kind: finish, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 2, kind: finish, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
     record:
       - { finished: false }
       - { finished: true }

@@ -72,17 +72,7 @@ export function stackProblem(base: string, branches: string[], expected: string)
   return current === expected ? '' : `The checkout is on ${current || 'a detached HEAD'}, not on ${expected}.`;
 }
 
-/** A fingerprint of what each branch itself changes, whatever it stands on; indentation counts. */
-export function ownChanges(base: string, refs: Refs, branches: string[]): string[] {
-  let below = base;
-  return branches.map(branch => {
-    const tip = refs[branch] ?? '';
-    if (!tip) return '';
-    const diff = run('diff', '--full-index', '--binary', below, tip).stdout;
-    below = tip;
-    return spawnSync('git', ['patch-id', '--verbatim'], { input: diff, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout.split(' ')[0] ?? '';
-  });
-}
+/** The files that differ between two commits; none when one of them is not known. */
 export const changedFiles = (from: string, to: string) => (from && to && from !== to ? git('diff', '--name-only', from, to).split('\n').filter(Boolean) : []);
 
 /** Where the stack leaves the base branch now: `base`, or a later commit of it the stack was moved onto. */

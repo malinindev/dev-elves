@@ -1,23 +1,18 @@
-# A small bug from scratch to a pull request, with no remark: the author writes the one unit, the
-# checks pass, the background review is clean, Codex finds every requirement met, and CI is green.
-preflight: { ready: true }
+# A small bug from scratch to a pull request, with no remark: the author writes the one unit and has
+# it reviewed until clean, Codex finds every requirement met, and CI is green.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
-plan__plan: { status: planned, reason: "" }
-round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
-decide: { fix: false, done: true }
-revised: { done: true }
-plan__review-ended: { failed: false }
+plan__plan: { status: planned, reason: "", sign_in: "" }
+ask-review: { sign_in: "", fixed: [], summary: "Two rounds, clean." }
+reviewed: { done: true, sign_in: "" }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
 plan__on-plan-approved: { status: skipped }
-deliver__init: { started: true }
-author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
-check: { results: [{ pr: 0, passed: true, app_started: true, log: "", advised: false, advice: "" }] }
-wait-review: { over: true }
+init: { started: true, sign_in: '' }
+author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
 requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
-watch: { red: [], comments: 0, unsure: [], remarks: [] }
-deliver__settle: { published: true, failed: [] }
-deliver__report: { summary: "Delivered as one pull request." }
+watch: { red: [], comments: 0, unsure: [], remarks: [], sign_in: "" }
+report: { summary: "Published.", person: [] }
+deliver__settle: { published: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered as one pull request." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
@@ -28,15 +23,13 @@ fixture:
   expect: completed
   iteration-stubs:
     pick:
-      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 2, kind: check, step: "check", task: "", prs: "[0]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 3, kind: wait-review, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 4, kind: validate, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: true, requirements: "", base: abc123 }
-      - { number: 5, kind: author, step: "publish", task: "Publish", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 6, kind: watch, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 7, kind: finish, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 2, kind: author, step: "review pr-1", task: "Review pull request 1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 3, kind: validate, step: "", task: "", scenarios: "", qa: false, judge: true, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 4, kind: author, step: "publish", task: "Publish", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 5, kind: watch, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: true, question: "", base: abc123 }
+      - { number: 6, kind: finish, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
     record:
-      - { finished: false }
       - { finished: false }
       - { finished: false }
       - { finished: false }
@@ -44,6 +37,6 @@ fixture:
       - { finished: false }
       - { finished: true }
   authored: pr-ready
-  reached: [plan__plan, round, decide, plan__extract, author, check, wait-review, requirements, watch, deliver__settle, deliver__report, timing, finish]
+  reached: [plan__plan, ask-review, reviewed, plan__extract, author, requirements, watch, report, deliver__settle, timing, finish]
   inputs:
     task: Fix the rounding of the split total

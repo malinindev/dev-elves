@@ -94,7 +94,7 @@ export function runScript(
 }
 
 /**
- * Puts stand-ins for the tools a run's preflight calls into `bin`: logged in, with the pack's
+ * Puts stand-ins for the tools the check of a machine calls into `bin`: logged in, with the pack's
  * Claude Code plugins. `broken` names tools that fail instead.
  */
 export function fakeTools(bin: string, broken: string[] = []) {
@@ -112,113 +112,65 @@ export function fakeTools(bin: string, broken: string[] = []) {
 }
 
 /**
- * Puts a stand-in for `playwright-mcp` into `bin`, with the Playwright package beside it that QA
- * looks for. Its test runner runs no browser: each test file passes unless it contains `FAIL`,
- * writes a video when video is on and a screenshot when it fails, reports as Playwright's JSON
- * reporter does, and appends the files it ran to `qa/runs.log`. A run of the sign-in config saves
- * a session at EW_QA_AUTH, or fails when QA_FAIL_SIGN_IN is set, only the first time when that is
- * `once`; a test that contains `COLD` fails on its first run only; a run of recorded tests writes
- * what it saw of the session and QA_EMAIL to `qa/test-env.json`.
+ * Puts stand-ins for the tester's tools into `bin`. `playwright-mcp` is an MCP server that opens no
+ * browser: it answers each tool as the real one does, reads files only from the folder it runs in,
+ * and writes a file for a video. The Playwright package QA looks for beside it only signs in: it
+ * saves a session at EW_QA_AUTH, or fails when QA_FAIL_SIGN_IN is set, only the first time when that
+ * is `once`, and appends the account to `sign-ins.log` beside the sign-in's project. `ffmpeg` copies
+ * the recording and writes its arguments beside the copy.
  */
 export function fakePlaywright(bin: string) {
   mkdirSync(join(bin, 'node_modules', 'playwright'), { recursive: true });
-  writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
-  writeFileSync(join(bin, 'node_modules', 'playwright', 'cli.js'), `const fs = require('fs');
+  writeFileSync(join(bin, 'ffmpeg'), '#!/bin/sh\nwhile [ "$1" != -i ]; do shift; done\nraw=$2; all="$*"\nwhile [ $# -gt 1 ]; do shift; done\ncp "$raw" "$1" && printf %s "$all" > "$1.args"\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'playwright-mcp'), `#!/usr/bin/env node
+const fs = require('fs');
 const path = require('path');
-if (process.argv[2] === 'run-test-mcp-server') {
-  // The test MCP server: it asks its client for the workspace and, as the real one does, takes a
-  // file only from inside it.
-  let root = '';
-  let uploaded = 0;
-  const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
-  const text = (id, value, isError = false) => send({ id, result: { content: [{ type: 'text', text: value }], isError } });
-  const inside = file => { const real = fs.realpathSync(file); return real === root || real.startsWith(root + path.sep); };
-  let buffer = '';
-  process.stdin.on('data', chunk => {
-    buffer += chunk;
-    for (let end = buffer.indexOf('\\n'); end >= 0; end = buffer.indexOf('\\n')) {
-      const message = JSON.parse(buffer.slice(0, end));
-      buffer = buffer.slice(end + 1);
-      if (message.id === 'roots') root = fs.realpathSync(new URL(message.result.roots[0].uri).pathname);
-      else if (message.method === 'initialize') { send({ id: message.id, result: { capabilities: {} } }); send({ id: 'roots', method: 'roots/list' }); }
-      // As the real one, it lists tools it does not run, and runs code it is given.
-      else if (message.method === 'tools/list') send({ id: message.id, result: { tools: ['browser_click', 'browser_reload', 'browser_check', 'browser_mouse_down', 'browser_wait_for', 'browser_run_code_unsafe'].map(name => ({ name, inputSchema: { type: 'object' } })) } });
-      else if (message.method === 'tools/call') {
-        const { name, arguments: args } = message.params;
-        // As the real one, its code tool needs the intent other tools' schemas may leave out.
-        if (name === 'browser_run_code_unsafe') text(message.id, typeof args.intent === 'string' ? 'ran ' + args.code : 'Error: intent: Invalid input: expected string', typeof args.intent !== 'string');
-        else if (name === 'browser_wait_for') text(message.id, 'waited ' + JSON.stringify(args));
-        else if (name === 'browser_reload' || name === 'browser_check') text(message.id, 'Error: Tool "' + name + '" not found', true);
-        else if (name === 'browser_file_upload') {
-          const denied = process.env.EW_FAKE_DENY_UPLOAD ? args.paths[0] : args.paths.find(file => !inside(file));
-          if (denied) text(message.id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root + '/.playwright-mcp, ' + root, true);
-          else { uploaded = args.paths.length; text(message.id, 'uploaded'); }
-        } else if (name === 'browser_evaluate') text(message.id, '### Result\\n' + (args.function.includes('createElement') ? 'undefined' : uploaded));
-        // As the real one: the seed and every test are inside the workspace, a test inside the test folder.
-        else if (name === 'generator_setup_page') {
-          const seed = path.resolve(root, args.seedFile);
-          if (fs.existsSync(seed)) text(message.id, '### Paused at end of test. ready for interaction');
-          else text(message.id, 'Error: seed file not found: ' + args.seedFile, true);
-        } else if (name === 'generator_write_test') {
-          const file = path.resolve(root, args.fileName);
-          const tests = path.join(process.cwd(), 'tests');
-          if (!path.isAbsolute(args.fileName) && file.startsWith(root + path.sep) && file.startsWith(tests + path.sep)) {
-            fs.mkdirSync(path.dirname(file), { recursive: true });
-            fs.writeFileSync(file, args.code);
-            text(message.id, '### Result\\nTest written to ' + args.fileName);
-          } else text(message.id, 'Error: Test file did not match any of the test dirs: ' + path.relative(root, tests), true);
-        }
-        // A call that never ends, as an action on what never becomes clickable did with no action limit.
-        else if (name === 'browser_click' && args.target === 'hang') continue;
-        else if (name === 'browser_click') text(message.id, 'clicked by ' + process.pid);
-        else text(message.id, 'done');
-      }
-    }
-  });
-  return;
-}
-const out = path.resolve(process.env.EW_QA_OUT);
-fs.mkdirSync(out, { recursive: true });
-if (process.argv[4] === 'sign-in.config.mjs') {
-  // The sign-in: it sees the secrets, and saves the session where EW_QA_AUTH says.
-  const tried = fs.existsSync('sign-in.tried');
-  fs.writeFileSync('sign-in.tried', '');
-  if (process.env.QA_FAIL_SIGN_IN && !(tried && process.env.QA_FAIL_SIGN_IN === 'once')) {
-    console.log('the sign-in page rejected ' + process.env.QA_EMAIL + ' with ' + process.env.QA_PASSWORD);
-    process.exit(1);
+const root = fs.realpathSync('.');
+const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
+const outside = files => files.find(file => { const real = fs.realpathSync(file); return process.env.EW_FAKE_DENY_UPLOAD || !real.startsWith(root + path.sep); });
+const taken = (id, files, done) => {
+  const denied = outside(files);
+  if (denied) text(id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root, true);
+  else text(id, done);
+};
+const text = (id, value, isError = false) => send({ id, result: { content: [{ type: 'text', text: value }], isError } });
+const listed = ['browser_navigate', 'browser_click', 'browser_wait_for', 'browser_drop', 'browser_evaluate', 'browser_run_code_unsafe', 'browser_start_video', 'browser_stop_video', 'browser_video_chapter'];
+const run = (id, name, args) => {
+  // A call that never ends, as an action on what never becomes clickable did with no action limit.
+  if (name === 'browser_click' && args.target === 'hang') return;
+  if (name === 'browser_click') text(id, 'clicked by ' + process.pid);
+  else if (name === 'browser_wait_for') text(id, 'waited ' + JSON.stringify(args));
+  else if (name === 'browser_run_code_unsafe') text(id, 'ran ' + args.code);
+  else if (name === 'browser_file_upload') taken(id, args.paths, 'uploaded');
+  else if (name === 'browser_drop') taken(id, args.paths, 'dropped');
+  else if (name === 'browser_start_video') { fs.writeFileSync(args.filename, 'video ' + JSON.stringify(args)); text(id, 'recording'); }
+  else text(id, 'done');
+};
+let buffer = '';
+process.stdin.on('data', chunk => {
+  buffer += chunk;
+  for (let end = buffer.indexOf('\\n'); end >= 0; end = buffer.indexOf('\\n')) {
+    const message = JSON.parse(buffer.slice(0, end));
+    buffer = buffer.slice(end + 1);
+    if (message.method === 'initialize') send({ id: message.id, result: { capabilities: {} } });
+    else if (message.method === 'tools/list') send({ id: message.id, result: { tools: listed.map(name => ({ name, inputSchema: { type: 'object' } })) } });
+    else if (message.method === 'tools/call') run(message.id, message.params.name, message.params.arguments);
   }
-  // The account of qa_users it signs in, when there is one.
-  const user = process.env.EW_QA_USER;
-  fs.writeFileSync(process.env.EW_QA_AUTH, JSON.stringify({ cookies: [{ name: 'session', value: String(user || process.env.QA_EMAIL) }], origins: [] }));
-  fs.appendFileSync('runs.log', 'sign-in' + (user ? ' ' + user : '') + '\\n');
-  process.exit(0);
-}
-// What a recorded test sees: the saved session, and never a sign-in secret.
-fs.writeFileSync('test-env.json', JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null, second: process.env.EW_QA_AUTH_SECOND ?? null, email: process.env.QA_EMAIL ?? null }));
-const files = process.argv.slice(5);
-const specs = files.map(file => {
-  const body = fs.readFileSync(file, 'utf8');
-  const failed = body.includes('FAIL') || (body.includes('COLD') && !fs.existsSync(file + '.tried'));
-  fs.writeFileSync(file + '.tried', '');
-  // A folder per test, as Playwright's own output has.
-  const name = file.replace(/\W/g, '-') + '/' + path.basename(file, '.spec.ts');
-  fs.mkdirSync(path.join(out, path.dirname(name)), { recursive: true });
-  const attachments = [];
-  if (process.env.EW_QA_VIDEO === 'on') {
-    fs.writeFileSync(path.join(out, name + '.webm'), 'video of ' + file);
-    attachments.push({ name: 'video', path: path.join(out, name + '.webm') });
-  }
-  if (failed) {
-    fs.writeFileSync(path.join(out, name + '.png'), 'screenshot of ' + file);
-    attachments.push({ name: 'screenshot', path: path.join(out, name + '.png') });
-  }
-  const result = { status: failed ? 'failed' : 'passed', error: failed ? { message: 'Expected "36.67"\\nReceived "36.6"' } : undefined, attachments };
-  return { file: file.replace(/^tests\\//, ''), tests: [{ projectName: file.startsWith('tests/mobile/') ? 'mobile' : 'desktop', results: [result] }] };
 });
-fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ suites: [{ specs }] }));
-// Runs may go side by side, one per lane: each keeps the session it had in its own output.
-fs.writeFileSync(path.join(out, 'test-env.json'), JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null }));
-fs.appendFileSync('runs.log', (process.env.EW_QA_VIDEO === 'on' ? 'video: ' : '') + files.join(' ') + '\\n');
+process.stdin.on('end', () => process.exit(0));
+`, { mode: 0o755 });
+  writeFileSync(join(bin, 'node_modules', 'playwright', 'cli.js'), `const fs = require('fs');
+const tried = fs.existsSync('sign-in.tried');
+fs.writeFileSync('sign-in.tried', '');
+// The sign-in sees the secrets, and saves the session where EW_QA_AUTH says.
+if (process.env.QA_FAIL_SIGN_IN && !(tried && process.env.QA_FAIL_SIGN_IN === 'once')) {
+  console.log('the sign-in page rejected ' + process.env.QA_EMAIL + ' with ' + process.env.QA_PASSWORD);
+  process.exit(1);
+}
+// The account of qa_users it signs in, when there is one.
+const user = process.env.EW_QA_USER;
+fs.writeFileSync(process.env.EW_QA_AUTH, JSON.stringify({ cookies: [{ name: 'session', value: String(user || process.env.QA_EMAIL) }], origins: [] }));
+fs.appendFileSync('../sign-ins.log', 'sign-in' + (user ? ' ' + user : '') + '\\n');
 `);
 }
 
@@ -253,7 +205,14 @@ if (area === 'pr' && action === 'list') {
   else console.log(JSON.stringify({ headRefOid: head(pr), mergeable: pr.mergeable ?? 'MERGEABLE', statusCheckRollup: pr.checks ?? [] }));
 } else if (area === 'pr' && action === 'edit') {
   if (args.includes('--body-file')) at(url).body = readFileSync(flag('--body-file'), 'utf8');
+  // An attached file the body names is uploaded and named by its new address.
+  for (const [i, file] of args.entries()) if (args[i - 1] === '--attach') at(url).body = at(url).body.replaceAll('](' + file + ')', '](https://uploads.example/' + file.split('/').at(-1) + ')');
   save();
+} else if (area === 'pr' && action === 'comment') {
+  at(url).report = readFileSync(flag('--body-file'), 'utf8');
+  save();
+} else if (area === 'auth') {
+  process.exit(github.signedOut ? (console.error('The token in keyring is invalid.'), 1) : 0);
 } else if (area === 'api' && action === 'user') {
   console.log('runner');
 } else if (area === 'api' && action === 'graphql') {

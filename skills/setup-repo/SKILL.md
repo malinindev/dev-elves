@@ -33,7 +33,7 @@ Two files hold the setup:
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`, then check it against step 3 and offer what is missing or out of date, one
 line each; an existing setting keeps working as it is until the user takes the offer, except a
-key 0.12.0 retired, which a run refuses while its replacement is empty:
+key 0.12.0 retired whose replacement is empty, which leaves the run without that check:
 
 - `doc_language` or `title_language` missing: ask for them as in step 4.
 - `verify_command` or `integration_command`: since 0.12.0 they do nothing. Offer `commit_checks`
@@ -50,13 +50,13 @@ key 0.12.0 retired, which a run refuses while its replacement is empty:
 - A web UI whose QA settings lack `qa_login_test`, `qa_fixtures` or `qa_seed_command` though the
   project's e2e suite has accounts, files or seed data: offer them (see "What blind QA needs").
 - `review_bots` missing: find the bots as in step 3 and offer the line.
-- `approve_plan` (since 0.10.0) and `check_rounds` (since 0.13.0) do nothing; remove the line.
-- `review_rounds: 5`, the default before 0.13.0: offer to remove it, so a pull request gets up to 8.
+- `approve_plan` (since 0.10.0), `check_rounds` (since 0.13.0), `review_rounds` and
+  `plan_review_rounds` (since 0.18.0) do nothing; remove the line.
 - Tasks that need an MCP server or a sign-in nothing checks (see `required_mcp` and `start_checks`
   in step 3): offer the lines.
 
 Write what the user takes into the file where it is: a file tracked by git then needs a commit,
-so say so. With nothing to offer, say the repository is ready and stop here.
+so say so. Then go to step 6: the machine is checked every time.
 
 ## 3. Find what the project needs
 
@@ -71,18 +71,18 @@ files the task changed. Never a test suite: not the repository's, not a package'
 split across machines. On one machine they take hours. A test the task breaks without changing it
 is caught by CI: after the push the run waits for CI on every pull request and fixes a red one.
 
-- `commit_checks`: the fast checks before every commit the run makes, seconds to a minute: lint of
+- `commit_checks`: the fast checks the author runs after each fix, before it commits, seconds to a minute: lint of
   the changed files and types of the package they are in, the way the project runs them, plus a
   gate's check that is scoped to a diff and quick (see "Gates on the push"). The changed files are
   those of `git diff --name-only --diff-filter=d HEAD` and the untracked ones, passed NUL-separated
   (`-z` into `xargs -0 -r`); with none, skip the tool. A failing `git diff` must fail the command
   (`set -o pipefail`), not run nothing. It also runs on clean checkouts: on a finished pull request,
-  where it may read the last commit (`HEAD~1`), and before the run on the commit it starts from,
+  where it may read the last commit (`HEAD~1`), and in the check of the machine on the base branch,
   where the last commit is somebody else's, so there it must find no change and pass
   (`git merge-base --is-ancestor HEAD origin/$BASE_BRANCH`). No tests: the author runs the tests of
   the files it touched itself.
-- `final_checks`: the checks of a whole pull request, on its branch, once it is written and after
-  every fix that touches it (never twice on the same code): what CI runs beyond the tests, scoped to what the change reaches (in a
+- `final_checks`: the checks of a whole pull request, on its branch, once, before its review (after a
+  fix CI runs them): what CI runs beyond the tests, scoped to what the change reaches (in a
   monorepo, the affected packages and those that depend on them, as CI does: for example
   `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`): lint,
   format, types, dead code, the size of a pull request, project rule checks, and the test files the branch changed: the files
@@ -95,18 +95,16 @@ is caught by CI: after the push the run waits for CI on every pull request and f
 - `advisory_checks`: a check that advises and never blocks. Only the owner of the repository decides
   this: never move a check here on your own. When a check asks a model, or its findings change from
   run to run, say so and ask whether it should block (`final_checks`) or advise. It runs once per
-  pull request, scoped to `$PR_BASE...HEAD` (the branch below in the stack), and must exit
-  non-zero when it has something to say. The author fixes what is right and names the rest, with
-  the reason, in the open remarks. Lint, types and tests never go here.
-- `start_checks`: what else must work before a run starts, one command per line, when some tasks
-  need a sign-in or a service that would otherwise fail hours in. A line `/<regex>/ <command>`
-  runs only for a task or specification the regex matches, such as
-  `/amplitude|analytics/ pnpm exec ampli pull --help`. Only commands that change no file. Leave it
-  out when there is none.
+  pull request, before its review, scoped to `$PR_BASE...HEAD` (the branch below in the stack). The
+  author fixes what is right and leaves the rest. Lint, types and tests never go here.
+- `start_checks`: what else must work on the machine, one command per line, when some tasks
+  need a sign-in or a service that would otherwise fail hours into a run, such as
+  `pnpm exec ampli pull --help`. Only the check of the machine (step 6) runs them. Only commands that
+  change no file. Leave it out when there is none.
 - `required_mcp`: the MCP servers the project's tasks cannot do without, one per line as
   `<server>: <a request that only reads>`, such as `amplitude: list the events of project 123456`. Find
   them in what `AGENTS.md` and the docs tell agents to use; `claude mcp list` shows which are
-  connected here. The run makes each request before it starts. The agents get every connected
+  connected here. The check of the machine makes each request once. The agents get every connected
   server either way, so name only those without which the work would be wrong.
 - **Checks fail on what they find.** For each tool a check command runs, find out from its
   documentation (`--help`, its README, the project's docs about it) whether it exits non-zero
@@ -131,14 +129,15 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
   id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
   (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`); for a hook with
-  no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. A run refuses
-  to start while the repository has a hook this list does not name, or names with words
-  neither `final_checks` nor `advisory_checks` holds, and its message gives the id.
+  no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. The check
+  of the machine names a hook this list does not have, or has with words
+  neither `final_checks` nor `advisory_checks` holds, and gives its id.
   Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
   reads `PORT` from the environment). Add a build step only when the app cannot start without
-  one. Say what else the app needs to work in a browser, such as a backend or emulators. When the
+  one, and then with the word `build` in the command: QA starts the app while the code is still
+  reviewed, and by that word it knows to start it again when the code has changed. Say what else the app needs to work in a browser, such as a backend or emulators. When the
   project starts that separately (for example with its dev command), do not start it in the QA
   command: tell the user it must be running during a task, and that such tasks then run one at a
   time, since they share it. When the QA command starts them itself, they stop with it: QA
@@ -163,16 +162,15 @@ is caught by CI: after the push the run waits for CI on every pull request and f
 - **What blind QA needs**, from the project's e2e suite (its config, fixtures, global setup and
   docs) and its docs for testers:
   - `qa_login_test`: how a tester signs in, as the body of a Playwright test (`page` is in scope,
-    `expect` imported) that ends signed in, written the way the e2e suite signs in. It runs once,
-    without a model, before QA and before each replay, and the browser session it ends in
-    (cookies, local storage, IndexedDB) is saved: every page the tester opens and every recorded
-    test starts from it. Each secret is `process.env.NAME` of an environment variable, never its
+    `expect` imported) that ends signed in, written the way the e2e suite signs in. It runs
+    without a model each time QA starts the apps, and the browser session it ends in
+    (cookies, local storage, IndexedDB) is saved: every page the tester opens starts from it. Each secret is `process.env.NAME` of an environment variable, never its
     value:
     `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL ?? ''); …`.
     An app with no sign-in among several is skipped with an `if`. A sign-in link that changes each time (an emulator's email link) is fetched by the code, as
     the e2e suite fetches it. Tell the user to put the values in `<repo>/.archon/.env` (kept out
-    of git: add it to `.git/info/exclude` unless ignored) or `~/.archon/.env`; a run refuses to
-    start while one is unset. When the project shows no way to sign in but the app has one, ask
+    of git: add it to `.git/info/exclude` unless ignored) or `~/.archon/.env`; the check of
+    the machine names one that is unset. When the project shows no way to sign in but the app has one, ask
     the user which variables hold a tester's account (names only, never the values). Leave it
     out for an app with no sign-in.
   - `qa_users`: the test accounts, a line per tester working at once, at most three lines. Each
@@ -182,16 +180,16 @@ is caught by CI: after the push the run waits for CI on every pull request and f
     on two lines, so testers working at once do not touch each other's data. Three lines when the
     test environment has the accounts: QA then checks three groups at once. `qa_login_test` signs
     in the account `process.env.EW_QA_USER` names, and runs once for each. Fixed accounts, not one made
-    up at each sign-in, so a recorded test can name them. Only test accounts of a test
+    up at each sign-in. Only test accounts of a test
     environment: the tester sees them.
   - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such
     as the e2e suite's test PDFs, comma-separated, inside the repository. QA gives the tester
     copies of the first 200 files, without hidden files and symbolic links.
   - `qa_seed_command`: the command that makes the data the scenarios need (accounts, shared
     folders), when the e2e suite has one; it runs before each QA round, for at most 5 minutes.
-- `qa_devices`: `desktop,mobile` when the project has a mobile version: QA then checks
-  each scenario on the devices the plan says it makes sense on.
-  Otherwise leave it out, and QA checks the desktop.
+- `qa_devices`: `desktop,mobile` when the project has a mobile version: QA then also has a phone, for
+  the tasks that are about the mobile version. Everything else is checked on the desktop.
+  Otherwise leave it out.
 - `review_bots`: the bots that review pull requests here, which the run asks to review each
   pull request after each of its first three pushes. Find them in the last 20 merged pull requests
   (`gh pr list --state merged --limit 20 --json number`): the logins ending in `[bot]` in each one's
@@ -236,15 +234,15 @@ Leave out what you cannot find. Never invent a script the project does not have.
 Show both files as YAML. Say that the checks run only lint, types and the tests of the changed
 files, and the full test suites stay in CI; name each check you wrapped because its tool exits 0
 on findings, and each gate on the push folded into a check command. For each setting left out,
-say what that means: without `commit_checks`, only the author checks its own work; without a
-way to start the app, blind QA does not run and a UI change's pull requests say so in their open
+say what that means: without `commit_checks`, the author runs the lint and types it finds in the
+project; without a way to start the app, blind QA does not run and a UI change's pull requests say so in their open
 remarks; without `qa_login_test`, QA tests as a guest; without `review_bots`, no bot is
 asked to review.
 
 Ask, in one message, unless the user already said:
 
-- **Languages.** `doc_language`, the language of the brief, the specification, the plan and the
-  report; and `title_language`, the language of document titles and pull request titles. Suggest
+- **Languages.** `doc_language`, the language of the brief, the specification and the plan (what
+  goes into a pull request, the report included, is in English); and `title_language`, the language of document titles and pull request titles. Suggest
   what the repository shows: the language of recent pull request titles
   (`gh pr list --state merged --limit 10 --json title`) for titles, and the language the user
   writes to you in for documents. Write both as the language's English name, such as `Russian`.
@@ -282,7 +280,24 @@ Leave the user's checkout as it is; work in a temporary one.
 4. `git worktree remove <tmp>`.
 5. Give the pull request link. Runs use the setup once it is merged.
 
-## 6. Done
+## 6. Check the machine
+
+Once per machine, and again when a tool, a login or a setting changed: a run itself checks nothing
+before it starts, so what is missing here would stop it halfway. After a pull request (5b), do this
+once it is merged. From `<repo>`:
+
+```bash
+archon workflow run malinindev/engineering-workflows:check-machine --cwd <repo> --item check-machine --detach --json
+archon workflow wait <runId> --json --timeout 3600
+```
+
+It works in a checkout of its own and calls no model but for `required_mcp`. In about 10 minutes it
+goes through the tools and logins, lint and types on the base branch, the gates on the push, and
+blind QA: the apps start, the test users sign in, a page takes a file and is recorded. When it fails,
+its message lists what to fix (`archon workflow get <runId> --json`): fix what is in the settings,
+tell the user what is theirs (a login, a variable), and run it again.
+
+## 7. Done
 
 One line: the repository is ready; start a task with `/feature` or `/engineer` (in Codex,
 `$feature`, `$engineer`).

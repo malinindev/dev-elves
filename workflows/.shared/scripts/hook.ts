@@ -45,8 +45,8 @@ if (!input('script').trim()) {
 } else {
   const snapshot = mkdtempSync(join(tmpdir(), 'ew-hook-'));
   try {
-    // The commit to take the hook from. Without one the run never started (its preflight refused
-    // it), so no agent has committed, and the checkout is still on its start commit.
+    // The commit to take the hook from. Without one the run never started, so no agent has
+    // committed, and the checkout is still on its start commit.
     const base = input('base') || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const folder = dirname(script);
     const archive = execFileSync('git', ['archive', '--format=tar', base, folder === '.' ? script : folder]);

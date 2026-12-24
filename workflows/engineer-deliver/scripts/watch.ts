@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { LIMITS } from '../../.shared/flow.ts';
 import { type Journal, read, type Red } from '../../.shared/journal.ts';
+import { expiredLogin } from '../../.shared/logins.ts';
 import { paced } from '../../.shared/pace.ts';
 import { gh, published, type Published, SEEN, SEEN_NEXT } from '../../.shared/pull-requests.ts';
 
@@ -95,14 +96,13 @@ export function waiting(found: Said, seen: Set<string>, me: string, bots: Bot[])
 }
 
 type Asked = { number: number; login: string; command: string; since: number };
-/** Asks each bot to review each pull request, once per push; says which could not be asked. */
+/** Asks each bot to review each pull request, once per push; says which could not be asked. A watch that goes on asks those again. */
 function request(prs: Published[], bots: Bot[], push: number, file: string): { asked: Asked[]; remarks: string[] } {
   const before = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { push: number; asked: Asked[] }) : null;
-  if (before?.push === push) return { asked: before.asked, remarks: [] };
-  const asked: Asked[] = [];
+  const asked = before?.push === push ? before.asked : [];
   const remarks: string[] = [];
   for (const bot of bots) {
-    for (const pr of prs) {
+    for (const pr of prs.filter(({ number }) => !asked.some(a => a.number === number && a.login === bot.login))) {
       // GitHub's clock may run a little ahead of or behind this machine's.
       const since = Date.now() - 30_000;
       const run = () => Bun.spawnSync(['bash', '-c', bot.command.replaceAll('{number}', String(pr.number))], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
@@ -147,6 +147,7 @@ async function watch(journal: Journal) {
   let slow: string[] = [];
   /** No check at all, though the repository has workflows; a conflict keeps them from starting. */
   const noCi = (i: number) => hasCi && views[i] !== null && !views[i]?.statusCheckRollup?.length && views[i]?.mergeable !== 'CONFLICTING';
+  let signIn = '';
   for (;;) {
     views = prs.map(pr => {
       const got = gh('pr', 'view', pr.url, '--json', 'headRefOid,mergeable,statusCheckRollup');
@@ -154,6 +155,9 @@ async function watch(journal: Journal) {
     });
     found = prs.map(said);
     me ||= gh('api', 'user', '--jq', '.login').out.trim();
+    // Every question of the hour would fail the same way.
+    if (views.some(view => !view) || !me) signIn = expiredLogin();
+    if (signIn) return emit({ red: [], comments: 0, unsure: [], remarks: [], sign_in: signIn });
     const waited = Date.now() - started;
     slow = prs.flatMap((pr, i) => {
       const checks = checksOf(views[i]?.statusCheckRollup ?? []);
@@ -185,7 +189,7 @@ async function watch(journal: Journal) {
   ]);
   if (slow.length) unsure.push(`CI did not finish within ${late} minutes of push ${journal.pushes}: ${slow.join(', ')}.`);
   if (silent.length) remarks.push(`These review bots did not answer within ${late} minutes of push ${journal.pushes}: ${silent.map(a => `${a.login} on #${a.number}`).join(', ')}.`);
-  emit({ red, comments: open.reduce((n, o) => n + o.threads.length + o.notes.length, 0), unsure, remarks });
+  emit({ red, comments: open.reduce((n, o) => n + o.threads.length + o.notes.length, 0), unsure, remarks, sign_in: '' });
 }
 
 if (import.meta.main) await watch(read());

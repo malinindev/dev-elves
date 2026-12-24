@@ -10,6 +10,7 @@
   "entrypoints": {
     "discovery": "discovery/discovery.yaml",
     "specify": "specify/specify.yaml",
-    "engineer": "engineer/engineer.yaml"
+    "engineer": "engineer/engineer.yaml",
+    "check-machine": "check-machine/check-machine.yaml"
   }
 }

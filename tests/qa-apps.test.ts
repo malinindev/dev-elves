@@ -1,40 +1,52 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { stopApp, writeTestProject } from '../workflows/.shared/qa-app.ts';
-import { type Answer, type Check, MAX_ATTEMPTS, pickGroup, planLanes, recordSessions } from '../workflows/.shared/qa-lanes.ts';
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { testerServer } from '../workflows/.shared/qa-app.ts';
+import { type Check, cutOff, pickGroup, planLanes, startWave, WAVE_MS } from '../workflows/.shared/qa-lanes.ts';
 import { fakePlaywright, outcomes, PACK, profileHome, runScript, scratch, writeJson } from './helpers.ts';
 
-const onDesktop = (...ids: string[]) => ids.map(id => ({ id, device: 'desktop' }));
+const onDesktop = (...ids: string[]) => ids.map(id => ({ id, device: 'desktop', main: false }));
 
 describe('an app that stops during QA', () => {
   /** A lane with AE1-AE3 in hand and AE4 queued, whose app ran on a port nothing answers now. */
-  async function stoppedApp(start: string, step = 'lane-record') {
+  async function stoppedApp(start: string, step = 'lane-record', { stops = true, wave = 0, login = '' } = {}) {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const qa = join(artifacts, 'qa');
-    mkdirSync(join(qa, 'tests'), { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
     planLanes(onDesktop('AE1', 'AE2', 'AE3', 'AE4'), 1, qa);
+    writeJson(join(qa, 'lanes', 'wave.json'), Date.now() - wave);
     pickGroup(1, qa);
     writeFileSync(join(qa, 'lanes', '1', 'accounts.json'), '[]');
-    for (const id of ['AE1', 'AE2']) writeFileSync(join(qa, 'tests', `${id}.spec.ts`), 'test');
     const gone = Bun.serve({ port: 0, fetch: () => new Response('ok') });
-    const url = `http://localhost:${gone.port}`;
-    gone.stop(true);
+    const { port } = gone;
+    const url = `http://localhost:${port}`;
+    await gone.stop(true);
+    // An app that goes on is a process of its own: this one waits for the step and answers nothing.
+    const alive = stops ? null : spawn('node', ['-e', `require('http').createServer((q, r) => r.end('ok')).listen(${port}, () => console.log('up'))`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (alive) {
+      await new Promise(resolve => alive.stdout.once('data', resolve));
+      const began = execFileSync('ps', ['-o', 'lstart=', '-p', String(alive.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } }).trim();
+      mkdirSync(join(dir, '.ew-qa-apps'));
+      writeFileSync(join(dir, '.ew-qa-apps', 'app.pids'), `${alive.pid} ${began}\n`);
+    }
+    writeJson(join(artifacts, 'qa-runtime', 'sessions.json'), [{ auth: '', second: '' }]);
     writeJson(join(artifacts, 'qa-runtime', 'apps.json'), [{ name: 'shop', url, ready: '/' }]);
-    writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: shop\n  paths: [apps/shop/]\n  start: ${start}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' });
+    writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: shop\n  paths: [apps/shop/]\n  start: ${start}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login, users: '' });
     const bin = join(dir, 'bin');
     fakePlaywright(bin);
-    const answer = { results: [{ id: 'AE1', status: 'pass' }, { id: 'AE2', status: 'fail' }, { id: 'AE3', status: 'blocked', blocked_by: 'tool', evidence: 'net::ERR_CONNECTION_REFUSED' }].map(r => ({ device: 'desktop', observed: 'seen', test: `tests/${r.id}.spec.ts`, blocked_by: '', evidence: '', ...r })), summary: '' };
+    const answer = { results: [{ id: 'AE1', status: 'pass' }, { id: 'AE2', status: 'fail' }, { id: 'AE3', status: 'blocked', blocked_by: 'tool', evidence: 'net::ERR_CONNECTION_REFUSED' }].map(r => ({ device: 'desktop', observed: 'seen', done_before: '', looks: [], blocked_by: '', evidence: '', ...r })), summary: '' };
     const listing = outcomes(artifacts, [{ node_id: 'qa__testers.tester-1', state: 'completed', output: answer, loop_group_path: [{ groupId: 'qa__testers', iteration: 1 }] }]);
-    const env = { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing };
+    const env = { PATH: `${bin}:${process.env.PATH}`, NODE_OUTCOMES_FILE: listing, ...(login && { QA_FAIL_SIGN_IN: '1' }) };
     // A round cut off before its record step takes the group in hand in its next pick, the same way.
     const recorded = runScript(`engineer-qa/scripts/${step}.ts`, { lanes: '1' }, { artifacts, cwd: dir, env });
     const lane = (file: string) => JSON.parse(readFileSync(join(qa, 'lanes', '1', file), 'utf8'));
     const answers = await fetch(url).then(r => r.text(), () => 'nothing');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
-    return { recorded, answers, results: lane('results.json'), queue: lane('queue.json'), current: lane('current.json') };
+    const finish = () => runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '' }, { artifacts, cwd: dir, env }).output;
+    return { qa, finish, recorded, answers, results: lane('results.json'), queue: lane('queue.json'), current: lane('current.json') };
   }
 
   test('is started again on its port, and what the tester saw on it, but a pass, is checked again', async () => {
@@ -44,7 +56,7 @@ describe('an app that stops during QA', () => {
     expect(answers).toBe('back');
     expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass']);
     expect(queue.map((c: Check) => `${c.id} ${c.attempt}`)).toEqual(['AE4 1', 'AE2 2', 'AE3 2']);
-    expect(queue[1]).toMatchObject({ note: 'The app (shop) stopped during that session and was started again: check it again.', seen: { status: 'fail', observed: 'seen' } });
+    expect(queue[1]).toMatchObject({ note: 'The app (shop) stopped during that session and was started again: check it again.', kept: { status: 'fail', observed: expect.stringMatching(/^seen/) } });
   }, 60_000);
 
   test("in a round cut off before its record step, the next pick does the same before it gives out a group", async () => {
@@ -56,78 +68,50 @@ describe('an app that stops during QA', () => {
     expect(recorded.output?.work1).toContain('The app (shop) stopped during that session and was started again');
   }, 60_000);
 
+  test('testers that work for over an hour get the apps started again between two rounds, not sooner', async () => {
+    const fails = 'echo started again; exit 1';
+    const same = await stoppedApp(fails, 'lane-record', { stops: false, wave: WAVE_MS / 2 });
+    expect(same.queue.map((c: Check) => c.id)).toEqual(['AE4', 'AE3']);
+    const late = await stoppedApp(fails, 'lane-record', { stops: false, wave: WAVE_MS + 1000 });
+    expect(late.queue).toEqual([]);
+    expect(late.results.at(-1).observed).toStartWith('Not checked: the app was started again during QA and did not start: ');
+  }, 60_000);
+
+  test('whose accounts cannot sign in after the start: QA waits for a person, with the checks left in the queue', async () => {
+    const server = `node -e "require('http').createServer((q, r) => r.end('back')).listen(process.env.PORT)"`;
+    for (const step of ['lane-record', 'lane-pick']) {
+      const { qa, finish, recorded, queue, current } = await stoppedApp(server, step, { login: "await page.goto('/');" });
+      expect(recorded.output).toMatchObject({ finished: true });
+      expect(current.checks).toEqual([]);
+      expect(queue.map((c: Check) => c.id)).toEqual(['AE4', 'AE2', 'AE3']);
+      expect(finish()).toMatchObject({ ran: true, passed: false, problem: 'sign-in', reason: expect.stringContaining('qa_login_test did not sign in') });
+      // What was seen before stands, and nothing is called unchecked.
+      expect(JSON.parse(readFileSync(join(qa, 'results.json'), 'utf8')).map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass']);
+      const checks = ['AE1', 'AE2', 'AE3', 'AE4'].map(id => ({ id, device: 'desktop' }));
+      expect(cutOff(checks, 1, qa)).toBe(true);
+      expect(pickGroup(1, qa)).toEqual([]);
+      startWave(qa);
+      expect(pickGroup(1, qa).map(c => c.id)).toEqual(['AE4', 'AE2', 'AE3']);
+    }
+  }, 60_000);
+
   test('that does not start again leaves the checks not done as not checked, with why', async () => {
     const { recorded, results, queue } = await stoppedApp('echo emulator crashed; exit 1');
     expect(recorded.output).toEqual({ finished: true });
     expect(queue).toEqual([]);
     // What the tester saw during that session stands, with what happened: the change may have stopped the app.
-    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE4 blocked', 'AE2 fail', 'AE3 blocked']);
-    expect(results[1].observed).toStartWith('Not checked: the app (shop) was started again during QA and did not start: ');
-    expect(results[1].observed).toContain('emulator crashed');
-    expect(results[2]).toMatchObject({ test: 'tests/AE2.spec.ts', observed: expect.stringMatching(/^seen \(Seen while the app \(shop\) was started again during QA and did not start: .*emulator crashed/s) });
+    const said = (id: string) => results.find((r: { id: string }) => r.id === id);
+    expect(results.map((r: { id: string; status: string }) => `${r.id} ${r.status}`).sort()).toEqual(['AE1 pass', 'AE2 fail', 'AE3 blocked', 'AE4 blocked']);
+    expect(said('AE4').observed).toStartWith('Not checked: the app (shop) was started again during QA and did not start: ');
+    expect(said('AE4').observed).toContain('emulator crashed');
+    expect(said('AE2').observed).toBe('seen (Seen while the app, shop, stopped during the session.)');
   }, 60_000);
 });
 
-describe('passing tests replayed on freshly started apps', () => {
-  const installed = Bun.which('playwright-mcp');
-  const real = installed ? [join(dirname(realpathSync(installed)), 'node_modules', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) : undefined;
-
-  test.skipIf(!real)('a pass whose test relies on what the tester made by hand goes back to its lane, on a running app; one that makes its own data is kept', async () => {
-    const dir = scratch();
-    const artifacts = join(dir, 'artifacts');
-    const qa = join(artifacts, 'qa');
-    // An app whose folders live in memory: a start begins with none, as a reset emulator does.
-    const app = join(dir, 'app.ts');
-    writeFileSync(app, `const folders: string[] = [];
-Bun.serve({ port: Number(process.env.PORT), fetch: request => {
-  const url = new URL(request.url);
-  if (url.pathname === '/make') folders.push(url.searchParams.get('name') ?? '');
-  if (url.pathname === '/crash') setTimeout(() => process.exit(1), 50);
-  return new Response('<ul>' + folders.map(f => '<li>' + f + '</li>').join('') + '</ul>', { headers: { 'content-type': 'text/html' } });
-} });
-`);
-    const free = Bun.serve({ port: 0, fetch: () => new Response('') });
-    const url = `http://localhost:${free.port}`;
-    free.stop(true);
-    const previous = process.env.ARTIFACTS_DIR;
-    process.env.ARTIFACTS_DIR = artifacts;
-    try {
-      mkdirSync(join(qa, 'tests'), { recursive: true });
-      writeJson(join(artifacts, 'qa-runtime', 'apps.json'), [{ name: 'notes', url, ready: '/' }]);
-      writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { apps: `- name: notes\n  paths: [app.ts]\n  start: ${process.execPath} ${app}\n`, command: '', ready_path: '/', seed: '', base: 'HEAD', login: '', users: '' });
-      writeTestProject([{ name: 'notes', url }], false, String(real));
-      const spec = (body: string) => `import { test, expect } from 'ew-qa';\ntest('t', async ({ page }) => {\n${body}\n});\n`;
-      planLanes(onDesktop('AE1', 'AE2'), 1, qa);
-      writeFileSync(join(qa, 'tests', 'AE2.spec.ts'), spec("  await page.goto('/crash');\n  await expect(page.getByText('Board')).toBeVisible({ timeout: 2000 });"));
-      writeFileSync(join(qa, 'tests', 'AE1.spec.ts'), spec("  await page.goto('/make?name=AE1 Notes');\n  await expect(page.getByText('AE1 Notes')).toBeVisible();"));
-      pickGroup(1, qa);
-      writeFileSync(join(qa, 'lanes', '1', 'accounts.json'), '[]');
-      const pass = (id: string): Answer => ({ id, device: 'desktop', status: 'pass', observed: 'seen', test: `tests/${id}.spec.ts`, blocked_by: '', evidence: '' });
-      await recordSessions(1, () => ({ results: [pass('AE1'), pass('AE2')], summary: '' }), join(PACK, '.shared', 'qa-tool-guard.ts'), qa);
-      const lane = (file: string) => JSON.parse(readFileSync(join(qa, 'lanes', '1', file), 'utf8'));
-      expect(lane('results.json')).toEqual([expect.objectContaining({ id: 'AE1', status: 'pass', test: 'tests/AE1.spec.ts', fresh: true })]);
-      expect(lane('queue.json')).toEqual([expect.objectContaining({ id: 'AE2', attempt: 2, note: expect.stringContaining('failed when replayed on the apps started again after the seed') })]);
-      // The replay of AE2 stopped the app; the tester the check goes back to gets it running again.
-      expect(await fetch(url).then(r => r.ok, () => false)).toBe(true);
-      // On the last attempt the pass stands without its test, with why.
-      pickGroup(1, qa);
-      writeFileSync(join(qa, 'lanes', '1', 'current.json'), JSON.stringify({ checks: [{ id: 'AE2', device: 'desktop', attempt: MAX_ATTEMPTS, note: '' }], started: 0 }));
-      await recordSessions(1, () => ({ results: [pass('AE2')], summary: '' }), join(PACK, '.shared', 'qa-tool-guard.ts'), qa);
-      expect(lane('queue.json')).toEqual([]);
-      expect(lane('results.json')).toEqual([
-        expect.objectContaining({ id: 'AE1', fresh: true }),
-        expect.objectContaining({ id: 'AE2', status: 'pass', test: '', observed: expect.stringContaining('failed when replayed on the apps started again, so it is not kept') }),
-      ]);
-    } finally {
-      stopApp();
-      process.env.ARTIFACTS_DIR = previous;
-    }
-  }, 180_000);
-});
-
 describe('blind QA start', () => {
+  const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
   const login = "await page.goto('/login');\nawait page.fill('#email', process.env.QA_EMAIL);\nawait page.fill('#password', process.env.QA_PASSWORD);";
-  function start(inputs: Record<string, string>, { env = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles = [], playwright = true }: { env?: Record<string, string>; scenarios?: string; scenarioFiles?: unknown[]; playwright?: boolean } = {}) {
+  function start(inputs: Record<string, string>, { env = {}, scenarios = '## AE1: a\n\nsteps\n', scenarioFiles = [], playwright = true, main = [] }: { env?: Record<string, string>; scenarios?: string; scenarioFiles?: unknown[]; playwright?: boolean; main?: string[] } = {}) {
     const dir = scratch();
     execFileSync('git', ['init', '-q'], { cwd: dir });
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: dir });
@@ -136,6 +120,7 @@ describe('blind QA start', () => {
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     if (scenarios) writeFileSync(join(artifacts, 'qa', 'scenarios.md'), scenarios);
     if (scenarioFiles.length) writeFileSync(join(artifacts, 'qa', 'scenario-files.json'), JSON.stringify(scenarioFiles));
+    writeJson(join(artifacts, 'qa', 'scenarios.json'), main.map(id => ({ id, main: true })));
     mkdirSync(join(dir, 'fixtures', 'pdf'), { recursive: true });
     writeFileSync(join(dir, 'fixtures', 'pdf', 'one.pdf'), 'pdf');
     const bin = join(dir, 'bin');
@@ -147,56 +132,37 @@ describe('blind QA start', () => {
       for (const tool of ['bun', 'git']) symlinkSync(String(Bun.which(tool)), join(bin, tool));
       path = `${bin}:/usr/bin:/bin`;
     }
-    const server = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
-    const all = { checks: 'AE1@desktop', command: server, ready_path: '/', apps: '', devices: 'desktop', login_test: '', users: '', fixtures: '', seed: '', base, ...inputs };
+    const all = { checks: 'AE1@desktop', command: server, ready_path: '/', apps: '', login_test: '', users: '', fixtures: '', seed: '', base, ...inputs };
     const result = runScript('engineer-qa/scripts/start.ts', all, { artifacts, cwd: dir, env: { PATH: path, ...env } });
     const stop = () => runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir });
     if (result.output?.problem) stop();
-    return { ...result, dir, artifacts, stop, inputs: all, path };
+    const sessions = () => JSON.parse(readFileSync(join(artifacts, 'qa-runtime', 'sessions.json'), 'utf8')) as { auth: string; second: string }[];
+    const signIns = () => (existsSync(join(artifacts, 'qa-runtime', 'sign-ins.log')) ? readFileSync(join(artifacts, 'qa-runtime', 'sign-ins.log'), 'utf8') : '');
+    return { ...result, dir, artifacts, stop, sessions, signIns, inputs: all, path, home: env.HOME };
   }
-  test("the tester's browser is Playwright's test MCP server, signed in from a session saved before it starts; no secret reaches it", () => {
+  test("the sign-in runs once, before the testers, and saves a session only this user can read; no secret stays in the run", () => {
     const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: "p'a#ss" } });
-    expect(result.output).toMatchObject({ problem: '', login: 'yes', decisions: '' });
-    const qa = join(result.artifacts, 'qa');
-    // The sign-in runs on its own, once; the tester's seed only opens the app.
-    expect(readFileSync(join(qa, 'runs.log'), 'utf8')).toBe('sign-in\n');
-    expect(readFileSync(join(qa, 'sign-in.spec.ts'), 'utf8')).toContain("  await page.fill('#email', process.env.QA_EMAIL);");
-    expect(readFileSync(join(qa, 'tests', 'seed.spec.ts'), 'utf8')).not.toContain('QA_EMAIL');
-    const config = readFileSync(join(qa, 'playwright.config.mjs'), 'utf8');
-    expect(config).toContain('storageState: process.env.EW_QA_AUTH || undefined');
-    expect(config).not.toContain("name: 'mobile'");
-    // An action or a page load that never completes fails the step instead of holding the tester.
-    expect(config).toContain('actionTimeout: 10000,');
-    expect(config).toContain('navigationTimeout: 30000,');
     // One tester: qa_login_test signs in one account, which lanes could not share.
-    expect(result.output?.lanes).toBe(1);
-    expect(existsSync(join(result.dir, '.ew-qa-mcp-2.json'))).toBe(false);
-    const server = JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp-1.json'), 'utf8')).mcpServers.playwright;
-    // Behind the guard that ends a call over its limit.
-    expect(server.command).toBe(process.execPath);
-    // The guard gives the QA project as the workspace, where the tests and the tester's files are,
-    // and logs the lane's error answers.
-    expect(server.args.slice(0, 6)).toEqual([join(PACK, '.shared', 'qa-tool-guard.ts'), '300000', qa, join(qa, 'lanes', '1', 'tool-errors.jsonl'), 'sh', '-c']);
-    const [cwd, env, ...rest] = server.args.slice(8);
-    const auth = rest[4].replace(/^EW_QA_AUTH=/, '');
-    expect([cwd, env, ...rest]).toEqual([qa, 'env', '-u', 'QA_EMAIL', '-u', 'QA_PASSWORD', `EW_QA_AUTH=${auth}`, 'EW_QA_AUTH_SECOND=', 'EW_QA_OUT=./tester-results/lane-1', 'node', join(result.dir, 'bin', 'node_modules', 'playwright', 'cli.js'), 'run-test-mcp-server', '--headless', '-c', 'playwright.config.mjs']);
+    expect(result.output).toMatchObject({ problem: '', login: 'yes', decisions: '', lanes: 1 });
+    expect(result.signIns()).toBe('sign-in\n');
+    const [{ auth }] = result.sessions();
     // The session is outside the artifacts, where neither an upload nor a copy of the run reaches it.
     expect(auth.startsWith(result.artifacts)).toBe(false);
     expect(statSync(join(auth, '..')).mode & 0o777).toBe(0o700);
     expect(JSON.parse(readFileSync(auth, 'utf8')).cookies[0].value).toBe('qa@example.com');
-    // What the server runs gets the session and not the secrets it inherits.
-    const seen = execFileSync('sh', [...server.args.slice(5, server.args.indexOf('node')), 'sh', '-c', 'printf "%s|%s" "$EW_QA_AUTH" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
-    expect(seen).toBe(`${auth}|unset`);
     expect(spawnSync('grep', ['-rl', 'qa@example.com', result.artifacts], { encoding: 'utf8' }).stdout).toBe('');
+    // What the tester's browser runs gets the session and not the secrets it inherits.
+    const { args } = testerServer('guard.ts', 1, 'desktop', auth, login, false, join(result.artifacts, 'qa'));
+    const seen = execFileSync('sh', [...args.slice(3, args.indexOf('playwright-mcp')), 'sh', '-c', 'printf "%s|%s" "$PWD" "${QA_EMAIL-unset}"'], { encoding: 'utf8', env: { ...process.env, QA_EMAIL: 'qa@example.com' } });
+    expect(seen).toBe(`${join(result.artifacts, 'qa')}|unset`);
+    expect(args.slice(-2)).toEqual(['--storage-state', auth]);
     result.stop();
     expect(existsSync(auth)).toBe(false);
-    expect(existsSync(join(result.dir, '.ew-qa-mcp-1.json'))).toBe(false);
   });
-  test('a sign-in that fails is the environment, said without its secrets', () => {
+  test('a sign-in that fails is a problem of its own, said without its secrets', () => {
     const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'hunter22', QA_FAIL_SIGN_IN: '1' } });
-    expect(result.output).toMatchObject({ problem: 'environment' });
+    expect(result.output).toMatchObject({ problem: 'sign-in' });
     expect(String(result.output?.error)).toStartWith('qa_login_test did not sign in (exit 1, tried twice). Its log ends with:\nthe sign-in page rejected [secret] with [secret]');
-    expect(existsSync(join(result.dir, '.ew-qa-mcp-1.json'))).toBe(false);
   });
   test('a sign-in that fails once, on an app that has just started, is tried again', () => {
     const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'hunter22', QA_FAIL_SIGN_IN: 'once' } });
@@ -213,26 +179,18 @@ describe('blind QA start', () => {
     const users = "await page.goto('/sign-in?user=' + process.env.EW_QA_USER);";
     const result = start({ login_test: users, users: 'ann@example.com, bob@example.com\ncat@example.com, dan@example.com', checks: 'AE1@desktop,AE2@desktop,AE3@desktop,AE4@desktop' });
     expect(result.output).toMatchObject({ problem: '', users: 'a first and a second user', lanes: 2 });
-    const qa = join(result.artifacts, 'qa');
-    expect(readFileSync(join(qa, 'runs.log'), 'utf8')).toBe('sign-in ann@example.com\nsign-in bob@example.com\nsign-in cat@example.com\nsign-in dan@example.com\n');
-    expect(readFileSync(join(qa, 'tests', 'seed-second-user.spec.ts'), 'utf8')).toContain('EW_QA_AUTH_SECOND');
-    expect(readFileSync(join(qa, 'tests', 'seed-slow-network.spec.ts'), 'utf8')).toContain('slowNetwork: true');
+    expect(result.signIns()).toBe('sign-in ann@example.com\nsign-in bob@example.com\nsign-in cat@example.com\nsign-in dan@example.com\n');
+    const user = (file: string) => JSON.parse(readFileSync(file, 'utf8')).cookies[0].value;
+    expect(result.sessions().map(({ auth, second }) => [user(auth), user(second)])).toEqual([['ann@example.com', 'bob@example.com'], ['cat@example.com', 'dan@example.com']]);
     // Each lane's tester works with its own accounts, on the checks dealt to it.
-    for (const [lane, first, second] of [[1, 'ann', 'bob'], [2, 'cat', 'dan']] as const) {
-      const server = JSON.parse(readFileSync(join(result.dir, `.ew-qa-mcp-${lane}.json`), 'utf8')).mcpServers.playwright;
-      const env = (name: string) => server.args.find((arg: string) => arg.startsWith(`${name}=`)).slice(name.length + 1);
-      expect(JSON.parse(readFileSync(env('EW_QA_AUTH'), 'utf8')).cookies[0].value).toBe(`${first}@example.com`);
-      expect(JSON.parse(readFileSync(env('EW_QA_AUTH_SECOND'), 'utf8')).cookies[0].value).toBe(`${second}@example.com`);
-      expect(env('EW_QA_OUT')).toBe(`./tester-results/lane-${lane}`);
-      expect(JSON.parse(readFileSync(join(qa, 'lanes', String(lane), 'accounts.json'), 'utf8'))).toEqual([`${first}@example.com`, `${second}@example.com`]);
-    }
-    expect(JSON.parse(readFileSync(join(qa, 'lanes', '2', 'queue.json'), 'utf8')).map((c: { id: string }) => c.id)).toEqual(['AE4']);
-    expect(existsSync(join(result.dir, '.ew-qa-mcp-3.json'))).toBe(false);
+    const lane = (n: number, file: string) => JSON.parse(readFileSync(join(result.artifacts, 'qa', 'lanes', String(n), file), 'utf8'));
+    expect([1, 2].map(n => lane(n, 'accounts.json'))).toEqual([['ann@example.com', 'bob@example.com'], ['cat@example.com', 'dan@example.com']]);
+    expect([1, 2].map(n => lane(n, 'queue.json').map((c: Check) => c.id))).toEqual([['AE1', 'AE3'], ['AE2', 'AE4']]);
     result.stop();
-    // One account, or none: no second user, and no page of one.
+    // One account: no second user.
     const one = start({ login_test: users, users: 'qa-owner@example.com' });
     expect(one.output).toMatchObject({ problem: '', users: 'a first user only', lanes: 1 });
-    expect(existsSync(join(one.artifacts, 'qa', 'tests', 'seed-second-user.spec.ts'))).toBe(false);
+    expect(one.sessions()).toEqual([{ auth: expect.stringContaining('lane-1.json'), second: '' }]);
     one.stop();
     for (const [listed, error] of [
       ['a, b, c', 'names 3 accounts on a line'],
@@ -244,9 +202,8 @@ describe('blind QA start', () => {
   test('with no sign-in one guest tester works, as testers without accounts would share the data', () => {
     const result = start({});
     expect(result.output).toMatchObject({ problem: '', login: 'no', lanes: 1 });
-    expect(existsSync(join(result.artifacts, 'qa', 'runs.log'))).toBe(false);
-    expect(JSON.parse(readFileSync(join(result.dir, '.ew-qa-mcp-1.json'), 'utf8')).mcpServers.playwright.args).toContain('EW_QA_AUTH=');
-    expect(existsSync(join(result.dir, '.ew-qa-mcp-2.json'))).toBe(false);
+    expect(result.signIns()).toBe('');
+    expect(result.sessions()).toEqual([{ auth: '', second: '' }]);
     result.stop();
   });
   test('the tester has copies of the fixture files, made before the seed runs', () => {
@@ -261,17 +218,20 @@ describe('blind QA start', () => {
     expect(readFileSync(join(result.artifacts, 'qa-runtime', 'seed.log'), 'utf8')).toBe('done\n');
     result.stop();
   });
-  test('the lanes get exactly the checks asked for, on the device each names; a phone is there when the settings allow it', () => {
-    const both = start({ devices: 'desktop, mobile', checks: 'AE1@desktop,AE1@mobile' });
+  test('the lanes get exactly the checks asked for, on the device each names, with what the plan says of the scenario', () => {
+    const both = start({ checks: 'AE1@desktop,AE1@mobile' }, { main: ['AE1'] });
     expect(both.output).toMatchObject({ problem: '' });
-    expect(readFileSync(join(both.artifacts, 'qa', 'playwright.config.mjs'), 'utf8')).toContain("name: 'mobile'");
-    expect(JSON.parse(readFileSync(join(both.artifacts, 'qa', 'lanes', '1', 'queue.json'), 'utf8')).map((c: Check) => `${c.id}@${c.device}`)).toEqual(['AE1@desktop', 'AE1@mobile']);
+    expect(JSON.parse(readFileSync(join(both.artifacts, 'qa', 'lanes', '1', 'queue.json'), 'utf8')).map((c: Check) => [`${c.id}@${c.device}`, c.main])).toEqual([['AE1@desktop', true], ['AE1@mobile', true]]);
+    const device = (name: string) => testerServer('guard.ts', 1, name, '', '').args.join(' ');
+    expect(device('desktop')).toContain('--viewport-size 1280x720');
+    expect(device('mobile')).toContain('--device Pixel 7');
     both.stop();
   });
-  test('a second round leaves the recordings and results of other checks, and sets aside the one it makes again', () => {
+  test('a second round leaves the results and videos of other checks, and drops the video it makes again', () => {
     const first = start({});
     const qa = join(first.artifacts, 'qa');
-    for (const id of ['AE1', 'AE2']) writeFileSync(join(qa, 'tests', `${id}.spec.ts`), 'test');
+    mkdirSync(join(qa, 'videos'));
+    for (const id of ['AE1', 'AE2']) writeFileSync(join(qa, 'videos', `${id}-desktop.webm`), 'video');
     writeJson(join(qa, 'results.json'), [{ id: 'AE2' }]);
     writeFileSync(join(qa, 'decisions.md'), 'AE1: a free user sees two actions.\n');
     // The round before was finished: this one is new.
@@ -279,12 +239,34 @@ describe('blind QA start', () => {
     first.stop();
     const again = runScript('engineer-qa/scripts/start.ts', first.inputs, { artifacts: first.artifacts, cwd: first.dir, env: { PATH: first.path } });
     expect(again.output).toMatchObject({ problem: '', decisions: 'AE1: a free user sees two actions.' });
-    expect(existsSync(join(qa, 'tests', 'AE2.spec.ts'))).toBe(true);
-    expect(existsSync(join(qa, 'tests', 'AE1.spec.ts'))).toBe(false);
-    expect(existsSync(join(qa, 'previous', 'tests', 'AE1.spec.ts'))).toBe(true);
+    expect(['AE1', 'AE2'].map(id => existsSync(join(qa, 'videos', `${id}-desktop.webm`)))).toEqual([false, true]);
     expect(JSON.parse(readFileSync(join(qa, 'results.json'), 'utf8'))).toEqual([{ id: 'AE2' }]);
     first.stop();
   });
+  test('apps that were started ahead, during the review, are taken as they are; ones that no longer answer start again', () => {
+    const first = start({ command: `echo start >> "$HOME/starts"; ${server}` }, { env: { HOME: scratch() } });
+    const starts = () => readFileSync(join(String(first.home), 'starts'), 'utf8').trim().split('\n').length;
+    const again = () => runScript('engineer-qa/scripts/start.ts', first.inputs, { artifacts: first.artifacts, cwd: first.dir, env: { PATH: first.path, HOME: String(first.home) } }).output;
+    expect(again()).toMatchObject({ problem: '', apps: first.output?.apps });
+    expect(starts()).toBe(1);
+    first.stop();
+    expect(again()).toMatchObject({ problem: '', apps: first.output?.apps });
+    expect(starts()).toBe(2);
+    first.stop();
+  }, 30_000);
+  test('an app started ahead that serves a build, or whose data a seed made, starts again when the review changed the code', () => {
+    for (const [command, expected, seed] of [[`echo build >/dev/null; echo start >> "$HOME/starts"; ${server}`, 2, ''], [`echo start >> "$HOME/starts"; ${server}`, 2, 'true'], [`echo start >> "$HOME/starts"; ${server}`, 1, '']] as const) {
+      const first = start({ command, seed }, { env: { HOME: scratch() } });
+      const again = () => runScript('engineer-qa/scripts/start.ts', first.inputs, { artifacts: first.artifacts, cwd: first.dir, env: { PATH: first.path, HOME: String(first.home) } }).output;
+      const starts = () => readFileSync(join(String(first.home), 'starts'), 'utf8').trim().split('\n').length;
+      again();
+      expect(starts()).toBe(1);
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'a fix of the review'], { cwd: first.dir });
+      expect(again()).toMatchObject({ problem: '' });
+      expect(starts()).toBe(expected);
+      first.stop();
+    }
+  }, 60_000);
   test('the stop step removes only a secrets folder of its own', async () => {
     const result = start({});
     const elsewhere = scratch();
@@ -335,7 +317,7 @@ describe('blind QA start', () => {
     probe.stop(true);
     // An emulator on a port of its own, as Firebase's are: a second copy cannot start beside the first.
     const app = `bun -e 'Bun.serve({ port: ${fixed}, fetch: () => new Response("emulator") }); Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("ok") })'`;
-    const inputs = { checks: 'AE1@desktop', command: app, ready_path: '/', apps: '', devices: 'desktop', login_test: '', fixtures: '', seed: '', base: 'HEAD' };
+    const inputs = { checks: 'AE1@desktop', command: app, ready_path: '/', apps: '', login_test: '', fixtures: '', seed: '', base: 'HEAD' };
     // The continued run may read the time in another zone than the cancelled one did.
     const run = (name: string, zone = 'UTC') => {
       const artifacts = join(dir, 'runs', name);
@@ -389,7 +371,7 @@ describe('blind QA start', () => {
 describe('blind QA starts the apps the change touches', () => {
   const server = `node -e "require('http').createServer((q, r) => r.end('ok')).listen(process.env.PORT)"`;
   const apps = `- name: shop\n  paths: [apps/shop/]\n  start: ${server}\n- name: admin\n  paths: [apps/admin/]\n  start: ${server}\n`;
-  function qaStart(changed: string, qaApps: string, devices = 'desktop', home = process.env.HOME ?? '', earlier: object[] = []) {
+  function qaStart(changed: string, qaApps: string, home = process.env.HOME ?? '', earlier: object[] = []) {
     const dir = scratch();
     const artifacts = join(dir, 'artifacts');
     const sh = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
@@ -402,12 +384,12 @@ describe('blind QA starts the apps the change touches', () => {
     sh('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'change');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
     writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
-    if (earlier.length) writeJson(join(artifacts, 'qa-runtime', 'earlier-apps.json'), earlier);
+    if (earlier.length) writeJson(join(artifacts, 'qa-runtime', 'apps.json'), earlier);
     const bin = join(dir, 'bin');
     mkdirSync(bin);
     fakePlaywright(bin);
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
-    const started = runScript('engineer-qa/scripts/start.ts', { checks: 'AE1@desktop', command: '', ready_path: '/', apps: qaApps, devices, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output;
+    const started = runScript('engineer-qa/scripts/start.ts', { checks: 'AE1@desktop', command: '', ready_path: '/', apps: qaApps, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output;
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
     const saved = join(artifacts, 'qa-runtime', 'apps.json');
     return { problem: started?.problem, apps: String(started?.apps), settings: existsSync(join(artifacts, 'qa-runtime', 'settings.json')), names: existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).map((app: { name: string }) => app.name) : [] };
@@ -419,21 +401,43 @@ describe('blind QA starts the apps the change touches', () => {
     expect(started).toMatchObject({ problem: '', names: ['shop'], settings: true });
     expect(started.apps).toMatch(/^http:\/\/localhost:\d+$/);
   });
+  test('of the apps started ahead, only those the change still touches once it is reviewed', () => {
+    const dir = scratch();
+    const artifacts = join(dir, 'artifacts');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+    const commit = (file: string) => { mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), 'x'); git('add', file); git('commit', '-qm', file); };
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    const base = git('rev-parse', 'HEAD');
+    commit('apps/shop/page.js');
+    commit('apps/admin/page.js');
+    mkdirSync(join(artifacts, 'qa'), { recursive: true });
+    writeFileSync(join(artifacts, 'qa', 'scenarios.md'), '## AE1: a\n\nsteps\n');
+    const bin = join(dir, 'bin');
+    fakePlaywright(bin);
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const start = () => String(runScript('engineer-qa/scripts/start.ts', { checks: 'AE1@desktop', command: '', ready_path: '/', apps, login_test: '', fixtures: '', seed: '', base }, { artifacts, cwd: dir, env }).output?.apps);
+    const admin = start().match(/^shop: \S+\nadmin: (\S+)$/)?.[1];
+    git('rm', '-q', 'apps/shop/page.js');
+    git('commit', '-qm', 'the review takes it back');
+    expect(start()).toBe(String(admin));
+    runScript('engineer-qa/scripts/stop.ts', {}, { artifacts, cwd: dir, env });
+  }, 30_000);
   test('every app when the change is in shared code', () => {
     const started = qaStart('packages/ui/button.js', apps);
     expect(started.apps.split('\n').map(line => line.split(':')[0])).toEqual(['shop', 'admin']);
   });
-  test('those of the run it goes on from keep their ports, and one added to the settings since starts too', () => {
+  test('apps started again in the same run keep their ports, and one added to the settings since starts too', () => {
     const free = Bun.serve({ port: 0, fetch: () => new Response('ok') });
     const url = `http://localhost:${free.port}`;
     free.stop(true);
-    const lines = qaStart('packages/ui/button.js', apps, 'desktop', undefined, [{ name: 'shop', url, ready: '/' }, { name: 'gone', url, ready: '/' }]).apps.split('\n');
+    const lines = qaStart('packages/ui/button.js', apps, undefined, [{ name: 'shop', url, ready: '/' }, { name: 'gone', url, ready: '/' }]).apps.split('\n');
     expect(lines[0]).toBe(`shop: ${url}`);
     expect(lines[1]).toStartWith('admin: ');
   });
   test("an app starts in the run's environment: a login profile puts no other program first", () => {
     const guarded = `- name: shop\n  paths: [apps/shop/]\n  start: case "$PATH" in /from-profile*) exit 1;; esac; ${server}\n`;
-    expect(qaStart('apps/shop/page.js', guarded, 'desktop', profileHome())).toMatchObject({ problem: '' });
+    expect(qaStart('apps/shop/page.js', guarded, profileHome())).toMatchObject({ problem: '' });
   });
   test('a malformed app list is a configuration problem', () => {
     expect(qaStart('apps/shop/page.js', '- name: shop\n  start: x\n')).toMatchObject({ problem: 'not-configured' });

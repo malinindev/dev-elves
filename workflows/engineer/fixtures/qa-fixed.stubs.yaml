@@ -1,31 +1,27 @@
-# A UI feature. The plan review finds a problem the planner fixes in its own session, and the second
-# round is clean. The author fixes what the background review found, then what QA's one lane saw
-# fail; the checks run on each fix, Codex decides one the author is stuck on, QA's recordings replay,
-# and the pull request carries an open remark.
-preflight: { ready: true }
+# A UI feature. No plan can be written before a person signs in; the review's step writes it then. A login
+# expires during that review too, a person signs in again and the review goes on.
+# The author fixes what QA's one lane saw fail, Codex decides one the author is stuck on, QA rechecks
+# the scenario the fix touches, and the pull request carries an open remark.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
-plan__plan: { status: planned, reason: "" }
-plan__review-ended: { failed: false }
-revise: { status: fixed, summary: "grounding-1 fixed", remarks: [] }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", devices: [desktop], units: [U1], steps: "Open the report.", files: [] }], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
+plan__plan: { status: blocked, reason: "The design cannot be opened.", sign_in: "Figma asks to sign in again" }
+plan__sign-in: { decision: continue, text: "" }
+sign-in-review: { decision: continue, text: "" }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", devices: [desktop], units: [U1], steps: "Open the report.", files: [], to_make: [] }], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 1 }
 plan__on-plan-approved: { status: skipped }
-deliver__init: { started: true }
-author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
-check: { results: [{ pr: 0, passed: true, app_started: true, log: "", advised: false, advice: "" }] }
-wait-review: { over: true }
+init: { started: true, sign_in: '' }
+author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
 consult: { decision: continue, guidance: "Read the table first", spec_amendment: "" }
 requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
 qa__start: { apps: "web: http://localhost:3000", login: "yes", users: "", fixtures: "", decisions: "", lanes: 1, problem: "", error: "" }
-lane-pick: { finished: false, has1: true, has2: false, has3: false, work1: "Project: desktop\n\n## AE1: report shows", work2: "", work3: "" }
-tester-1: { results: [{ id: AE1, device: desktop, status: fail, observed: "the report is empty", test: tests/AE1.spec.ts, blocked_by: "", evidence: "" }], summary: "one failed" }
+lane-pick: { finished: false, has1: true, has2: false, has3: false, work1: "Device: desktop\n\n## AE1: report shows", work2: "", work3: "" }
+tester-1: { results: [{ id: AE1, device: desktop, status: fail, observed: "the report is empty", done_before: "", looks: [], blocked_by: "", evidence: "" }], summary: "one failed" }
 lane-record: { finished: true }
 qa__stop: { stopped: true }
 qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed, reason: "" }
-replay: { error: "", passed: [], failed: [] }
-watch: { red: [], comments: 0, unsure: [], remarks: [] }
-deliver__settle: { published: true, failed: [] }
-deliver__report: { summary: "Delivered with one open remark." }
+watch: { red: [], comments: 0, unsure: [], remarks: [], sign_in: "" }
+report: { summary: "Published.", person: [] }
+deliver__settle: { published: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
@@ -36,17 +32,15 @@ fixture:
   expect: completed
   iteration-stubs:
     pick:
-      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 2, kind: check, step: "check", task: "", prs: "[0]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 3, kind: wait-review, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 4, kind: author, step: "fix-review pr-1", task: "Answer round 1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 5, kind: validate, step: "", task: "", prs: "[]", scenarios: "AE1@desktop", qa: true, judge: true, requirements: "", base: abc123 }
-      - { number: 6, kind: author, step: "fix-validation", task: "Fix AE1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 7, kind: consult, step: "consult", task: "Stuck", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 8, kind: replay, step: "", task: "", prs: "[]", scenarios: "AE1@desktop", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 9, kind: author, step: "publish", task: "Publish", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 10, kind: watch, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 11, kind: finish, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 2, kind: author, step: "review pr-1", task: "Review pull request 1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 3, kind: validate, step: "", task: "", scenarios: "AE1@desktop", qa: true, judge: true, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 4, kind: author, step: "fix-validation", task: "Fix AE1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 5, kind: consult, step: "consult", task: "Stuck", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 6, kind: validate, step: "", task: "", scenarios: "AE1@desktop", qa: true, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 7, kind: author, step: "publish", task: "Publish", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 8, kind: watch, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: true, question: "", base: abc123 }
+      - { number: 9, kind: finish, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
     record:
       - { finished: false }
       - { finished: false }
@@ -56,19 +50,14 @@ fixture:
       - { finished: false }
       - { finished: false }
       - { finished: false }
-      - { finished: false }
-      - { finished: false }
       - { finished: true }
-    round:
-      - { complete: true, clean: false, blocking: 1, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
-      - { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/02/findings.md", list: "/r/02/findings.json" }
-    decide:
-      - { fix: true, done: false }
-      - { fix: false, done: true }
-    revised:
-      - { done: false }
-      - { done: true }
+    ask-review:
+      - { sign_in: "Codex is not signed in: run codex login", fixed: [], summary: "Stopped at the login." }
+      - { sign_in: "", fixed: [grounding-1], summary: "Two rounds, clean." }
+    reviewed:
+      - { done: false, sign_in: "Codex is not signed in: run codex login" }
+      - { done: true, sign_in: "" }
   authored: pr-with-remarks
-  reached: [round, decide, revise, revised, plan__extract, author, check, wait-review, tester-1, requirements, consult, replay, watch, deliver__on-qa-completed, finish]
+  reached: [plan__sign-in, ask-review, reviewed, sign-in-review, plan__extract, author, tester-1, requirements, consult, watch, report, deliver__on-qa-completed, finish]
   inputs:
     task: Add a usage report for admins

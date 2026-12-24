@@ -3,9 +3,10 @@
 // text says only what this step needs.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { draftReasons, LIMITS, openFindings, prOfLoop, prOfScenario } from './flow.ts';
+import { draftReasons, LIMITS, openFindings, prOfScenario } from './flow.ts';
 import { type Journal, keyOf, type Pr, type Step } from './journal.ts';
-import { OPEN_FINDINGS } from './plan-loop.ts';
+import { remarks } from './remarks.ts';
+import { configDir, OPEN_FINDINGS, reviewTask, tasksDir } from './review.ts';
 
 const steps = join(import.meta.dir, '..', 'engineer-deliver', 'steps');
 
@@ -26,18 +27,44 @@ const belowOf = (journal: Journal, at: number) => (at > 0 ? (journal.prs[at - 1]
 const stackLines = (journal: Journal, step: Step) =>
   journal.prs.filter(pr => step.before?.[pr.branch]).map((pr, i) => `${i + 1}. \`${pr.branch}\` at \`${step.before?.[pr.branch]}\`: ${pr.name}, units ${pr.units.map(u => u.id).join(', ')}`).join('\n');
 
-/** What a loop reviews, in words. */
-function reviewed(journal: Journal, key: string): string {
-  const at = prOfLoop(key);
-  return at === undefined ? `the fixes of round ${key.split('-')[1]} after QA and the requirements check` : nameOf(journal, at);
+/** What the steps take from the run's settings: `before_review` runs once before a review, `after_fix` after a fix, `advisory` once and blocks nothing. */
+export type Settings = { title_language: string; task_key: string; before_review: string; after_fix: string; advisory: string };
+/** The project's checks as the author runs them: its shell has no `BASE_BRANCH`, which Archon gives to scripts alone. */
+const checks = (text: string, instead = '') =>
+  (text.includes('BASE_BRANCH') ? `\`BASE_BRANCH\` is not set in your shell: set it to \`${process.env.BASE_BRANCH ?? ''}\` for this.\n\n${text.trim()}` : text.trim() || instead);
+
+/** The pull requests below this one that later work changed after their own review, each with the diff that shows it. */
+function changedBelow(journal: Journal, at: number, step: Step): string {
+  const lines = journal.prs.slice(0, at).flatMap(pr => {
+    const now = step.before?.[pr.branch];
+    return pr.reviewed && now && now !== pr.reviewed ? [`- ${pr.name}: \`git diff ${pr.reviewed} ${now}\``] : [];
+  });
+  return lines.length ? `Work on this pull request also changed the ones below it, after their own review. They are not reviewed again: name these changes in the scope too, so this review reads them.\n\n${lines.join('\n')}` : '';
 }
 
-/** What the steps take from the run's settings. */
-export type Settings = { title_language: string; task_key: string };
+/** The open remarks as they stand, numbered, for the author to say which no longer hold. */
+export const remarkList = () => remarks().map((r, i) => `${i + 1}. (${r.scope}) ${r.text}`).join('\n') || 'None.';
+/** The scenarios QA checked, for the author to say which a fix may have touched. */
+const scenarioList = (journal: Journal) => journal.scenarios.map(s => `- ${keyOf(s)}: ${s.title}`).join('\n') || 'None: return an empty list.';
+
+const branchList = (journal: Journal) => journal.prs.slice(0, journal.publish_count).map(pr => pr.branch).join(' ');
+/** What QA rechecks after a fix is the author's word: it knows what it touched. */
+const affected = (common: Record<string, string>) => fill('affected', common);
+/** How a fix reaches the pull requests that are open already. */
+const pushText = (journal: Journal, common: Record<string, string>) => fill('push', { ...common, branches: branchList(journal), refused: fill('refused', common) });
+/** What the last pull request's author makes for QA before its review: files no fixture gives. */
+function made(journal: Journal, at: number): string {
+  const file = artifact('qa', 'to-make.md');
+  if (at < journal.prs.length - 1 || !existsSync(file)) return '';
+  return `QA starts right after this step, and its scenarios need files the project does not have. Make each now with what the repository and this machine offer, under exactly this name in \`${artifact('qa', 'made')}\`, whatever folder a line below names, and open or read it to see that it is what is asked for. They are never committed.\n\n${readFileSync(file, 'utf8').trim()}`;
+}
 
 function values(journal: Journal, step: Step, settings: Settings): Record<string, string> {
   const at = step.pr ?? journal.prs.length - 1;
-  const common = { base: journal.base, base_branch: process.env.BASE_BRANCH ?? '', stack: stackLines(journal, step), log: step.log ?? '', pr: journal.prs[at] ? nameOf(journal, at) : '', branch: journal.prs[at]?.branch ?? '' };
+  const common = {
+    base: journal.base, base_branch: process.env.BASE_BRANCH ?? '', stack: stackLines(journal, step), pr: journal.prs[at] ? nameOf(journal, at) : '', branch: journal.prs[at]?.branch ?? '',
+    after_fix: checks(settings.after_fix, 'the project\'s lint and types, for what you changed'), scenarios: scenarioList(journal),
+  };
   switch (step.kind) {
     case 'unit': {
       const pr = journal.prs[at] as Pr;
@@ -45,26 +72,37 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
       const first = !pr.units.some(u => u.done);
       return { ...common, unit: step.unit ?? '', title: unit?.title ?? '', below: belowOf(journal, at), first: first ? `It is the first unit of this pull request: the branch \`${pr.branch}\` was just made and checked out, on top of ${at ? 'the pull request below' : 'the base'}.` : '' };
     }
-    case 'fix-review': {
-      const loop = journal.loops[step.key ?? ''];
-      return { ...common, subject: reviewed(journal, step.key ?? ''), report: loop?.report ?? '', list: loop?.list ?? '', previous: loop?.previous || 'none, this is the first round', round: String(loop?.round ?? 0) };
+    case 'review': {
+      const later = journal.prs.slice(at + 1).flatMap(pr => pr.units.map(u => `${u.id} (${u.title})`)).join(', ');
+      const below = belowOf(journal, at);
+      return {
+        ...common, below, units: (journal.prs[at]?.units ?? []).map(u => `${u.id} (${u.title})`).join(', '),
+        before_review: checks(settings.before_review, 'the project\'s lint and types, for what this pull request changed'),
+        advisory: settings.advisory.trim() ? `Then once, with \`PR_BASE\` set to the commit \`${step.before?.[below] || below}\`, the project's advisory checks, which block nothing:\n\n${checks(settings.advisory)}\n\nFix what they are right about; what is wrong, or what the plan needs as it is, you leave. Do not run them again.` : '',
+        task: reviewTask(at), tasks_dir: tasksDir(), config_dir: configDir(), changed_below: changedBelow(journal, at, step),
+        above: journal.prs.slice(at + 1).some(pr => step.before?.[pr.branch]) ? `The branches above it exist already: check out \`${common.branch}\` for the checks and the review, and the top branch again at the end.` : '',
+        out_of_scope: later ? `Out of scope, to be written into every round: the units of the pull requests above this one, ${later}. Their absence here is no finding.` : '',
+        made: made(journal, at),
+      };
     }
     case 'fix-validation':
-      return { ...common, findings: findingsText(journal), round: journal.stage === 'publish' ? 'the only one while publishing' : `${journal.fix_rounds + 1} of ${LIMITS.fixRounds}` };
+      return { ...common, affected: affected(common), findings: findingsText(journal), round: journal.stage === 'publish' ? 'the only one while publishing' : `${journal.fix_rounds + 1} of ${LIMITS.fixRounds}`, push: journal.stage === 'publish' ? pushText(journal, common) : 'Do not push.' };
     case 'publish': {
       const held = draftReasons(journal);
       const prs = journal.prs.slice(0, journal.publish_count);
       return {
         ...common,
         prs: prs.map((pr, i) => `${i + 1}. \`${pr.branch}\` into \`${i ? prs[i - 1]?.branch : common.base_branch}\`${held.filter(d => d.at === i).map(d => `, as a draft (${d.why})`).join('')}: “${pr.title}”`).join('\n'),
-        branches: prs.map(pr => pr.branch).join(' '),
+        branches: branchList(journal),
+        remarks: remarkList(),
+        affected: affected(common),
         title_language: settings.title_language || `the one of the titles in the history of ${common.base_branch}`,
         key_rule: settings.task_key ? ` It carries the task key ${settings.task_key}, written the way that history writes keys.` : '',
         refused: fill('refused', common),
       };
     }
     case 'fix-delivery':
-      return { ...common, watched: artifact('ship', 'watch.md'), only: step.only_ci ? 'Only red CI is fixed from now on: leave the comments, they go to the report.' : '' };
+      return { ...common, watched: artifact('ship', 'watch.md'), push: pushText(journal, common), affected: affected(common), remarks: remarkList(), only: step.only_ci ? 'Only red CI is fixed from now on: leave the comments, they go to the report.' : '' };
     default:
       return common;
   }
@@ -72,9 +110,10 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
 
 /** What QA and the requirements check found, for the author and the independent reviewer. */
 export function findingsText(journal: Journal): string {
-  const { scenarios, requirements } = openFindings(journal);
+  const { scenarios, looks, requirements } = openFindings(journal);
   return [
-    ...scenarios.map(s => `- QA scenario ${keyOf(s)}, “${s.title}”, fails (${nameOf(journal, prOfScenario(journal, s))}, units ${s.units.join(', ') || 'not said'}). Seen: ${s.observed}${s.test ? ` Its recorded test: \`${artifact('qa', s.test)}\`.` : ''}`),
+    ...scenarios.map(s => `- QA scenario ${keyOf(s)}, “${s.title}”, fails (${nameOf(journal, prOfScenario(journal, s))}, units ${s.units.join(', ') || 'not said'}). Seen: ${s.observed}`),
+    ...looks.map(l => `- ${l.id}, a window looks wrong in QA scenario ${l.scenario}: ${l.text}`),
     ...requirements.map(r => `- Requirement ${r.id} is not met: ${r.evidence}`),
   ].join('\n');
 }
@@ -85,38 +124,15 @@ export function stepText(journal: Journal, step: Step, interrupted: boolean, set
   const notes = [
     journal.new_author ? `Your session is new: an earlier one wrote what is there, and you go on with its work. Before this step read the plan (\`${artifact('doc.md')}\`)${existsSync(artifact('deviations.md')) ? `, what changed in it since (\`${artifact('deviations.md')}\`)` : ''}${existsSync(artifact('undone.md')) ? `, the work that was set aside and may still be of use (\`${artifact('undone.md')}\`)` : ''}${top ? `, and see what is made so far (\`git log --reverse --stat ${journal.base}..${top}\`); of the code, read what this step builds on` : ''}. What is done stays: do not do it again.` : '',
     interrupted ? 'This step was cut off before it reported. See what is done already (`git status`, `git log`, open pull requests), finish or abort a half-done rebase, and go on from there.' : '',
-    step.kind === 'unit' && existsSync(OPEN_FINDINGS()) ? `The last review of the plan left serious findings, and the plan was not changed for them: \`${OPEN_FINDINGS()}\`. Check in the code each one that touches this unit; one that no unit covers belongs to the unit whose code is closest to it, or to the last one. When it holds, build the unit right, whatever the plan says; when it asks for more than the task, leave it.` : '',
+    step.kind === 'unit' && existsSync(OPEN_FINDINGS()) ? `The last review of the plan left serious findings, and the plan was not changed for them: \`${OPEN_FINDINGS()}\`. Check in the code each one that touches this unit; one that no unit covers belongs to the unit whose code is closest to it, or to the last one. When it holds, build the unit right, whatever the plan says; when it asks for more than the task, leave it. One whose title starts with \`Cut:\` says the plan is larger than the task: build the unit as planned all the same, for its requirements and QA scenarios are settled.` : '',
     step.decision ? `An independent reviewer decided: ${step.decision}` : '',
     step.note,
   ].filter(Boolean).join('\n\n');
-  return [fill(step.kind === 'publish' && journal.pushes ? 'publish-again' : step.kind, values(journal, step, settings)), notes && `## Before you start\n\n${notes}`].filter(Boolean).join('\n\n');
+  return [fill(step.kind, values(journal, step, settings)), notes && `## Before you start\n\n${notes}`].filter(Boolean).join('\n\n');
 }
 
 /** What the independent reviewer decides on: the stuck step as the author got it, and why it is stuck. */
 export function situation(journal: Journal, step: Step, settings: Settings): string {
   const stuck = step.stuck as Step;
   return `${step.note}\n\nThe author's step, as it was given:\n\n${stepText({ ...journal, new_author: false }, { ...stuck, note: '', decision: '' }, false, settings)}`;
-}
-
-/** What a review round reads: the diff by commits, so it stays the same while branches move. */
-export function reviewRequest(journal: Journal, key: string, commitOf: (ref: string) => string): { commit: string; scope: string; goal: string } {
-  const loop = journal.loops[key];
-  const at = prOfLoop(key);
-  const top = journal.prs.map(pr => commitOf(`refs/heads/${pr.branch}`)).filter(Boolean).at(-1) ?? '';
-  const commit = at === undefined ? top : commitOf(`refs/heads/${journal.prs[at]?.branch}`);
-  const from = at === undefined ? (loop?.since ?? '') : commitOf(at ? `refs/heads/${journal.prs[at - 1]?.branch}` : journal.base);
-  const units = (prs: Pr[]) => prs.flatMap(pr => pr.units.map(u => `${u.id} (${u.title})`)).join(', ');
-  const later = at === undefined ? [] : journal.prs.slice(at + 1);
-  const decisions = existsSync(artifact('qa', 'decisions.md')) ? ' How contradictions of the specification were settled, which binds you: context/decisions.md.' : '';
-  return {
-    commit,
-    scope: `Review the changes of ${reviewed(journal, key)}, with the fixes made in this loop. Diff command: git diff ${from} ${commit}`,
-    goal: [
-      at === undefined
-        ? 'These commits fix what QA and the requirements check found in a reviewed change. Judge whether each fix removes the cause and breaks nothing around it.'
-        : `Units ${units([journal.prs[at] as Pr])} of the plan in context/doc.md, built to their requirements and the plan's verification contract.`,
-      `Judge it also by the repository rules its AGENTS.md files and rule documents set for the files it touches, and by its tests: each requirement has a test that would fail without it, and no test was weakened.${decisions}`,
-      later.length ? `Out of scope, written down for every round: the units of the pull requests above this one, ${units(later)}. Their absence here is no finding.` : '',
-    ].filter(Boolean).join(' '),
-  };
 }

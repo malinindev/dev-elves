@@ -65,10 +65,3 @@ export function latestOutput(path: string): Record<string, unknown> | null {
   const run = runsAt(path).at(-1);
   return run?.state === 'completed' && run.output ? run.output : null;
 }
-
-/** The latest run of the loop group at this step path (see runsAt), with the body steps that failed in it. */
-export function groupRun(path: string): { state: string; failed: NodeEntry[] } | null {
-  const run = runsAt(path).at(-1);
-  if (!run) return null;
-  return { state: run.state, failed: nodes().filter(n => n.state === 'failed' && n.node_id.startsWith(`${run.node_id}.`)) };
-}

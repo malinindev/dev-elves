@@ -1,19 +1,15 @@
 # A hook keeps refusing the push after the author fixed what it could: the run ends not published,
 # with the reason, and the code stays on its local branch.
-preflight: { ready: true }
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
-plan__plan: { status: planned, reason: "" }
-round: { complete: true, clean: true, blocking: 0, minor: 0, report: "/r/01/findings.md", list: "/r/01/findings.json" }
-decide: { fix: false, done: true }
-revised: { done: true }
-plan__review-ended: { failed: false }
+plan__plan: { status: planned, reason: "", sign_in: "" }
+ask-review: { sign_in: "", fixed: [], summary: "Two rounds, clean." }
+reviewed: { done: true, sign_in: "" }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
 plan__on-plan-approved: { status: skipped }
-deliver__init: { started: true }
-author: { status: done, summary: "done", stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [] }
-deliver__settle: { published: false, failed: [] }
-deliver__report: { summary: "Not published." }
+init: { started: true, sign_in: '' }
+author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
+deliver__settle: { published: false, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: not-published, pr_urls: [], remarks: 0, reason: "The push hook refuses: a rule needs a person", summary: "Not published." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
@@ -24,14 +20,14 @@ fixture:
   expect: completed
   iteration-stubs:
     pick:
-      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 2, kind: author, step: "publish", task: "Publish", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
-      - { number: 3, kind: finish, step: "", task: "", prs: "[]", scenarios: "", qa: false, judge: false, requirements: "", base: abc123 }
+      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 2, kind: author, step: "publish", task: "Publish", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 3, kind: finish, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
     record:
       - { finished: false }
       - { finished: false }
       - { finished: true }
   authored: not-published
-  reached: [author, deliver__settle, deliver__report, finish]
+  reached: [author, deliver__settle, finish]
   inputs:
     task: Fix the rounding of the split total

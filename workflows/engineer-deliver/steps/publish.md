@@ -12,10 +12,21 @@ The work is checked. Publish these branches, bottom first:
 3. Open a pull request for each that has none open (`gh pr list --head <branch> --state open`), with
    `gh pr create --base <its base> --head <its branch>`, adding `--draft` where the list says so.
    - Title: the one in the list. Its language: {{title_language}}.{{key_rule}}
-   - Description: short, for a reviewer: what changes for the user and why, what to look at first,
-     how it was verified. Follow the repository's pull request template and its rules for size and
-     stacks. No local paths, no list of files, no `## Open remarks` section: the pipeline writes that.
+   - Description, in English: short, for a reviewer: what changes for the user and why, what to look
+     at first, how it was verified, and each `Known limitation:` of the plan. Follow the repository's
+     pull request template and its rules for size and stacks. No local paths, no list of files, no screenshots or videos, no `## Open remarks`
+     and no `## QA videos` section: the pipeline writes those.
 4. More than one: link them as a stack, `gh stack link {{branches}}`. Without that command, say in each
    description which pull request it stands on.
+5. These open remarks go into the pull requests at the end. Check each against the code as it is now,
+   and give in `settled` the numbers of those that no longer hold:
+
+{{remarks}}
 
 {{refused}}
+
+When a hook made you change code: {{affected}}
+
+The branches, bottom first, as they were when this step first started:
+
+{{stack}}

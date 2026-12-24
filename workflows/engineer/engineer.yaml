@@ -1,17 +1,17 @@
 name: engineer
 description: |
   Engineering: takes a specification, a bug or a technical task to a reviewed pull request or
-  stack of pull requests on its own. Checks the machine first; Opus plans with ce-plan and
-  revmux's "fix until clean" loop over the plan; one author, a single session, writes all the code
-  and every later fix, while revmux reviews each finished pull request in the background; then blind
-  QA records each scenario as a Playwright test and Codex checks the requirements, with up to three
+  stack of pull requests on its own. Opus plans with ce-plan and has the plan reviewed by revmux; one
+  author, a single session, writes all the code and every later fix, and has each finished pull
+  request reviewed by revmux until it is clean; then blind QA goes through the scenarios in the
+  running app and records the main ones, while Codex checks the requirements, with up to three
   rounds of fixes; the pull requests are published, and the author answers CI and the review bots.
   Every circle has a limit, and what the run cannot settle becomes an open remark of the pull
-  requests. After 48 hours it asks a person whether to go on, its only question. A run that failed on
-  the machine's or the network's fault goes on from where it was with `archon workflow resume`; one
-  that met a fault of the pack goes on in a new run on a fixed version (`--adopt <run>`, through
-  the /engineer skill), which keeps its plan, code, reviews and results.
-  Ends with a table of time and tokens by step.
+  requests. It asks a person only to sign in again when a login has expired, and after 48 hours
+  whether to go on. A run that failed on the machine's or the network's fault goes on from where it
+  was with `archon workflow resume`; one that met a fault of the pack goes on in a new run on a fixed
+  version (`--adopt <run>`, through the /engineer skill), which keeps its plan, code, reviews and
+  results. Ends with a table of time and tokens by step.
   Inputs: task (text); the item's specification is read automatically.
   Result: { outcome, pr_urls, document, summary }.
 
@@ -46,24 +46,12 @@ inputs:
 returns: { node: finish, outcome: outcome, ends: [pr-ready, pr-with-remarks, stopped], summary: summary }
 
 nodes:
-  - id: preflight
-    display: { label: "Check the machine" }
-    script: preflight
-    runtime: bun
-    # The check commands get 10 minutes, the apps and the tester's way through them the rest.
-    timeout: 3600000
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        ready: { type: boolean }
-      required: [ready]
-
   - id: start
     display: { label: "Start" }
-    depends_on: [preflight]
     script: start
     runtime: bun
+    # A server the task links to is waited for up to 10 minutes; Archon ends a script after 5 by default.
+    timeout: 1800000
     output_format:
       type: object
       additionalProperties: false
@@ -140,7 +128,7 @@ nodes:
     with:
       script: $INPUTS.on_workflow_completed
       event: on_workflow_completed
-      # A run the preflight refused has no start: the hook then takes the commit the checkout is on.
+      # A run whose start failed has no base: the hook then takes the commit the checkout is on.
       base: { from: $start.output.base, if_skipped: "" }
       result_node: finish
       files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md", "remarks": "remarks.md", "timing": "timing.md"}'

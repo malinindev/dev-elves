@@ -86,11 +86,20 @@ install_playwright_mcp() {
   if have playwright-mcp && [ "$(npm ls --global --prefix "$(dirname "$BIN_DIR")" @playwright/mcp --json 2>/dev/null | jq -r '.dependencies["@playwright/mcp"].version // empty')" = "$PLAYWRIGHT_MCP_VERSION" ]; then
     say "Playwright MCP $PLAYWRIGHT_MCP_VERSION is installed"
   else
-    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's browser tools and the runner that replays its recorded tests)"
+    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's browser, and the runner that signs it in)"
     npm install --global --prefix "$(dirname "$BIN_DIR")" "@playwright/mcp@$PLAYWRIGHT_MCP_VERSION" >/dev/null
   fi
   say "Installing the Chromium build Playwright MCP drives"
   "$BIN_DIR/playwright-mcp" install-browser chromium >/dev/null
+}
+
+install_ffmpeg() {
+  if have ffmpeg; then say "ffmpeg is installed"; return; fi
+  say "Installing ffmpeg into $BIN_DIR (it cuts the pauses out of the QA videos)"
+  local prefix
+  prefix="$(dirname "$BIN_DIR")"
+  npm install --global --prefix "$prefix" "@ffmpeg-installer/ffmpeg@$FFMPEG_INSTALLER_VERSION" >/dev/null
+  ln -sfn "$(node -p 'require(process.argv[1]).path' "$prefix/lib/node_modules/@ffmpeg-installer/ffmpeg")" "$BIN_DIR/ffmpeg"
 }
 
 install_claude_plugins() {
@@ -145,6 +154,7 @@ report() {
     "bun:$(have bun && bun --version)" \
     "revmux:$(have revmux && revmux --version | first_version)" \
     "playwright-mcp:$(have playwright-mcp && echo installed)" \
+    "ffmpeg:$(have ffmpeg && echo installed)" \
     "claude:$(have claude && claude --version | first_version)" \
     "codex:$(have codex && codex --version | first_version)" \
     "gh:$(have gh && gh --version | first_version)"; do
@@ -179,6 +189,7 @@ case "${1:-}" in
     install_bun
     install_revmux
     install_playwright_mcp
+    install_ffmpeg
     install_claude_plugins
     install_pack
     link_skills

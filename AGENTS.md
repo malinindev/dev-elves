@@ -7,9 +7,8 @@ when behaviour changes.
 ## Principles
 
 - Ready-made tools first. Compound Engineering skills write the specification and the plan; revmux
-  does reviews and its own rules decide when a review loop ends; Playwright's test MCP server is
-  QA's browser and records what the tester does as tests, which Playwright's runner replays
-  without a model; Archon runs, pauses, retries and stores. Own code only where none of them
+  does reviews, and its skill's own rules for "fix until clean" decide when one ends; Playwright's
+  MCP server is QA's browser and records its videos; Archon runs, pauses, retries and stores. Own code only where none of them
   covers a need, and say which need.
 - YAML coordinates, scripts compute, agents judge (Archon's rule). A decision a later node
   branches on comes from a structured output or a script, never from parsing prose.
@@ -17,14 +16,16 @@ when behaviour changes.
   live in `$ARTIFACTS_DIR` and in the run's typed result.
 - What an agent can edit is not trusted: hooks and `.revmux/` rules are read from the run's start
   commit.
-- Engineering needs no person. What a run cannot settle within its limits becomes an open remark
-  of its pull requests (`workflows/.shared/remarks.ts`); a dispute goes to Codex. The one question
-  it asks is whether to go on, 48 hours after the start. It ends `not-published` only when the push
+- Engineering needs no person's judgement. What a run cannot settle within its limits becomes an
+  open remark of its pull requests (`workflows/.shared/remarks.ts`); a dispute goes to Codex. It asks
+  a person two things only: to sign in again when a login has expired (`logins.ts`), never going on
+  without it, and whether to go on, 48 hours after the start. It ends `not-published` only when the push
   does not go through; a gate is fixed for, never got around, but for a hook that runs a check the
   owner made advisory and itself lets the same commits through the second time.
 - One author writes all the code of a run: the `author` node of `engineer-deliver`, one session kept
   across the loop (`context: same`). Do not add a fixer with a session of its own: it reads the code
-  again and knows none of the reasons. Whoever judges the work (revmux, QA, Codex) never sees the
+  again and knows none of the reasons. The author asks revmux for the review of its own pull request
+  and answers it; the pack reads the last report (`review.ts`) and never runs a round. Whoever judges the work (revmux, QA, Codex) never sees the
   author's session.
 - What happens next is a rule, not an agent's choice: `workflows/.shared/flow.ts` is the whole order
   and every limit, a pure function of the journal (`journal.ts`, `$ARTIFACTS_DIR/journal.json`),
@@ -34,21 +35,26 @@ when behaviour changes.
 - A started run can move to a newer version: `skills/_shared/continue-run.ts` starts a run in the
   checkout of the earlier one, and `workflows/.shared/take-over.ts` brings its plan, code, reviews
   and results. So the files of a run are read by later versions: a new field of the journal gets
-  its default in `START` (`engineer-deliver/scripts/init.ts`), a renamed or moved file is read under
+  its default in `START` (`workflows/.shared/journal.ts`) and whoever reads a journal of another run
+  reads it through `current`, a renamed or moved file is read under
   its old name too, and a file that only one run may use goes on the list take-over leaves behind.
 - An MCP server is never the reason a run fails: every server of an agent step is behind
   `workflows/.shared/mcp-bridge.ts`, which always connects. Only one the bridge cannot serve (a sign-in
   with OAuth, which Claude Code keeps, or the `sse` transport) is declared to Archon directly, and
   only while Claude Code connects to it.
-- An agent reports what it did; what passed is what a check says. A result is proof for the commit
-  it was got on: after a later change, check again what the change touched, and only that.
+- The pack runs no lint, types or tests of the project: the author runs them once before its review
+  and once after a later fix, and CI checks the published code.
+- A tester's answer is QA's result. After a later change QA checks again what the change touched,
+  and only that.
+- Everything the pack writes in a pull request is in English, short, and about the finished code.
 - A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing
   checks. A change that adds a model call or a loop says what it costs.
 
 ## Layout rules
 
 - Archon packs are flat: `workflows/<name>/<name>.yaml`. Entry points are `discovery`,
-  `specify`, `engineer`; their parts are named `<entrypoint>-<part>` and included.
+  `specify`, `engineer` and `check-machine` (what /setup-repo runs once per machine); the parts of
+  the first three are named `<entrypoint>-<part>` and included.
 - A step's prompt lives in `<workflow>/commands/<step>.md`, its script in
   `<workflow>/scripts/<step>.ts`; shared ones in `workflows/.shared/`. The author's prompt is one,
   `engineer-deliver/commands/author.md`; the text of each task it gets is a template in

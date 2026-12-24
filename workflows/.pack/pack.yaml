@@ -24,8 +24,8 @@ inputs:
     default: ""
     section: Language
     description: >-
-      Language of the brief, the specification, the plan and the report, such as Russian.
-      Empty: the language the task is written in.
+      Language of the brief, the specification and the plan, such as Russian. Empty: the language the
+      task is written in. What goes into a pull request, the report included, is in English.
   title_language:
     default: ""
     section: Language
@@ -38,61 +38,53 @@ inputs:
     default: ""
     section: Checks
     description: >-
-      The quick checks the author runs once before each commit, seconds to a minute: lint of the
-      changed files, types of their package, and a gate's check that is quick and scoped to the
-      diff. No tests: the author runs those of the files it touched. The run itself also runs them
-      before final_checks. Empty: the author's own verification only.
+      The quick checks the author runs after a fix (of a review round, of QA), before it commits: lint
+      of the changed files, types of their package, and a gate's check that is quick and scoped to the
+      diff. No tests: the author runs those of the files it touched. Empty: the project's own lint and
+      types, as the author finds them.
   final_checks:
     default: ""
     section: Checks
     description: >-
-      The checks of a whole pull request, on its branch: once it is written, before its review, and
-      after every later fix that touches it. Lint, types and the tests the change touched, plus
-      the static checks CI runs on the whole repository, such as dead code or the size of a pull
-      request, and the browser tests of the user paths it changes when they take minutes; never a
-      whole browser or end-to-end suite. The author gets five runs per pull request, then a
-      decision by Codex; what stays red is an open remark. Each command fails on what it finds: a
-      tool that exits 0 with findings is wrapped so it does not (/setup-repo). Empty:
-      commit_checks runs instead.
+      The checks of a whole pull request, on its branch, which the author runs once before its review:
+      lint, types and the tests the change touched, plus the static checks CI runs on the whole
+      repository, such as dead code or the size of a pull request; never a whole browser or end-to-end
+      suite. After a fix CI runs them. Each command fails on what it finds: a tool that exits 0 with
+      findings is wrapped so it does not (/setup-repo). Empty: commit_checks runs instead.
   advisory_checks:
     default: ""
     section: Checks
     description: >-
-      A check that advises and never blocks, for one whose findings are an opinion or change from
-      run to run, such as a check that asks a model. It runs once per pull request, after
-      commit_checks and final_checks pass. When it exits non-zero, the author reads its output,
-      fixes what is right, and names each finding it leaves, with the reason, in the open remarks
-      of the pull request. $PR_BASE is the branch or commit the pull request stands on. Empty: no
-      such check.
+      A check that advises and never blocks, for one whose findings are an opinion or change from run to
+      run, such as a check that asks a model. The author runs it once per pull request, before its review,
+      and fixes what is right. $PR_BASE is the commit the pull request stands on. Empty: no such check.
   verify_command:
     default: ""
     section: Checks
     description: >-
-      Not used since 0.12.0: replaced by commit_checks. Kept so settings files of earlier
-      versions still load; a run refuses while its replacement is empty, and /setup-repo moves it.
+      Not used since 0.12.0: replaced by commit_checks. Kept so settings files of earlier versions still load;
+      /setup-repo moves it.
   integration_command:
     default: ""
     section: Checks
     description: >-
-      Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions
-      still load; a run refuses while its replacement is empty, and /setup-repo moves it.
+      Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions still load;
+      /setup-repo moves it.
   start_checks:
     default: ""
     section: Checks
     description: >-
-      Commands that must pass before a run starts, beside commit_checks and final_checks, one per
-      line: whatever would otherwise fail hours in, such as a sign-in only some tasks need. A line
-      `/<regex>/ <command>` runs only when the task or its specification matches the regex in any case, such
-      as `/amplitude|analytics/ pnpm exec ampli pull --help`. Each command leaves the checkout as
-      it was. Empty: none.
+      Commands the check of a machine (/setup-repo) runs beside commit_checks and final_checks, one per
+      line: whatever would otherwise fail hours into a run, such as a sign-in only some tasks need. Each
+      command leaves the checkout as it was. A run itself does not run them. Empty: none.
   required_mcp:
     default: ""
     section: Checks
     description: >-
-      The MCP servers the project's tasks cannot do without, one per line as `<server>: <a request
-      that only reads>`, such as `amplitude: list the events of project 123456`. The run makes each
-      request before it starts, through a small model, and refuses when a server does not answer it.
-      The agents get every MCP server Claude Code reaches on the machine either way. Empty: none.
+      The MCP servers the project's tasks cannot do without, one per line as `<server>: <a request that
+      only reads>`, such as `amplitude: list the events of project 123456`. The check of a machine
+      (/setup-repo) makes each request once, through a small model. The agents get every MCP server Claude
+      Code reaches on the machine either way. Empty: none.
   publish_gates:
     type: list
     default: ""
@@ -103,8 +95,8 @@ inputs:
       codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's
       compact JSON for a hook with no command). Each is written id=<words of the final_checks
       or advisory_checks command that runs its check over the whole branch>, or id=none for a gate that stops
-      nothing. A run refuses to start when the repository has a gate this list does not name, or
-      names without a check either of them runs, and says which. A push a gate refuses is fixed and
+      nothing. The check of a machine says which gate of the repository this list does not name, or names
+      without a check either of them runs. A push a gate refuses is fixed and
       published again; the pack never gets around a gate. The one exception is a hook that runs an
       advisory check and itself lets the same commits through the second time.
 
@@ -125,8 +117,8 @@ inputs:
     section: QA
     description: >-
       Devices blind QA may use: desktop, mobile (an emulated phone with touch and a mobile user
-      agent), or both. The plan says for each scenario which of them it makes sense on; one that
-      fits none of these is checked on the desktop.
+      agent), or both. A scenario is checked on the desktop; on the phone only when the task is about
+      the mobile version, and then only when this setting has it.
   qa_apps:
     default: ""
     section: QA
@@ -142,12 +134,11 @@ inputs:
     description: >-
       How QA signs in, as the body of a Playwright test that ends signed in, such as
       `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL);`.
-      It runs once, without a model, before QA and before each replay; the browser session it
-      ends in is saved, and every page the tester opens and every recorded test starts from it.
-      A sign-in link that changes each time (an emulator's email link) belongs here, fetched by
-      the code. Secrets are variables of the run's environment (the repository's or
-      ~/.archon/.env), read as process.env.NAME; they never reach the tester. Empty: QA tests as
-      a guest.
+      It runs without a model each time QA starts the apps; the browser session it ends in is saved, and
+      every page the tester opens starts from it. A sign-in link that changes each time (an emulator's
+      email link) belongs here, fetched by the code. Secrets are variables of the run's environment (the
+      repository's or ~/.archon/.env), read as process.env.NAME; they never reach the tester. Empty: QA
+      tests as a guest.
   qa_users:
     default: ""
     section: QA
@@ -157,7 +148,7 @@ inputs:
       `qa-owner-1@example.com, qa-second-1@example.com` on the first line and the same with 2 and
       3 on the next. Each line's testers work with its accounts alone, so their data does not mix.
       qa_login_test runs once per account, with process.env.EW_QA_USER set to it: the first is
-      the user of every page and test, the second the other user of a scenario (sharing, roles, a
+      the user of every page, the second the other user of a scenario (sharing, roles, a
       second device). Every line names as many accounts. Only test accounts of a test
       environment: the tester sees and types them. Empty: one tester, and qa_login_test signs in
       one user with EW_QA_USER empty. With no qa_login_test, one tester works as a guest: testers without accounts of their own would share the app's data.
@@ -165,14 +156,15 @@ inputs:
     default: ""
     section: QA
     description: >-
-      Not used since 0.12.0: replaced by qa_login_test. Kept so settings files of earlier
-      versions still load; a run refuses while its replacement is empty, and /setup-repo moves it.
+      Not used since 0.12.0: replaced by qa_login_test. Kept so settings files of earlier versions still load;
+      /setup-repo moves it.
   qa_fixtures:
     default: ""
     section: QA
     description: >-
-      Folders of the repository, comma-separated, with the files the tester may add through the
-      app's file chooser, such as the test PDFs of the e2e suite. Empty: it adds no files.
+      Folders of the repository, comma-separated, with the files the tester may add to the app, such as
+      the test PDFs of the e2e suite. The plan names the file each scenario uses. Empty: it adds no
+      files but those the plan writes or has made.
   qa_seed_command:
     default: ""
     section: QA
@@ -203,19 +195,19 @@ inputs:
     default: "8"
     section: Limits
     description: >-
-      The most review rounds a revmux "fix until clean" loop gets, for each pull request and for
-      each round of fixes after QA: at most 8. revmux's own rules usually end a loop earlier.
+      Not used since 0.18.0: the author has a pull request reviewed by revmux itself, whose rules end the
+      review. Kept so settings files of earlier versions still load; remove it from yours.
   plan_review_rounds:
     default: "5"
     section: Limits
     description: >-
-      The same for the plan: at most 5. One or two are enough for a small task.
+      Not used since 0.18.0: the plan gets three review rounds at most. Kept so settings files of
+      earlier versions still load; remove it from yours.
   check_rounds:
     default: "2"
     section: Limits
     description: >-
-      Not used since 0.13.0: the checks of a pull request get five runs and then a decision by
-      Codex. Kept so settings files of earlier versions still load; remove it from yours.
+      Not used since 0.13.0. Kept so settings files of earlier versions still load; remove it from yours.
   max_returns:
     default: "2"
     section: Limits
@@ -236,7 +228,7 @@ inputs:
   on_qa_completed:
     default: ""
     section: Hooks
-    description: Executable run once after the last blind QA round and replay. Path relative to the project.
+    description: Executable run once after the last blind QA round. Path relative to the project.
   on_workflow_completed:
     default: ""
     section: Hooks

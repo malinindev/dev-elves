@@ -4,7 +4,8 @@ did not write it. Change no file.
 The requirements and the plan: `$ARTIFACTS_DIR/plan/approved-doc.md` as planned, and
 `$ARTIFACTS_DIR/doc.md` with the changes agreed during implementation (`(changed at
 implementation: …)`). How contradictions of the specification were settled, which binds you:
-`$ARTIFACTS_DIR/qa/decisions.md`, when it exists. The change: `git diff $pick.output.base HEAD`.
+`$ARTIFACTS_DIR/qa/decisions.md`, when it exists. What the plan puts out of scope binds you too, each
+`Known limitation:` included: it is no reason for `not-met`. The change: `git diff $pick.output.base HEAD`.
 
 Check only these, after a fix, each with what was found before it (empty: every requirement, R-ID,
 and acceptance example, AE-ID):
@@ -27,8 +28,8 @@ For each one, decide from the code and its tests, and give the file and line tha
 - `unclear`: you cannot prove it either way, and why.
 
 An example that allows several outcomes is met by any of them. A requirement changed during
-implementation is judged as changed; list each such change in `deviations`. In `unrequested`, list
-what the change does that neither a requirement nor the plan asks for. When you were given a list,
-`unrequested` stays empty and `deviations` has only the lines named above.
+implementation is judged as changed. In `unrequested`, list what the change does that neither a
+requirement nor the plan asks for. `deviations` has only the lines named above and is empty the first
+time; when you were given a list, `unrequested` stays empty. Everything you write is in English.
 
 Report only what you checked.

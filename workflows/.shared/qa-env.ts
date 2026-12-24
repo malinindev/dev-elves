@@ -1,12 +1,11 @@
-// The files blind QA may add (qa_fixtures). Shared by the QA start step and the preflight, which
-// checks the same before a run starts.
+// The files blind QA may add (qa_fixtures). Shared by the QA start step, the plan's start and the
+// check of the machine (check-machine).
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
- * Empties the folder of the tester's files, `files/` of the QA project `project`, and returns it.
- * The project is the workspace of the tester's browser tool (Playwright's test MCP server), the
- * one root qa-tool-guard gives it: it reads files and writes tests only inside it.
+ * Empties the folder of the tester's files, `files/` of QA's folder `project`, and returns it. The
+ * tester's browser runs in QA's folder and reads files only inside it.
  */
 export function resetQaFiles(project: string): string {
   const files = join(project, 'files');

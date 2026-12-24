@@ -1,26 +1,23 @@
-// What a run needs from the machine, checked before it starts: a run that would fail an hour in on
-// a missing login or a broken check command does not start, and says exactly what to fix. Every
-// tool is called the way the run calls it: the check commands and `claude` through `bash -c`, not a
-// login shell, which could put another `claude` first on PATH. It also finds the gates a push
-// passes (git hooks, Claude Code and Codex hooks), which the settings must name, each with the
-// check of final_checks that covers it, checks that blind QA can sign in and has its files, makes a
-// real request to each MCP server the project cannot do without, and refuses settings that still
-// lean on a key 0.12.0 retired.
+// Whether this machine can run Engineering for this repository, all at once and without starting a
+// task: the tools and their logins, the project's check commands on a clean checkout, the MCP servers
+// its tasks need, the gates a push passes (git hooks, Claude Code and Codex hooks), which the settings
+// must name, and blind QA's whole way, from the apps' start and the sign-in to a cut video.
+// /setup-repo runs it once per machine. Every tool is called the way a run calls it: the check
+// commands and `claude` through `bash -c`, not a login shell, which could put another `claude` first
+// on PATH.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
-import { earlierRun, hasPlan } from '../../.shared/earlier-run.ts';
 import { MCP_FILE, stepServers, writeStepMcp } from '../../.shared/mcp.ts';
 import { paced } from '../../.shared/pace.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
 
-// The check commands run side by side to their end, so the run knows they pass before it changes
-// anything. One still running after this is stopped with all it started and passes: it resolved
-// its tools. Diff-based checks on the start commit see no change and end sooner.
+// The check commands run side by side to their end. One still running after this is stopped with all
+// it started and passes: it resolved its tools. Diff-based checks see no change here and end sooner.
 const TRIAL_MS = paced('EW_TRIAL_MS', 10 * 60_000);
 const PLUGINS = ['compound-engineering@engineering-workflows', 'revmux@engineering-workflows'];
 const GIT_MIN = [2, 40];
@@ -69,7 +66,7 @@ function trial(command: string): Promise<string> {
   });
 }
 
-/** What is wrong with the machine for this run, one line each; empty when it may start. */
+/** What the tools and logins of this machine lack, one line each. */
 export async function machineProblems(): Promise<string[]> {
   const problems: string[] = [];
   // At most 15 s each, all at once.
@@ -89,7 +86,7 @@ export async function machineProblems(): Promise<string[]> {
   if (!email.stdout.trim()) problems.push('git has no commit identity: set `git config --global user.name` and `user.email`.');
   if (!gh.ok) problems.push(`GitHub CLI is not logged in: \`gh auth status\` says: ${tail(gh.out)}. Run \`gh auth login\`.`);
   if (!(claude.ok && json<{ loggedIn?: boolean }>(claude.stdout, {}).loggedIn === true)) {
-    problems.push(`Claude Code is not logged in for the shell the run's checks use: \`bash -c 'claude auth status --json'\` says: ${tail(claude.out) || 'nothing'}. Log in with \`claude\` (/login), or put the logged-in \`claude\` first on PATH.`);
+    problems.push(`Claude Code is not logged in for the shell a run uses: \`bash -c 'claude auth status --json'\` says: ${tail(claude.out) || 'nothing'}. Log in with \`claude\` (/login), or put the logged-in \`claude\` first on PATH.`);
   }
   if (!codex.ok) problems.push(`Codex is not logged in: \`codex login status\` says: ${tail(codex.out) || 'nothing'}. Run \`codex login\`.`);
   if (!revmux.ok) problems.push(`revmux is missing or broken: \`revmux --version\` says: ${tail(revmux.out) || 'nothing'}. Run toolchain/setup.sh.`);
@@ -167,6 +164,7 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
   const problems: string[] = [];
   if (!playwrightDir()) problems.push('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh.');
+  if (!Bun.which('ffmpeg')) problems.push('ffmpeg, which cuts the pauses out of the QA videos, is not installed on this machine: run toolchain/setup.sh.');
   const login = loginProblem(input('qa_login_test'), env);
   if (login) problems.push(login);
   const users = qaUsers(input('qa_users'));
@@ -176,27 +174,16 @@ export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): st
   return problems;
 }
 
-/** The commit QA picks its apps by: where the checkout left the base branch, or HEAD. */
-function changeBase(): string {
-  const branch = process.env.BASE_BRANCH;
-  const found = branch ? spawnSync('git', ['merge-base', 'HEAD', `origin/${branch}`], { encoding: 'utf8' }) : undefined;
-  return found?.status === 0 ? found.stdout.trim() : 'HEAD';
-}
-
-/**
- * Whether the tester's whole path works, walked once without a model: the apps QA would start,
- * the sign-in, the tester's page, a file added (the first of qa_fixtures), a test written with
- * generator_write_test and replayed. Only on a machine where QA is otherwise ready.
- */
+/** Whether the tester's whole path works: every app, for the checkout has no change to pick them by. */
 export async function qaTesterPathProblem(): Promise<string> {
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return '';
   const settings = {
     apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'),
-    base: changeBase(), login: input('qa_login_test'), users: input('qa_users'),
+    base: 'HEAD', login: input('qa_login_test'), users: input('qa_users'),
   };
   const [first] = fixtureFiles(input('qa_fixtures').trim()).files;
-  const project = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
-  const problem = await testerPathProblem(settings, playwrightDir(), first, project, join(packDir(), '.shared', 'qa-tool-guard.ts'));
+  const dir = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
+  const problem = await testerPathProblem(settings, first, dir, join(packDir(), '.shared', 'qa-tool-guard.ts'));
   return problem && `Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem}`;
 }
 
@@ -207,7 +194,7 @@ const RETIRED = [
   ['qa_login', 'qa_login_test'],
 ] as const;
 
-/** A retired key that is set while its replacement is empty: the run would silently skip what it did. */
+/** A retired key that is set while its replacement is empty: a run would silently skip what it did. */
 export function retiredKeyProblems(): string[] {
   return RETIRED.filter(([old, replacement]) => input(old).trim() && !input(replacement).trim()).map(
     ([old, replacement]) => `${old} is set but does nothing since 0.12.0, and ${replacement}, which replaced it, is empty: run /setup-repo, which moves it.`,
@@ -221,10 +208,10 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
   return commands.flatMap((command, index) => {
     const out = results[index];
     if (!out) return [];
-    const log = join(logs, `start-${index + 1}.log`);
+    const log = join(logs, `check-${index + 1}.log`);
     mkdirSync(logs, { recursive: true });
     writeFileSync(log, `${out}\n`);
-    return [`This command fails on the commit the run starts from: \`${command}\`:\n${tail(out)}\nAll its output: ${log}\nFix it, or the command, in the pack's settings (/setup-repo).`];
+    return [`This command fails on a clean checkout of the base branch: \`${command}\`:\n${tail(out)}\nAll its output: ${log}\nFix it, or the command, in the pack's settings (/setup-repo).`];
   });
 }
 
@@ -246,42 +233,26 @@ export async function mcpProblems(setting: string, servers: string[], without = 
 }
 
 /**
- * The commands of start_checks for this task, and the lines that cannot be read. A line
- * `/regex/ command` counts only when the task matches it; a slash inside the regex is written `\\/`,
- * which tells it from a command that is a path.
+ * The commands of start_checks. A line may begin with `/regex/`, which said before 0.18.0 what tasks
+ * it is for; a slash inside it is written `\\/`, which tells it from a command that is a path.
  */
-export function startChecks(setting: string, task: string): { commands: string[]; problems: string[] } {
-  const commands: string[] = [];
-  const problems: string[] = [];
-  for (const line of setting.split('\n').map(each => each.trim()).filter(Boolean)) {
-    const [, when, command] = /^\/((?:\\.|[^/\\])+)\/i?\s+(.+)$/.exec(line) ?? [];
-    try {
-      if (!when || !command) commands.push(line);
-      else if (new RegExp(when, 'i').test(task)) commands.push(command);
-    } catch (error) {
-      problems.push(`start_checks has a line whose regex cannot be read, \`${line}\`: ${error instanceof Error ? error.message : String(error)}.`);
-    }
-  }
-  return { commands, problems };
-}
+export const startChecks = (setting: string) =>
+  setting.split('\n').map(line => line.trim().replace(/^\/(?:\\.|[^/\\])+\/i?\s+/, '')).filter(Boolean);
 
 if (import.meta.main) {
-  const commands = [...new Set([input('commit_checks').trim(), input('final_checks').trim()].filter(Boolean))];
-  const forTask = startChecks(input('start_checks'), `${input('task')}\n${input('spec')}`);
-  const problems = [...retiredKeyProblems(), ...forTask.problems, ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), `${input('final_checks')}\n${input('advisory_checks')}`)];
-  const without = await writeStepMcp(`${input('task')}\n${input('spec')}`, requiredMcp(input('required_mcp')).map(each => each.server));
+  const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), `${input('final_checks')}\n${input('advisory_checks')}`)];
+  const required = requiredMcp(input('required_mcp'));
+  const without = await writeStepMcp('', required.map(each => each.server));
   if (without) console.error(`Warning, not an error: ${without}`);
   problems.push(...(await mcpProblems(input('required_mcp'), stepServers(), without)));
-  // A machine that is not ready refuses at once; the slow trials run only on a ready one.
-  // One that goes on from an earlier run has that run's half-done code in its checkout: the trials
-  // passed there before the change began, and say nothing now.
-  if (!problems.length && !hasPlan(earlierRun())) {
+  // The slow part runs only on a machine whose tools and logins are ready.
+  if (!problems.length) {
     const path = await qaTesterPathProblem();
     if (path) problems.push(path);
-    problems.push(...(await failingChecks([...commands, ...forTask.commands])));
-  } else if (!problems.length) problems.push(...(await failingChecks(forTask.commands)));
-  // The PATH the run's shell steps see, which is the one that found or missed each tool above.
-  if (problems.length) problems.push(`PATH of the run: ${(await probe('bash', ['-c', 'printf %s "$PATH"'])).stdout}`);
-  if (problems.length) refuse(`The run did not start: this machine is not ready for it.\n\n${problems.map(p => `- ${p}`).join('\n')}`);
+    problems.push(...(await failingChecks([...new Set([input('commit_checks').trim(), input('final_checks').trim(), ...startChecks(input('start_checks'))].filter(Boolean))])));
+  }
+  // The PATH a run's shell steps see, which is the one that found or missed each tool above.
+  if (problems.length) problems.push(`PATH of a run: ${(await probe('bash', ['-c', 'printf %s "$PATH"'])).stdout}`);
+  if (problems.length) refuse(`This machine is not ready for Engineering.\n\n${problems.map(p => `- ${p}`).join('\n')}`);
   else emit({ ready: true });
 }
