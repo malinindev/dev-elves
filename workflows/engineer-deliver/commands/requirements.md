@@ -4,7 +4,8 @@ did not write it. Change no file.
 The requirements and the plan: `$ARTIFACTS_DIR/plan/approved-doc.md` as planned, and
 `$ARTIFACTS_DIR/doc.md` with the changes agreed during implementation (`(changed at
 implementation: …)`). How contradictions of the specification were settled, which binds you:
-`$ARTIFACTS_DIR/qa/decisions.md`, when it exists. The change: `git diff $pick.output.base HEAD`.
+`$ARTIFACTS_DIR/qa/decisions.md`, when it exists. What the plan puts out of scope binds you too, each
+`Known limitation:` included: it is no reason for `not-met`. The change: `git diff $pick.output.base HEAD`.
 
 Check only these, after a fix, each with what was found before it (empty: every requirement, R-ID,
 and acceptance example, AE-ID):

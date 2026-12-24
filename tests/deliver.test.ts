@@ -238,6 +238,7 @@ describe('a run from the plan to its pull requests', () => {
     writeFileSync(join(w.artifacts, 'plan', 'open-findings.md'), '### MAJOR g-1: The page shows through\n');
     const { tasks } = drive(w);
     expect(tasks.filter(task => task.includes(join(w.artifacts, 'plan', 'open-findings.md')))).toHaveLength(1);
+    expect(tasks.find(task => task.includes('open-findings.md'))).toContain('One whose title starts with `Cut:` says the plan is larger than the task: build the unit as planned');
     expect(tasks[0]).toContain('# Build unit U1');
   }, 60_000);
 

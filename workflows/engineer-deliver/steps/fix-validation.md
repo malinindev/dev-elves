@@ -13,6 +13,8 @@ For each one:
 3. Fix the cause, on the branch it belongs to, and look for the same mistake elsewhere in the change.
 4. A window that looks wrong (`L` and a number) is yours when this change made it so. When it looked
    the same on `{{base}}`, change nothing and list it in `older`, with `why` in a few words.
+5. What is only a `Known limitation:` of the plan, no worse than the plan says, or another thing it puts
+   out of scope: change nothing, and list it in `unconfirmed`, with that line of the plan as `why`.
 
 When all is fixed, once: the tests you added and those of the files you changed, and
 {{after_fix}}
