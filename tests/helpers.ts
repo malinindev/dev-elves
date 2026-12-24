@@ -116,7 +116,8 @@ export function fakeTools(bin: string, broken: string[] = []) {
  * looks for. Its test runner runs no browser: each test file passes unless it contains `FAIL`,
  * writes a video when video is on and a screenshot when it fails, reports as Playwright's JSON
  * reporter does, and appends the files it ran to `qa/runs.log`. A run of the sign-in config saves
- * a session at EW_QA_AUTH, or fails when QA_FAIL_SIGN_IN is set; a run of recorded tests writes
+ * a session at EW_QA_AUTH, or fails when QA_FAIL_SIGN_IN is set, only the first time when that is
+ * `once`; a test that contains `COLD` fails on its first run only; a run of recorded tests writes
  * what it saw of the session and QA_EMAIL to `qa/test-env.json`.
  */
 export function fakePlaywright(bin: string) {
@@ -180,7 +181,9 @@ const out = path.resolve(process.env.EW_QA_OUT);
 fs.mkdirSync(out, { recursive: true });
 if (process.argv[4] === 'sign-in.config.mjs') {
   // The sign-in: it sees the secrets, and saves the session where EW_QA_AUTH says.
-  if (process.env.QA_FAIL_SIGN_IN) {
+  const tried = fs.existsSync('sign-in.tried');
+  fs.writeFileSync('sign-in.tried', '');
+  if (process.env.QA_FAIL_SIGN_IN && !(tried && process.env.QA_FAIL_SIGN_IN === 'once')) {
     console.log('the sign-in page rejected ' + process.env.QA_EMAIL + ' with ' + process.env.QA_PASSWORD);
     process.exit(1);
   }
@@ -194,7 +197,9 @@ if (process.argv[4] === 'sign-in.config.mjs') {
 fs.writeFileSync('test-env.json', JSON.stringify({ auth: process.env.EW_QA_AUTH ?? null, second: process.env.EW_QA_AUTH_SECOND ?? null, email: process.env.QA_EMAIL ?? null }));
 const files = process.argv.slice(5);
 const specs = files.map(file => {
-  const failed = fs.readFileSync(file, 'utf8').includes('FAIL');
+  const body = fs.readFileSync(file, 'utf8');
+  const failed = body.includes('FAIL') || (body.includes('COLD') && !fs.existsSync(file + '.tried'));
+  fs.writeFileSync(file + '.tried', '');
   // A folder per test, as Playwright's own output has.
   const name = file.replace(/\W/g, '-') + '/' + path.basename(file, '.spec.ts');
   fs.mkdirSync(path.join(out, path.dirname(name)), { recursive: true });

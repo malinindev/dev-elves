@@ -79,10 +79,10 @@ describe('blind QA result', () => {
   test('a start that failed, or no result, is said in the report', () => {
     const artifacts = join(scratch(), 'artifacts');
     mkdirSync(join(artifacts, 'qa'), { recursive: true });
-    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'tool-missing', error: 'playwright-mcp is not installed' }, { artifacts }).output;
-    // The start's error, which may end with the app's or the seed's log, stays in the report, out of the remarks.
-    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'tool-missing', reason: '' });
-    expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: tool-missing. playwright-mcp is not installed');
+    const failed = runScript('engineer-qa/scripts/finish.ts', { problem: 'environment', error: 'qa_seed_command failed (exit 1). Its log ends with:\nTOKEN=abc' }, { artifacts }).output;
+    // The remarks get why it failed; the app's or the seed's log after it stays in the report.
+    expect(failed).toMatchObject({ ran: false, passed: false, problem: 'environment', reason: 'qa_seed_command failed (exit 1).' });
+    expect(readFileSync(String(failed?.report), 'utf8')).toContain('QA did not run: environment. qa_seed_command failed (exit 1). Its log ends with:\nTOKEN=abc');
     expect(runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '' }, { artifacts }).output).toMatchObject({ ran: false, problem: 'incomplete' });
   });
 });

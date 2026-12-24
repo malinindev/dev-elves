@@ -66,6 +66,22 @@ function said(pr: Published): Said | null {
 }
 
 /**
+ * The top-level comments of known review bots that ask for nothing: a clean verdict of Codex,
+ * Bugbot or Copilot, a stale review, a summary of what stands in the threads. A text that is none
+ * of these waits for an answer.
+ */
+const NOTHING_TO_ANSWER = [
+  /^Codex Review: Didn.t find any major issues/,
+  /^<!-- codex-pull-request-review-summary -->/,
+  /^✅ Bugbot reviewed your changes and found no new issues/,
+  /^<!-- BUGBOT_REVIEW_STALE -->/,
+  /^## PR Summary\s*<!-- CURSOR_SUMMARY -->/,
+  /^### 🟢 Approval recommended/,
+];
+const BOT_MARK = /^<!-- (?:codex-review-receipt:v\d+|BUGBOT_REVIEW|ccr-overview-v\d+) -->\s*/;
+const asksNothing = (n: Note) => !n.human && NOTHING_TO_ANSWER.some(text => text.test(n.body.trim().replace(BOT_MARK, '')));
+
+/**
  * What still waits for an answer: an open thread or a top-level comment of a person or a review bot
  * with something not seen on an earlier watch. What the run itself wrote needs none, but a thread
  * a person opened under the run's own GitHub account does.
@@ -74,7 +90,7 @@ export function waiting(found: Said, seen: Set<string>, me: string, bots: Bot[])
   const reviewer = (n: Note) => n.author !== me && (n.human || bots.some(b => plain(b.login) === plain(n.author)));
   return {
     threads: found.threads.filter(t => t.comments.some((c, i) => !seen.has(c.id) && (i === 0 || c.author !== me))),
-    notes: found.notes.filter(n => n.body.trim() && !seen.has(n.id) && reviewer(n)),
+    notes: found.notes.filter(n => n.body.trim() && !seen.has(n.id) && reviewer(n) && !asksNothing(n)),
   };
 }
 

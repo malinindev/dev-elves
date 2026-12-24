@@ -98,18 +98,26 @@ export const openFindings = (journal: Journal) => ({
 });
 const anyFinding = (journal: Journal) => openFindings(journal).scenarios.length + openFindings(journal).requirements.length > 0;
 /**
- * The pull requests that stay drafts, for something of theirs is known not to work: a scenario, a
- * unit left undone, the project's checks, a requirement (on the top one, which has all the code),
- * and at the end of the run red CI, unless the author has just seen it red on the base branch too.
+ * The pull requests that stay drafts, each with why: a scenario that fails, or whose failure nobody
+ * could check again, a unit left undone, the project's checks, a requirement (on the top one, which
+ * has all the code), and at the end of the run red CI, unless the author has just seen it red on
+ * the base branch too.
  */
-export function drafts(journal: Journal, atTheEnd = false): number[] {
+export function draftReasons(journal: Journal, atTheEnd = false): { at: number; why: string }[] {
   const { requirements } = openFindings(journal);
+  const held: Partial<Record<Scenario['status'], string>> = { fail: 'does not work', unproven: 'failed, and nobody could check it again', pending: 'has a recording that could not be run on the finished code' };
   return journal.prs.slice(0, journal.publish_count).flatMap((pr, at) => {
-    const scenario = journal.scenarios.some(s => ['fail', 'unproven', 'pending'].includes(s.status) && prOfScenario(journal, s) === at);
-    const red = atTheEnd && journal.red.some(r => r.at === at);
-    return scenario || red || pr.checks_open || pr.units.some(u => u.left) || (requirements.length > 0 && at === journal.publish_count - 1) ? [at] : [];
+    const why = [
+      ...journal.scenarios.filter(s => prOfScenario(journal, s) === at).flatMap(s => (held[s.status] ? [`QA scenario ${s.id} (${s.device}) ${held[s.status]}`] : [])),
+      ...(at === journal.publish_count - 1 ? requirements.map(r => `requirement ${r.id} is not met`) : []),
+      ...pr.units.filter(u => u.left).map(u => `unit ${u.id} was not finished`),
+      ...(pr.checks_open ? ["the project's checks fail"] : []),
+      ...(atTheEnd ? journal.red.filter(r => r.at === at).map(r => `CI is red: ${r.name}`) : []),
+    ];
+    return why.length ? [{ at, why: why.join('; ') }] : [];
   });
 }
+export const drafts = (journal: Journal, atTheEnd = false): number[] => draftReasons(journal, atTheEnd).map(d => d.at);
 
 /** The loop whose turn it is, or '': one at a time, the lowest pull request first. */
 export function activeLoop(journal: Journal): string {
@@ -632,6 +640,7 @@ export function leftovers(journal: Journal): Leave[] {
     ...(journal.unreviewed.length ? [`Pushed for red CI after the bots' last review, so no bot looked at it: ${journal.unreviewed.join(' ')}`] : []),
     ...(published && !journal.stopped && !journal.requirements_checked ? ['The requirements check (Codex) did not report, so no requirement was checked against the code.'] : []),
   ].map(whole).concat(
+    published ? draftReasons(journal, true).map(({ at, why }) => ({ scope: scopeOf(journal, at), text: `This pull request is left a draft: ${why}.` })) : [],
     journal.prs.flatMap((pr, at) => (pr.checks_open ? [{ scope: scopeOf(journal, at), text: pr.checks_open }] : [])),
     journal.scenarios.filter(s => said[s.status]).map(s => ({ scope: scopeOf(journal, prOfScenario(journal, s)), text: `QA: scenario ${s.id} (${s.device}), “${s.title}”, ${said[s.status]}${s.observed ? `: ${s.observed}` : '.'}` })),
     Object.entries(journal.requirements).filter(([, r]) => met[r.status]).map(([id, r]) => whole(`Requirement ${id} ${met[r.status]}: ${r.evidence}`)),

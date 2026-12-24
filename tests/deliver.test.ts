@@ -201,8 +201,9 @@ describe('a run from the plan to its pull requests', () => {
     expect(w.journal()).toMatchObject({ outcome: 'published', prs: [{ failed_checks: 5 }] });
     w.script('settle');
     expect(w.pulls()[0]?.draft).toBe(true);
-    expect(w.remarks()[0]).toStartWith("whole change: The project's checks still fail: ");
-    const log = /The last log: (\S+)/.exec(w.remarks()[0] ?? '')?.[1] ?? '';
+    expect(w.remarks()[0]).toBe("whole change: This pull request is left a draft: the project's checks fail.");
+    expect(w.remarks()[1]).toStartWith("whole change: The project's checks still fail: ");
+    const log = /The last log: (\S+)/.exec(w.remarks()[1] ?? '')?.[1] ?? '';
     expect(readFileSync(join(w.artifacts, log), 'utf8')).toContain('broken on purpose');
   }, 60_000);
 
@@ -414,6 +415,18 @@ describe("what QA's steps report", () => {
     expect(validate({ ran: false, problem: 'app-failed', reason: 'port taken' })).toMatchObject({ status: 'blocked', observed: 'app-failed: port taken' });
     expect(validate({ ran: true, problem: '', reason: '' })).toMatchObject({ status: 'pass', test: 'tests/AE1.spec.ts' });
   }, 30_000);
+  test('a recording that fails on an app that has just started runs again, and its second run stands', () => {
+    const server = `node -e "require('http').createServer((q, r) => r.end('up')).listen(process.env.PORT)"`;
+    const w = world({ a: ['U1'] }, { qa_start_command: server }, [scenario('AE1'), scenario('AE2')]);
+    fakePlaywright(w.bin);
+    const qa = (name: string) => join(w.artifacts, 'qa', name);
+    mkdirSync(qa('tests'), { recursive: true });
+    for (const [id, body] of [['AE1', 'COLD'], ['AE2', 'FAIL']]) writeFileSync(qa(`tests/${id}.spec.ts`), String(body));
+    writeJson(qa('results.json'), [result('AE1', 'pass'), result('AE2', 'pass')]);
+    expect(w.script('replay', { scenarios: 'AE1@desktop,AE2@desktop' })).toEqual({ error: '', passed: ['AE1@desktop'], failed: [{ key: 'AE2@desktop', error: 'Expected "36.67"' }] });
+    expect(readFileSync(qa('replay.md'), 'utf8')).toContain('- AE1 (desktop): passes, on its second run; the first: Expected "36.67"\n- AE2 (desktop): FAILS: Expected "36.67"');
+    expect(existsSync(qa('AE1.png'))).toBe(false);
+  }, 60_000);
   test('the last replay films what proves a criterion and what is known to fail, and judges only what it was asked for', () => {
     const server = `node -e "require('http').createServer((q, r) => r.end('up')).listen(process.env.PORT)"`;
     const w = world({ a: ['U1'] }, { qa_start_command: server }, [scenario('AE1'), scenario('AE2'), scenario('AE3', false)]);
@@ -515,6 +528,26 @@ describe('after a push', () => {
     w.github(([pr]) => Object.assign(pr as Pull, { threads: [thread('t1', [by('reviewer', 'n1', 'A leak', 'Bot'), by('runner', 'n4', 'Kept')]), thread('t2', [by('runner', 'n2', 'A note of the person'), by('ann', 'n5', 'Still wrong')])] }));
     expect(w.watch().found.comments).toBe(1);
   }, 30_000);
+  test("a known bot's clean verdict, stale review or summary asks for nothing; its findings and unknown texts do", () => {
+    const nothing = [
+      "<!-- codex-review-receipt:v1 -->\nCodex Review: Didn't find any major issues. Nice work!",
+      '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{}} -->',
+      '<!-- BUGBOT_REVIEW -->\n✅ Bugbot reviewed your changes and found no new issues!',
+      '<!-- BUGBOT_REVIEW -->\n<!-- BUGBOT_REVIEW_STALE -->\nStale Bugbot comment from a previous run.',
+      '## PR Summary\n\n<!-- CURSOR_SUMMARY -->\n**Medium Risk**',
+      '<!-- ccr-overview-v2 -->\n### 🟢 Approval recommended\n\nThere are no active review issues.',
+    ];
+    const work = [
+      '<!-- codex-review-receipt:v1 -->\n### 💡 Codex Review\n\nHere are some automated review suggestions',
+      'Codex usage limits have been reached for code reviews.',
+      '<!-- BUGBOT_REVIEW -->\nCursor Bugbot has reviewed your changes and found 1 potential issue.',
+      '<!-- ccr-overview-v2 -->\n### 🟡 Changes recommended',
+    ];
+    const w = published({ comments: [...[...nothing, ...work].map((body, i) => by('reviewer', `c${i}`, body, 'Bot')), by('ann', 'c99', "Codex Review: Didn't find any major issues, but I did")] }, { review_bots: 'reviewer[bot]: true {number}' });
+    const { found, text } = w.watch();
+    expect(found).toMatchObject({ comments: work.length + 1, remarks: [] });
+    expect(text).not.toContain('found no new issues');
+  }, 30_000);
   test('a bot nobody asks any more is still heard: its late comment counts as left unanswered', () => {
     const w = published({ comments: [by('reviewer', 'c1', 'One more bug', 'Bot')] }, { review_bots: 'reviewer[bot]: true {number}' });
     writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), pushes: 4 });
@@ -608,7 +641,7 @@ describe('a pull request on GitHub', () => {
       w.record(w.pick(), { author: done() });
       return w.journal().step?.note ?? 'published';
     };
-    expect(w.pick().task).toContain(', as a draft, for something of it is known not to work');
+    expect(w.pick().task).toContain(', as a draft (QA scenario AE1 (desktop) does not work)');
     expect(say()).toContain('feature/pdf-7-a has no open pull request.');
     w.publish();
     w.github(prs => prs.forEach(pr => (pr.title = pr.title.replace('[PDF-7] ', ''))));
