@@ -5,11 +5,9 @@ description: |
   what is ready to use, the contradictions of the specification, each settled once with Codex,
   the pull requests with their branches, and the QA scenarios with their devices and data. A
   feature with no specification whose product behaviour is still open goes back to Specification
-  instead. Then revmux's "fix until clean" loop over the plan: a review round by
-  Opus and Codex, and the planner's own session, forked, fixes its critical and major findings,
-  until a round is clean, revmux's rules end the loop, or five rounds. No person approves the
-  plan: what the loop leaves open becomes an open remark. Writes the execution data the author and
-  QA read.
+  instead. Then the same session has the plan reviewed by revmux ("fix until clean", three rounds at
+  most, Opus and Codex). No person approves the plan: the serious findings it does not answer go to
+  the author of the code. Writes the execution data the author and QA read.
 
 provider: claude
 
@@ -36,91 +34,63 @@ nodes:
       properties:
         status: { type: string, enum: [planned, needs-spec, blocked] }
         reason: { type: string }
-      required: [status, reason]
+        sign_in: { type: string }
+      required: [status, reason, sign_in]
 
-  # revmux's "fix until clean" loop over the plan document. A round is a script step (a review
-  # takes longer than an agent step may wait); the fix is the planner's session, forked, so it
-  # knows the code it planned against without reading it again.
-  - id: review
-    display: { label: "Plan review loop (revmux)" }
+  - id: sign-in
+    display: { label: "Sign in again" }
     depends_on: [plan]
+    when: "$plan.output.sign_in != ''"
+    wait:
+      attention: $plan.output.sign_in
+      form: select
+      options:
+        - { id: continue, label: Signed in, does: Goes on from the same place. }
+
+  # The planner's own session asks for the review and answers it: it knows the code it planned
+  # against. The loop is there for a login that expires meanwhile.
+  - id: review
+    display: { label: "Plan review (revmux)" }
+    depends_on: [plan, sign-in]
+    trigger_rule: none_failed_min_one_success
     when: "$plan.output.status == 'planned'"
     loop_group:
-      max_iterations: 5
-      until_bash: 'd=$revised.output.done; [ "$d" = true ]'
+      max_iterations: 10
+      until_bash: 'd=$reviewed.output.done; [ "$d" = true ]'
       nodes:
-        - id: round
-          display: { label: "Review round (revmux)" }
-          script: revmux
-          runtime: bun
-          # A round ends itself within an hour.
-          timeout: 4200000
-          with:
-            task: plan
-            profile: ew-plan
-            base: $INPUTS.base
-            scope: "Review the technical plan in context/doc.md for this repository. The code it plans to change is in this checkout."
-            goal: "Judge what the plan leaves out and what goes beyond the task by what the plan was written from. That is context/specification.md when it is there: it was settled after the task, so where the two differ it holds, and what it leaves out or puts out of scope is no omission. Without it, that is the task as it was given, context/request.md. A change marked in the plan as made at planning, with its reason, is no omission either. Answer two questions: does this plan do what the task and the requirements ask, and does it break anything that works today? Find what would make it fail: wrong assumptions about the code, missing units, wrong order, untestable verification, and contradictions with the requirements in the same document. What the document puts out of scope (its scope boundaries, non-goals or out-of-scope list) is binding: a finding that asks for it is no finding, unless the planner put it there and without it the plan does not do what was asked, or without it the change breaks what works today. So are the settled contradictions in context/decisions.md, when it is there. A proposal that goes beyond the task (one more limit, measurement, safeguard or case nobody asked for) is minor, however useful. Report a code-level detail the build's checks and review will catch as minor."
-            request: $INPUTS.task
-            context_files: request.md,specification.md,doc.md,qa/decisions.md
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              complete: { type: boolean }
-              clean: { type: boolean }
-              blocking: { type: number }
-              minor: { type: number }
-              report: { type: string }
-              list: { type: string }
-            required: [complete, clean, blocking, minor, report, list]
-
-        - id: decide
-          display: { label: "Go on or stop" }
-          depends_on: [round]
-          script: review-decide
-          runtime: bun
-          with:
-            reviewed: $round.output
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              fix: { type: boolean }
-              done: { type: boolean }
-            required: [fix, done]
-
-        - id: revise
-          display: { label: "Fix the plan" }
-          depends_on: [decide]
-          when: "$decide.output.fix == 'true'"
+        - id: ask-review
+          display: { label: "Review the plan until clean" }
           context: { resume: plan }
-          command: revise
+          command: review
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-architect', opus]
           effort: high
+          plugins: [revmux@engineering-workflows]
+          skills: [revmux:revmux]
+          # A round of the review may take this long without a word.
+          idle_timeout: 2700000
+          retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
           with:
-            findings: $round.output.report
-            previous: $LOOP_PREV.round.output.list
+            task_name: plan
+            signed_in: "$plan.output.sign_in $LOOP_PREV.ask-review.output.sign_in"
           output_format:
             type: object
             additionalProperties: false
             properties:
-              status: { type: string, enum: [fixed, stop, failed] }
+              sign_in: { type: string }
+              fixed: { type: array, items: { type: string } }
               summary: { type: string }
-              remarks: { type: array, items: { type: string } }
-            required: [status, summary, remarks]
+            required: [sign_in, fixed, summary]
 
-        - id: revised
-          display: { label: "Did the fix hold?" }
-          depends_on: [decide, revise]
-          # Runs every round, so the loop's end condition always has its answer: when the round
-          # ended the loop there was no fix, and it only says so.
+        - id: reviewed
+          display: { label: "What the review left" }
+          depends_on: [ask-review]
+          # Also after a review that failed, so the loop's end condition always has its answer.
           trigger_rule: all_done
-          script: review-fixed
+          script: reviewed
           runtime: bun
           with:
-            ended: $decide.output.done
+            said: { from: $ask-review.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false
@@ -128,25 +98,22 @@ nodes:
               done: { type: boolean }
             required: [done]
 
-  # A step that failed inside the review loop fails the loop: the plan goes on as it is, with
-  # what the loop had not settled as open remarks.
-  - id: review-ended
-    display: { label: "Plan review: did it stop on a failed step?" }
+        - id: sign-in-review
+          display: { label: "Sign in again" }
+          depends_on: [reviewed]
+          when: "$reviewed.output.done == 'false'"
+          wait:
+            attention: $ask-review.output.sign_in
+            form: select
+            options:
+              - { id: continue, label: Signed in, does: Goes on from the same place. }
+
+  # A review that failed fails its loop: the plan goes on as it is, and the pull request says so.
+  - id: extract
+    display: { label: "Execution data" }
     depends_on: [review]
     when: "$plan.output.status == 'planned'"
     trigger_rule: all_done
-    script: review-ended
-    runtime: bun
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        failed: { type: boolean }
-      required: [failed]
-
-  - id: extract
-    display: { label: "Execution data" }
-    depends_on: [review-ended]
     command: extract
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
@@ -186,7 +153,16 @@ nodes:
                     name: { type: string }
                     content: { type: string }
                   required: [name, content]
-            required: [id, criterion, main, title, devices, units, steps, files]
+              to_make:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    name: { type: string }
+                    how: { type: string }
+                  required: [name, how]
+            required: [id, criterion, main, title, devices, units, steps, files, to_make]
         slices:
           type: array
           items:
@@ -204,7 +180,7 @@ nodes:
 
   - id: result
     display: { label: "Result" }
-    depends_on: [plan, review-ended, extract]
+    depends_on: [plan, extract]
     trigger_rule: none_failed_min_one_success
     script: result
     runtime: bun

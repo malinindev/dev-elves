@@ -9,7 +9,7 @@ import { remarks } from '../../.shared/remarks.ts';
 const journal = exists() ? read() : null;
 const prs = published().map(pr => pr.url);
 const open = remarks().length;
-// Read from the node-outcome listing: a failed report still leaves a result.
+// Read from the node-outcome listing: a failed step before this one still leaves a result.
 const unsynced = (latestOutput('settle')?.failed ?? []) as string[];
 const status = journal?.outcome === 'published' ? (open ? 'pr-with-remarks' : 'pr-ready') : journal?.outcome || 'failed';
 emit({
@@ -18,5 +18,5 @@ emit({
   remarks: open,
   reason: prs.length && status.startsWith('pr-') ? '' : journal?.reason || 'The run ended before its pull requests were published.',
   // The person reads the remarks in the pull requests: one they could not be written into is named.
-  summary: [String(latestOutput('report')?.summary ?? ''), unsynced.length ? `The open remarks could not be written into ${unsynced.join('; ')}. They are in remarks.md.` : ''].filter(Boolean).join('\n\n'),
+  summary: [String(latestOutput('settle')?.summary ?? ''), unsynced.length ? `The open remarks could not be written into ${unsynced.join('; ')}. They are in remarks.md.` : ''].filter(Boolean).join('\n\n'),
 });

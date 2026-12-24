@@ -261,16 +261,16 @@ describe('the MCP servers a run needs', () => {
     const waited = async (planned: string[] | undefined, givenUp: string[] = []) => {
       if (planned) writeJson(join(dir, 'artifacts', PLANNED_MCP), planned);
       const from = Date.now();
-      const down = await awaitPlanned(givenUp);
-      return { down, long: Date.now() - from > 500 };
+      const { down, refused } = await awaitPlanned(givenUp);
+      return { down, refused, long: Date.now() - from > 500 };
     };
     process.chdir(dir);
     Object.assign(process.env, { ARTIFACTS_DIR: join(dir, 'artifacts'), CLAUDE_CONFIG_DIR: join(dir, 'claude'), PATH: `${join(dir, 'bin')}:${process.env.PATH}`, EW_MCP_WAIT_MS: '700', EW_POLL_MS: '100' });
     try {
       // A run planned by an earlier version names none.
-      expect(await waited(undefined)).toEqual({ down: [], long: false });
-      expect(await waited(['docs', 'playwright'])).toEqual({ down: [], long: false });
-      expect(await waited(['docs', 'figma'])).toEqual({ down: ['figma'], long: true });
+      expect(await waited(undefined)).toEqual({ down: [], refused: [], long: false });
+      expect(await waited(['docs', 'playwright'])).toEqual({ down: [], refused: [], long: false });
+      expect(await waited(['docs', 'figma'])).toEqual({ down: ['figma'], refused: [], long: true });
       // Its bridge goes on trying in the steps.
       expect(file().figma?.command).toBe(process.execPath);
       expect((await waited(['docs', 'figma'], ['figma'])).down).toEqual(['figma']);
@@ -285,9 +285,10 @@ describe('the MCP servers a run needs', () => {
       expect((await waited(['notion'])).down).toEqual([]);
       expect(file().notion?.url).toBe(`http://127.0.0.1:${refusing}`);
       writeFileSync(join(dir, 'listing'), 'notion: http://x (HTTP) - ! Needs authentication\n');
-      expect((await waited(['notion'])).down).toEqual(['notion']);
+      // Only a person can sign in to it again.
+      expect(await waited(['notion'])).toMatchObject({ down: [], refused: ['notion'] });
       expect(file().notion).toBeUndefined();
-      expect(await waited(['nowhere'])).toEqual({ down: ['nowhere'], long: false });
+      expect(await waited(['nowhere'])).toEqual({ down: ['nowhere'], refused: [], long: false });
     } finally {
       process.chdir(cwd);
       process.env = env;

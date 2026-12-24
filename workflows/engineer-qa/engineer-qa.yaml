@@ -1,26 +1,21 @@
 name: engineer-qa
 description: |
-  Building block of Engineering; not for a standalone run. Blind QA: starts the project's app
-  (qa_start_command), or the apps of qa_apps the change touches, and has an agent with browser
-  tools only (Playwright's test MCP server, no file, shell or code access) check the acceptance
-  scenarios frozen when the plan was extracted. What the tester does is recorded as Playwright
-  code: each scenario becomes a test in the run's artifacts, which the pipeline replays
-  without a model: all of them once on the finished code, which records the videos, and later those
-  a change may have broken. qa_login_test signs in once, without a model,
-  and every page and test starts from that saved session, so no secret reaches the tester; it
-  adds only the files of qa_fixtures and those the scenarios name. When it could carry
-  out no scenario, the environment failed, not the change. Up to three testers work at once, one
-  per line of qa_users, each session on a group of three checks; the pipeline takes an answer
-  only with what the tester saw and its test, or a block it can prove from the tool's own error,
-  and gives any other check to a new session once. A scenario gets 15 minutes. Testers work in
-  waves of up to an hour; between them the apps start again, once for all, and the wave's passes
-  replay on them. A round cut off by a crash goes on with what it recorded.
+  Building block of Engineering; not for a standalone run. Blind QA: gets the project's app
+  (qa_start_command), or the apps of qa_apps the change touches, running, and has agents with a
+  browser and nothing else check the acceptance scenarios frozen when the plan was extracted. A
+  tester's answer is the result: a scenario that fails is not tried again. On the way the testers
+  look at the windows they pass, and they record the plan's main scenarios for the pull request.
+  qa_login_test signs in once, without a model, so no secret reaches a tester; it adds only the
+  files of qa_fixtures and those made for the scenarios. Up to three testers work at once, one per
+  line of qa_users, each session on up to three scenarios, 15 minutes each. A block counts only when
+  the tester's own tool proves it, and gets one more session. When no scenario could be carried out,
+  the environment failed, not the change. A round cut off by a crash goes on with what it has.
 
 provider: claude
 
 inputs:
   base: { required: true, description: The commit the change starts from. }
-  checks: { required: true, description: "What to check, comma-separated: `<scenario ID>@<device>`. Results and recordings of other checks stay." }
+  checks: { required: true, description: "What to check, comma-separated: `<scenario ID>@<device>`. Results of other checks stay." }
 
 returns: finish
 
@@ -35,7 +30,6 @@ nodes:
       command: $INPUTS.qa_start_command
       ready_path: $INPUTS.qa_ready_path
       apps: $INPUTS.qa_apps
-      devices: $INPUTS.qa_devices
       login_test: $INPUTS.qa_login_test
       users: $INPUTS.qa_users
       fixtures: $INPUTS.qa_fixtures
@@ -52,19 +46,17 @@ nodes:
         fixtures: { type: string }
         decisions: { type: string }
         lanes: { type: number }
-        problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment] }
+        problem: { type: string, enum: ["", not-configured, no-scenarios, tool-missing, app-failed, environment, sign-in] }
         error: { type: string }
       required: [apps, login, users, fixtures, decisions, lanes, problem, error]
 
-  # The checks go out in small groups, a tester per group in a session of its own, to as many
-  # lanes as qa_users has lines of accounts (one for a guest); the lanes' testers work at once.
-  # The pack takes a result only when it is one and puts the rest back, with why, for another try.
+  # The checks go out one by one, in turn, to as many lanes as qa_users has lines of accounts (one
+  # for a guest); the lanes' testers work at once, up to three checks in a session.
   - id: testers
     display: { label: "Blind QA" }
     depends_on: [start]
     when: "$start.output.apps != ''"
     loop_group:
-      # Groups of three over at most three lanes, each check tried up to twice.
       max_iterations: 200
       fresh_context: true
       until_bash: 'f=$lane-record.output.finished; [ "$f" = true ]'
@@ -73,9 +65,8 @@ nodes:
           display: { label: "Next groups" }
           script: lane-pick
           runtime: bun
-          # Takes a group the last loop left in hand, and may start the apps again: a stopped one, or
-          # all of them to replay the passing tests on fresh data (up to 25 minutes, then the tests).
-          timeout: 5400000
+          # Takes a group a cut-off run left in hand, and may start a stopped app again.
+          timeout: 2400000
           with:
             lanes: $start.output.lanes
           output_format:
@@ -99,40 +90,12 @@ nodes:
           command: qa
           with: { lane: "1", work: $lane-pick.output.work1 }
           model: &tester-model ['@ew-qa', sonnet]
-          # Small groups end the long session the tester gave up in; high effort keeps it on each
-          # step until the scenario has a result.
           effort: high
           settingSources: []
+          # The browser alone; qa-tool-guard says which of its tools a tester has.
           allowed_tools: []
-          # What would fake the app's state or read its code, and recording outside the tests.
-          denied_tools: &tester-denied
-          - mcp__playwright__browser_run_code_unsafe
-          - mcp__playwright__browser_evaluate
-          - mcp__playwright__browser_drop
-          - mcp__playwright__browser_route
-          - mcp__playwright__browser_unroute
-          - mcp__playwright__browser_network_state_set
-          - mcp__playwright__browser_set_storage_state
-          - mcp__playwright__browser_cookie_set
-          - mcp__playwright__browser_cookie_delete
-          - mcp__playwright__browser_cookie_clear
-          - mcp__playwright__browser_localstorage_set
-          - mcp__playwright__browser_localstorage_delete
-          - mcp__playwright__browser_localstorage_clear
-          - mcp__playwright__browser_sessionstorage_set
-          - mcp__playwright__browser_sessionstorage_delete
-          - mcp__playwright__browser_sessionstorage_clear
-          - mcp__playwright__browser_annotate
-          - mcp__playwright__browser_start_recording
-          - mcp__playwright__browser_stop_recording
-          - mcp__playwright__browser_start_video
-          - mcp__playwright__browser_stop_video
-          - mcp__playwright__planner_setup_page
-          - mcp__playwright__planner_save_plan
-          - mcp__playwright__planner_submit_plan
-          - mcp__playwright__test_debug
           mcp: { path: .ew-qa-mcp-1.json, optional: true }
-          # Archon holds it while a tool call is open; qa-tool-guard ends a call after 5 minutes.
+          # Archon holds it while a tool call is open; qa-tool-guard ends a call after a minute.
           idle_timeout: 600000
           # A body step that fails ends the loop, every lane with it: two more tries first.
           retry: &tester-retry { max_attempts: 2, on_error: all, delay_ms: 30000 }
@@ -150,10 +113,11 @@ nodes:
                     device: { type: string, enum: [desktop, mobile] }
                     status: { type: string, enum: [pass, fail, blocked] }
                     observed: { type: string }
-                    test: { type: string }
+                    done_before: { type: string }
+                    looks: { type: array, items: { type: string } }
                     blocked_by: { type: string, enum: ["", tool, setup, no-second-user, no-such-file] }
                     evidence: { type: string }
-                  required: [id, device, status, observed, test, blocked_by, evidence]
+                  required: [id, device, status, observed, done_before, looks, blocked_by, evidence]
               summary: { type: string }
             required: [results, summary]
 
@@ -168,7 +132,6 @@ nodes:
           effort: high
           settingSources: []
           allowed_tools: []
-          denied_tools: *tester-denied
           mcp: { path: .ew-qa-mcp-2.json, optional: true }
           idle_timeout: 600000
           retry: *tester-retry
@@ -185,7 +148,6 @@ nodes:
           effort: high
           settingSources: []
           allowed_tools: []
-          denied_tools: *tester-denied
           mcp: { path: .ew-qa-mcp-3.json, optional: true }
           idle_timeout: 600000
           retry: *tester-retry
@@ -197,9 +159,8 @@ nodes:
           trigger_rule: all_done
           script: lane-record
           runtime: bun
-          # The apps start again here, a stopped one or all to replay the passing tests on fresh data:
-          # the seed takes up to 5 minutes, each app up to 5 more, then the tests run.
-          timeout: 5400000
+          # Cuts the videos, and may start the apps again: the seed takes up to 5 minutes, each app up to 5 more.
+          timeout: 2400000
           with:
             lanes: $start.output.lanes
           output_format:

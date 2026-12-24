@@ -3,9 +3,9 @@
 // posted on the bottom pull request when the run has them. Loop groups are left out: their steps
 // are counted. Tokens are what the agents' providers report: input (cache reads included) and
 // output. A step whose provider reports no cost or tokens (Codex) shows that, never a guess. A second
-// table has the review rounds, from revmux's own files: Archon sees none of what they use, and
-// those of the pull requests run in the background, in no step at all. A run that goes on from
-// earlier ones names what each of those took. The steps after this one (the result and the
+// table has the review rounds, from revmux's own files: Archon sees none of what they use, and their
+// time is inside the steps that asked for them. A run that goes on from earlier ones names what each
+// of those took. The steps after this one (the result and the
 // completion hook) take seconds and are not in it.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -119,7 +119,7 @@ export function reviewsTable(tasks: string): string {
     return rounds.length ? [`| ${task} | ${rounds.length} | ${minutes(total('duration_ms'))} | ${count(total('tokens'))} |`] : [];
   });
   if (!lines.length) return '';
-  return ['### Review rounds (revmux)', '', '| Review | Rounds | Time | Tokens |', '| --- | --- | --- | --- |', ...lines, '', 'Not in the total above: revmux reports tokens without a cost. The reviews of the pull requests ran in the background, beside the steps.', ''].join('\n');
+  return ['### Review rounds (revmux)', '', '| Review | Rounds | Time | Tokens |', '| --- | --- | --- | --- |', ...lines, '', 'The time is part of the steps above; the tokens are not: revmux reports them itself, without a cost.', ''].join('\n');
 }
 
 if (import.meta.main) {

@@ -1,47 +1,19 @@
-// Chooses the next step (.shared/flow.ts holds the rules) and gets the checkout ready for it: takes
-// a finished background review, starts the next one, makes the branch of a pull request that
-// starts, waits for the MCP servers the plan needs, and writes down the step before it runs. A step
-// the run was cut off in is given again.
+// Chooses the next step (.shared/flow.ts holds the rules) and gets the checkout ready for it: makes
+// the branch of a pull request that starts, waits for the MCP servers the plan needs, starts QA's
+// app while the last pull request is reviewed, and writes down the step before it runs. A step the
+// run was cut off in is given again.
 import { emit, input } from 'archon:script';
-import { answer, applyReview, type Leave, lookFirst, needsLook, nextStep, reviewToStart } from '../../.shared/flow.ts';
+import { answer, lookFirst, needsLook, nextStep } from '../../.shared/flow.ts';
 import { cleanUp, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
 import { awaitPlanned } from '../../.shared/mcp.ts';
+import { appendProgress } from '../../.shared/progress.ts';
+import { hasReport } from '../../.shared/pull-requests.ts';
+import { startAhead } from '../../.shared/qa-ahead.ts';
 import { addRemarks } from '../../.shared/remarks.ts';
-import { reviewState, startReview, stopReview } from '../../.shared/review-job.ts';
-import { roundGoal } from '../../.shared/review-loop.ts';
-import { reviewRequest, situation, stepText } from '../../.shared/step-text.ts';
+import { situation, stepText } from '../../.shared/step-text.ts';
 
-const AUTHOR = ['unit', 'fix-checks', 'advice', 'fix-review', 'fix-validation', 'publish', 'fix-delivery'];
-const leave = (left: Leave[]) => {
-  for (const { scope, text } of left) addRemarks(scope, [text]);
-};
-
-/** Takes the background review when it is over or died without a result. */
-function collectReview(journal: Journal) {
-  const { job } = journal;
-  if (!job) return;
-  const found = reviewState(job);
-  if (found.state === 'running') return;
-  if (found.state === 'lost') stopReview(job);
-  leave(applyReview(journal, found.state === 'over' ? found.reviewed : null));
-}
-
-function startDueReview(journal: Journal) {
-  const key = reviewToStart(journal);
-  const loop = journal.loops[key];
-  if (!loop) return;
-  const { commit, scope, goal } = reviewRequest(journal, key, commitOf);
-  Object.assign(loop, { scope, goal });
-  try {
-    journal.job = startReview({ task: key, profile: loop.profile, base: journal.base, scope, goal: roundGoal(loop), context_files: ['doc.md', 'qa/decisions.md'] }, commit);
-  } catch (error) {
-    // A review that cannot start is one that died: tried again, then left as a remark.
-    console.error(error instanceof Error ? error.message : String(error));
-    journal.job = { key, dir: '', pid: 0, started: Date.now(), outdated: false };
-    leave(applyReview(journal, null));
-  }
-}
+const AUTHOR = ['unit', 'review', 'fix-validation', 'publish', 'fix-delivery'];
 
 /** The checkout an author's step starts from: clean, on its pull request's branch or the top one. */
 function prepare(journal: Journal, step: Step) {
@@ -60,41 +32,44 @@ function prepare(journal: Journal, step: Step) {
 
 const journal = read();
 if (journal.step?.kind === 'ask' && input('answered')) {
-  leave(answer(journal, input('answered') === 'continue', Date.now()));
-  if (journal.stopped && journal.job) {
-    stopReview(journal.job);
-    journal.job = null;
-  }
+  for (const { scope, text } of answer(journal, input('answered') === 'continue', Date.now())) addRemarks(scope, [text]);
 }
-collectReview(journal);
 // A step still written down was given to a step of Archon that never recorded its result.
-const interrupted = Boolean(journal.step) && journal.number > journal.applied;
+const interrupted = Boolean(journal.step) && journal.step?.kind !== 'ask' && journal.number > journal.applied;
 let step = nextStep(journal, Date.now());
 if (needsLook(journal, step)) step = lookFirst(step);
-const author = AUTHOR.includes(step.kind);
-if (author) {
+if (AUTHOR.includes(step.kind)) {
   prepare(journal, step);
-  const down = await awaitPlanned(journal.mcp_down);
+  const { down, refused } = await awaitPlanned(journal.mcp_down);
   journal.mcp_down = [...new Set([...journal.mcp_down, ...down])];
   if (down.length) console.error(`Warning, not an error: the plan needs these MCP servers, and they do not answer: ${down.join(', ')}. The author goes on and tries them again.`);
+  if (refused.length) step = { kind: 'ask', attempt: 1, consulted: false, note: `The plan needs these MCP servers, and their sign-in has expired: ${refused.join(', ')}. Sign in on the machine of this run: \`claude\`, then \`/mcp\`.`, stuck: step };
 }
-// After all that may fail: a review that runs is always written down.
-startDueReview(journal);
-if (step.stuck) step.stuck.before ??= refsOf(branchesOf(journal));
+const author = AUTHOR.includes(step.kind);
+if (step.kind === 'consult' && step.stuck) step.stuck.before ??= refsOf(branchesOf(journal));
 journal.step = step;
 journal.number += 1;
 write(journal);
-const settings = { title_language: input('title_language'), task_key: input('task_key') };
+appendProgress(journal);
+if (step.kind === 'review' && step.pr === journal.prs.length - 1 && journal.scenarios.length) {
+  startAhead({ apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: journal.base, login: input('qa_login_test'), users: input('qa_users') });
+}
+const settings = {
+  title_language: input('title_language'), task_key: input('task_key'), after_fix: input('commit_checks'),
+  before_review: input('final_checks').trim() || input('commit_checks'), advisory: input('advisory_checks'),
+};
 const judge = step.kind === 'validate' && (step.requirements === null || (step.requirements ?? []).length > 0);
 emit({
   number: journal.number,
   kind: author ? 'author' : step.kind,
-  step: [step.kind, step.unit ?? step.key ?? ''].filter(Boolean).join(' '),
+  step: [step.kind, step.unit ?? (step.kind === 'review' ? journal.prs[step.pr ?? 0]?.name : '') ?? ''].filter(Boolean).join(' '),
   task: author ? stepText(journal, step, interrupted, settings) : step.kind === 'consult' ? situation(journal, step, settings) : '',
-  prs: step.kind === 'check' ? JSON.stringify(step.prs ?? []) : '[]',
   scenarios: (step.scenarios ?? []).join(','),
   qa: step.kind === 'validate' && (step.scenarios ?? []).length > 0,
   judge,
   requirements: judge && step.requirements ? step.requirements.map(id => `- ${id}, not met before the fix: ${journal.requirements[id]?.evidence ?? 'no evidence was given'}`).join('\n') : '',
+  // Beside the wait for CI, or at the end of a run that never came to it.
+  report: step.kind === 'watch' || (step.kind === 'finish' && !hasReport()),
+  question: step.kind !== 'ask' ? '' : step.stuck ? `${step.note}\n\nThe run waits here and goes on from the same place once this is done.` : 'This task has run for 48 hours and is not finished. Go on? Its branches and journal stay as they are until you answer.',
   base: journal.base,
 });

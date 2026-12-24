@@ -127,7 +127,7 @@ describe('hooks', () => {
     expect(result.output).toEqual({ status: 'failed' });
   });
 
-  test('a run the preflight refused takes the hook from its untouched checkout', () => {
+  test('a run whose start failed takes the hook from its untouched checkout', () => {
     const { dir } = repo();
     const out = join(dir, 'event.json');
     const refused = { ...inputs('.archon/hooks/hook.sh', '', 'finish'), event: 'on_workflow_completed' };

@@ -1,48 +1,43 @@
 import { describe, expect, test } from 'bun:test';
-import { answer, applyAuthor, applyChecks, applyDecision, applyReplay, applyReview, applyValidation, applyWatch, unitLeft, type AuthorResult, drafts, type Facts, goOn, leftovers, LIMITS, lookFirst, needsLook, nextStep, reviewToStart } from '../workflows/.shared/flow.ts';
+import { answer, applyAuthor, applyDecision, applyValidation, applyWatch, type AuthorResult, drafts, type Facts, goOn, leftovers, LIMITS, lookFirst, needsLook, nextStep, type ReviewEnd } from '../workflows/.shared/flow.ts';
 import type { Journal, Step } from '../workflows/.shared/journal.ts';
 import { keyOf } from '../workflows/.shared/journal.ts';
-import type { Reviewed } from '../workflows/.shared/review-loop.ts';
 
 const HOUR = 3_600_000;
 function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string, string[]][] = [['AE1', ['U1']], ['AE2', ['U3']]]): Journal {
   return {
     base: 'base', started: 0, deadline: 48 * HOUR, stage: 'build',
-    prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false, files: [] })), status: 'building' as const, failed_checks: 0, checks_open: '', advised: false, app_started: false })),
-    review_rounds: LIMITS.reviewRounds, loops: {}, todo: [], step: null, advice: null, number: 0, applied: 0, job: null,
-    scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, units: of, status: 'pending' as const, observed: '', test: '' })),
-    requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, replayed: false, stale: [], pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
-    red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unpushed: [], unreviewed: [],
+    prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false })), status: 'building' as const, reviewed: '', review: '' })),
+    todo: [], step: null, number: 0, applied: 0,
+    scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, main: true, units: of, status: 'pending' as const, observed: '' })),
+    looks: [], requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
+    red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unreviewed: [],
     stopped: false, new_author: false, mcp_down: [], publish_count: units.length, outcome: '', reason: '',
   };
 }
-const said = (over: Partial<AuthorResult> = {}): AuthorResult => ({ status: 'done', summary: 'did it', stop: false, prose_only: false, widened: false, unconfirmed: [], not_ours: [], rerun: false, remarks: [], ...over });
-const facts = (over: Partial<Facts> = {}): Facts => ({ problem: '', touched: [], moved: over.touched ?? [], files: ['a.ts'], top: 'top', ...over });
-const round = (blocking = 0): Reviewed => ({ complete: true, clean: blocking === 0, blocking, minor: 0, report: 'r.md', list: '' });
+const said = (over: Partial<AuthorResult> = {}): AuthorResult => ({ status: 'done', summary: 'did it', sign_in: '', fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [], ...over });
+const CLEAN: ReviewEnd = { rounds: 1, problem: '', failures: 0, findings: [] };
+const facts = (over: Partial<Facts> = {}): Facts => ({ problem: '', moved: false, files: ['a.ts'], tips: ['t1', 't2', 't3', 't4', 't5', 't6'], review: CLEAN, ...over });
 
 type World = {
   author: (step: Step, j: Journal) => [AuthorResult | null, Facts];
-  checks: (step: Step, j: Journal) => boolean;
-  /** Whether advisory_checks have something to say, in their one run. */
-  advice: () => boolean;
-  review: (key: string, j: Journal) => Reviewed | null;
   decision: (step: Step) => 'continue' | 'stop' | null;
   qa: (key: string, j: Journal) => 'pass' | 'fail' | 'blocked';
+  /** What the tester sees wrong with a window on the way through a scenario. */
+  looks: (key: string, j: Journal) => string[];
+  /** Why the test accounts could not sign in, or ''. */
+  signIn: () => string;
   requirement: (id: string, j: Journal) => 'met' | 'not-met' | 'unclear' | null;
-  /** null: the recording could not run. */
-  replay: (key: string) => boolean | null;
   /** Red checks: `name`, or `name@place in the stack`. */
-  watch: (j: Journal) => { red: string[]; comments: number; unsure?: string[] };
+  watch: (j: Journal) => { red: string[]; comments: number; unsure?: string[]; sign_in?: string };
   goOn: boolean;
-  /** Whether the run is stopped in this step and goes on in a new one, without the review under way. */
+  /** Whether the run is stopped in this step and goes on in a new one. */
   newRun: () => boolean;
-  /** Steps the author takes while a background review runs. */
-  reviewSteps: number;
   hoursPerStep: number;
 };
 const calm: World = {
-  author: step => [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'], touched: step.kind === 'fix-review' || step.kind === 'fix-checks' ? [step.pr ?? 0] : step.kind.startsWith('fix') ? [0] : [] })],
-  checks: () => true, advice: () => false, review: () => round(), decision: () => 'continue', qa: () => 'pass', requirement: () => 'met', replay: () => true, watch: () => ({ red: [], comments: 0 }), goOn: true, newRun: () => false, reviewSteps: 1, hoursPerStep: 0,
+  author: step => [said(), facts({ files: step.kind === 'publish' ? [] : ['a.ts'], moved: step.kind === 'fix-delivery' })],
+  decision: () => 'continue', qa: () => 'pass', looks: () => [], signIn: () => '', requirement: () => 'met', watch: () => ({ red: [], comments: 0 }), goOn: true, newRun: () => false, hoursPerStep: 0,
 };
 /** Drives the rules as pick and record do, and returns the steps taken. */
 function drive(j: Journal, over: Partial<World> = {}, most = 400) {
@@ -51,118 +46,108 @@ function drive(j: Journal, over: Partial<World> = {}, most = 400) {
   const steps: Step[] = [];
   const remarks: string[] = [];
   let now = 0;
-  let reviewing = 0;
-  const collect = () => {
-    if (j.job && reviewing <= 0) remarks.push(...applyReview(j, world.review(j.job.key, j)).map(l => l.text));
-  };
-  const start = () => {
-    const key = reviewToStart(j);
-    if (key) {
-      j.job = { key, dir: '', pid: 0, started: now, outdated: false };
-      reviewing = world.reviewSteps;
-      log.push(`review ${key}`);
-    }
-  };
   while (steps.length < most) {
     now += world.hoursPerStep * HOUR;
-    reviewing -= 1;
-    collect();
     let step = nextStep(j, now);
-    start();
     if (needsLook(j, step)) step = lookFirst(step);
     j.step = step;
     steps.push(step);
-    log.push([step.kind, step.unit ?? step.key ?? step.scenarios?.join('+') ?? step.prs?.map(p => `pr-${p + 1}`).join('+') ?? ''].join(' ').trim());
+    log.push([step.kind, step.kind === 'review' ? `pr-${(step.pr ?? 0) + 1}` : (step.unit ?? step.scenarios?.join('+') ?? '')].join(' ').trim());
     if (step.kind === 'finish') return { log, steps, j, remarks };
     if (world.newRun()) {
-      j.job = null;
       goOn(j, now);
       log.push('new run');
       continue;
     }
     if (step.kind === 'ask') answer(j, world.goOn, now);
-    else if (step.kind === 'wait-review') {
-      reviewing = 0;
-      j.step = null;
-    } else if (step.kind === 'check') {
-      // As check.ts: it stops at the first pull request the author has to look at.
-      const results = [];
-      for (const pr of step.prs ?? []) {
-        const passed = world.checks(step, j);
-        results.push({ pr, passed, app_started: true, log: 'x/check.log', advised: false, advice: '' });
-        if (!passed && !j.prs[pr]?.checks_open) break;
-      }
-      if (results.every(r => r.passed || j.prs[r.pr]?.checks_open)) {
-        for (const r of results.filter(r => r.passed && !j.prs[r.pr]?.advised)) {
-          Object.assign(r, { advised: true, advice: world.advice() ? 'x/advice.log' : '' });
-          if (r.advice) break;
-        }
-      }
-      applyChecks(j, step, results);
-    }
     else if (step.kind === 'consult') {
       const decision = world.decision(step);
-      const { undo } = applyDecision(j, step, decision && { decision, guidance: 'g', spec_amendment: '' });
-      if (undo && step.stuck?.kind === 'unit') unitLeft(j, step.stuck, world.author(step.stuck, j)[1]);
+      remarks.push(...applyDecision(j, step, decision && { decision, guidance: 'g', spec_amendment: '' }).remarks.map(l => l.text));
     } else if (step.kind === 'validate') {
       const ids = step.requirements === null ? ['R1', 'R2'] : (step.requirements ?? []);
       const items = ids.flatMap(id => { const status = world.requirement(id, j); return status ? [{ id, status, evidence: 'e' }] : []; });
-      applyValidation(j, step, {
-        qa: { problem: '', results: (step.scenarios ?? []).map(key => { const status = world.qa(key, j); return { id: key.split('@')[0] ?? '', device: 'desktop', status, observed: 'o', test: status === 'pass' ? `${key}.ts` : '' }; }) },
-        requirements: ids.length ? { items, unrequested: [], deviations: [] } : null,
-      });
-    } else if (step.kind === 'replay') {
-      const ran = (step.scenarios ?? []).map(key => ({ key, passed: world.replay(key) }));
-      applyReplay(j, step, { error: ran.some(r => r.passed === null) ? 'the apps did not start' : '', passed: ran.filter(r => r.passed).map(r => r.key), failed: ran.filter(r => r.passed === false).map(({ key }) => ({ key, error: 'x' })) });
-    }
-    else if (step.kind === 'watch') { const { red, comments, unsure = [] } = world.watch(j); applyWatch(j, { red: red.map(each => { const [name = '', at = 0] = each.split('@'); return { name, pr: Number(at) + 100, at: Number(at), url: 'u' }; }), comments, unsure, remarks: [] }); } else remarks.push(...applyAuthor(j, step, ...world.author(step, j)).remarks.map(l => l.text));
+      const sign_in = world.signIn();
+      const results = sign_in ? [] : (step.scenarios ?? []).map(key => ({ id: key.split('@')[0] ?? '', device: 'desktop', status: world.qa(key, j), observed: 'o', looks: world.looks(key, j) }));
+      applyValidation(j, step, { qa: step.scenarios?.length ? { problem: '', sign_in, results } : null, requirements: ids.length ? { items, unrequested: [], deviations: [] } : null });
+    } else if (step.kind === 'watch') {
+      const { red, comments, unsure = [], sign_in = '' } = world.watch(j);
+      applyWatch(j, step, { red: red.map(each => { const [name = '', at = 0] = each.split('@'); return { name, pr: Number(at) + 100, at: Number(at), url: 'u' }; }), comments, unsure, remarks: [], sign_in });
+    } else remarks.push(...applyAuthor(j, step, ...world.author(step, j)).remarks.map(l => l.text));
   }
   throw new Error(`No end after ${most} steps:\n${log.slice(-40).join('\n')}`);
 }
 const count = (log: string[], start: string) => log.filter(line => line.startsWith(start)).length;
 
 describe('the order of a run', () => {
-  test('a clean run builds upwards, reviews beside the writing, checks once and publishes once', () => {
-    const { log, j } = drive(journal());
-    expect(log).toEqual([
-      'unit U1', 'unit U2', 'check pr-1', 'review pr-1', 'unit U3', 'check pr-2', 'review pr-2', 'wait-review',
-      'validate AE1@desktop+AE2@desktop', 'replay AE1@desktop+AE2@desktop', 'publish', 'watch', 'finish',
-    ]);
+  test('a clean run builds and reviews one pull request after another, checks once and publishes once', () => {
+    const { log, j, remarks } = drive(journal());
+    expect(log).toEqual(['unit U1', 'unit U2', 'review pr-1', 'unit U3', 'review pr-2', 'validate AE1@desktop+AE2@desktop', 'publish', 'watch', 'finish']);
     expect(j.outcome).toBe('published');
+    expect(j.prs.map(pr => pr.review)).toEqual(['clean after 1 round', 'clean after 1 round']);
+    expect([...remarks, ...leftovers(j)]).toEqual([]);
+  });
+  test('work on a pull request that changes the one below does not have that one reviewed again', () => {
+    const { log, j } = drive(journal([['U1'], ['U2']], []), { author: step => [said(), facts({ tips: step.pr ? ['t1-changed', 't2'] : ['t1', ''] })] });
+    expect(log.filter(l => l.startsWith('review'))).toEqual(['review pr-1', 'review pr-2']);
+    // Its last review is the one that read the change.
+    expect(j.prs[0]?.reviewed).toBe('t1-changed');
+  });
+});
+
+describe('the code review', () => {
+  const findings = [{ id: 'a', gating: true, line: '[major] wrong' }, { id: 'b', gating: false, line: '[minor] name' }];
+  const reviewed = (review: Partial<ReviewEnd>, over: Partial<AuthorResult> = {}) =>
+    drive(journal([['U1']], []), { author: step => [said(step.kind === 'review' ? over : {}), facts({ review: { ...CLEAN, ...review } })] });
+
+  test('what its last round found and the author did not fix is an open remark', () => {
+    const { j, remarks } = reviewed({ rounds: 5, findings }, { fixed: ['b'] });
+    expect(remarks).toEqual(['[major] wrong']);
+    expect(j.prs[0]?.review).toBe('stopped after 5 rounds with 1 serious finding open');
+  });
+  test('a round that failed once is run again', () => {
+    let tries = 0;
+    const { steps, j } = drive(journal([['U1']], []), { author: step => [said(), facts({ review: step.kind === 'review' && tries++ === 0 ? { ...CLEAN, problem: 'the round ended without a report', failures: 1 } : CLEAN })] });
+    expect(steps.filter(s => s.kind === 'review').map(s => s.attempt)).toEqual([1, 2]);
+    expect(j.prs[0]?.review).toBe('clean after 1 round');
+  });
+  test('a review that fails twice ends, whatever its author calls that, and the run goes on and says so', () => {
+    for (const status of ['done', 'failed', 'stuck'] as const) {
+      const { log, j, remarks } = reviewed({ rounds: 2, problem: '1 of 2 reviewers reported', failures: 2 }, { status });
+      expect(count(log, 'review')).toBe(1);
+      expect(remarks).toEqual(['The code review (revmux) did not complete, so this code went on without a clean review: 1 of 2 reviewers reported']);
+      expect(j).toMatchObject({ outcome: 'published', prs: [{ review: 'did not complete after 2 rounds' }] });
+    }
+  });
+  test('an author who never gets a review done is not asked for a decision about it', () => {
+    const { log, remarks } = drive(journal([['U1']], []), { author: step => [step.kind === 'review' ? null : said(), facts()] });
+    expect([count(log, 'review'), count(log, 'consult')]).toEqual([LIMITS.attempts, 0]);
+    expect(remarks[0]).toContain('did not complete');
+  });
+});
+
+describe('a login that expired', () => {
+  test('stops the step until a person has signed in, and the same step goes on', () => {
+    let asked = false;
+    const { log, steps } = drive(journal([['U1']], []), { author: step => [said(step.kind === 'review' && !asked ? ((asked = true), { sign_in: 'Codex: codex login' }) : {}), facts()] });
+    expect(log.slice(0, 4)).toEqual(['unit U1', 'review pr-1', 'ask', 'review pr-1']);
+    expect(steps[2]?.note).toBe('Codex: codex login');
+    expect(steps[3]).toMatchObject({ attempt: 1, note: expect.stringContaining('Codex: codex login') });
+  });
+  test('of the test accounts stops QA, and what Codex judged beside it stays', () => {
+    let expired = true;
+    const { steps, j } = drive(journal(), { signIn: () => (expired ? ((expired = false), 'no sign-in') : '') });
+    expect(steps.filter(s => s.kind === 'validate').map(s => s.requirements)).toEqual([null, []]);
+    expect(j.scenarios.map(s => s.status)).toEqual(['pass', 'pass']);
     expect(leftovers(j)).toEqual([]);
   });
-  test('findings are fixed after the unit under way, checked, and reviewed again', () => {
-    let rounds = 0;
-    const { log } = drive(journal([['U1'], ['U2', 'U3']]), { review: key => round(key === 'pr-1' && rounds++ === 0 ? 2 : 0) });
-    expect(log.slice(0, 8)).toEqual(['unit U1', 'check pr-1', 'review pr-1', 'unit U2', 'fix-review pr-1', 'check pr-1', 'review pr-1', 'unit U3']);
-  });
-  test('one review runs at a time, the lowest pull request first', () => {
-    const { log } = drive(journal([['U1'], ['U2'], ['U3']]), { reviewSteps: 50 });
-    expect(log.filter(l => l.startsWith('review') || l === 'wait-review')).toEqual(['review pr-1', 'wait-review', 'review pr-2', 'wait-review', 'review pr-3', 'wait-review']);
+  test('of GitHub stops the wait for CI', () => {
+    let expired = true;
+    const { log } = drive(journal([['U1']], []), { watch: () => ({ red: [], comments: 0, sign_in: expired ? ((expired = false), 'gh auth login') : '' }) });
+    expect(log.slice(-5)).toEqual(['publish', 'watch', 'ask', 'watch', 'finish']);
   });
 });
 
 describe('limits', () => {
-  test('a review loop ends at eight rounds with the findings as a remark, and the run goes on', () => {
-    const { log, j } = drive(journal([['U1']]), { review: () => round(1) });
-    expect(count(log, 'review pr-1')).toBe(8);
-    expect(j.loops['pr-1']?.outcome).toContain('the cap');
-    expect(j.outcome).toBe('published');
-  });
-  test('checks that keep failing get five fixes, one decision, one more fix, then stay a remark', () => {
-    const { log, j } = drive(journal([['U1']], []), { checks: () => false });
-    expect(log.filter(l => l.startsWith('fix-checks')).length).toBe(LIMITS.checks);
-    expect(count(log, 'consult')).toBe(1);
-    expect(leftovers(j).map(l => l.text).join()).toContain('still fail after 6 runs');
-    expect(drafts(j)).toEqual([0]);
-    expect(j.outcome).toBe('published');
-  });
-  test('checks the author finds nothing to change for get an independent decision, then stay a remark', () => {
-    const { log, j } = drive(journal([['U1']], []), { checks: () => false, author: () => [said(), facts()] });
-    expect(log.slice(0, 5)).toEqual(['unit U1', 'check pr-1', 'fix-checks', 'consult', 'fix-checks']);
-    expect(count(log, 'check')).toBe(2);
-    expect(drafts(j)).toEqual([0]);
-  });
   test('QA bugs get three rounds of fixes, an independent look before the third, then a draft', () => {
     const { log, steps, j } = drive(journal(), { qa: key => (key.startsWith('AE2') ? 'fail' : 'pass') });
     expect(count(log, 'fix-validation')).toBe(LIMITS.fixRounds);
@@ -172,21 +157,16 @@ describe('limits', () => {
     expect(drafts(j)).toEqual([1]);
     expect(leftovers(j).map(l => l.text).join()).toContain('AE2');
   });
-  test('each round of fixes gets one review loop over all its fixes', () => {
-    let failed = false;
-    const { log } = drive(journal(), { qa: key => (key.startsWith('AE1') && !failed ? ((failed = true), 'fail') : 'pass') });
-    expect(log.filter(l => l.includes('fixes-'))).toEqual(['review fixes-1']);
-  });
   test('three pushes answer everything, three more red CI alone, then CI stays red in the report', () => {
-    const { log, steps, j } = drive(journal([['U1']], []), { watch: () => ({ red: ['e2e'], comments: 2 }) });
-    expect(count(log, 'publish')).toBe(LIMITS.pushes + LIMITS.ciPushes);
+    const { steps, j } = drive(journal([['U1']], []), { watch: () => ({ red: ['e2e'], comments: 2 }) });
+    expect(j.pushes).toBe(LIMITS.pushes + LIMITS.ciPushes);
     expect(steps.filter(s => s.kind === 'fix-delivery').map(s => s.only_ci)).toEqual([false, false, true, true, true]);
     expect(j.unreviewed.length).toBe(3);
     expect(leftovers(j)[0]?.text).toContain('CI is still red: e2e');
   });
   test('comments after the third push go to the report', () => {
-    const { log, j } = drive(journal([['U1']], []), { watch: () => ({ red: [], comments: 1 }) });
-    expect(count(log, 'publish')).toBe(3);
+    const { j } = drive(journal([['U1']], []), { watch: () => ({ red: [], comments: 1 }) });
+    expect(j.pushes).toBe(3);
     expect(leftovers(j).map(l => l.text).join()).toContain('1 review comments were left unanswered');
   });
   test('a check that is red on the base branch too is not fixed twice', () => {
@@ -194,68 +174,8 @@ describe('limits', () => {
     expect(count(log, 'fix-delivery')).toBe(1);
     expect(leftovers(j).map(l => l.text).join()).toContain('fail on the base branch too');
   });
-});
-
-describe('what a verdict holds for', () => {
-  test('a fix below has the finished top checked too, for it holds all the code', () => {
-    let rounds = 0;
-    const { steps } = drive(journal([['U1'], ['U2']], []), { reviewSteps: 5, review: key => round(key === 'pr-1' && rounds++ === 0 ? 1 : 0) });
-    const fixed = steps.findIndex(s => s.kind === 'fix-review');
-    expect(steps.slice(fixed + 1, fixed + 3).map(s => [s.kind, s.prs])).toEqual([['check', [0]], ['check', [1]]]);
-  });
-  test('a pull request changed from above after its review ended is reviewed again', () => {
-    const { log } = drive(journal([['U1'], ['U2', 'U3']], []), { author: step => [said(), facts({ touched: step.unit === 'U3' ? [0, 1] : [] })] });
-    expect(count(log, 'review pr-1')).toBe(2);
-    expect(count(log, 'check pr-1')).toBe(2);
-  });
-  test('a pull request changed while its review runs is reviewed again', () => {
-    const { log } = drive(journal([['U1'], ['U2', 'U3']], []), { reviewSteps: 3, author: step => [said(), facts({ touched: step.unit === 'U2' ? [0, 1] : [] })] });
-    expect(count(log, 'review pr-1')).toBe(2);
-  });
-  test('a pull request changed after a round with findings is reviewed again, though the findings change nothing more', () => {
-    let rounds = 0;
-    const { log, j, remarks } = drive(journal([['U1'], ['U2', 'U3']], []), {
-      reviewSteps: 2, review: key => round(key === 'pr-1' && rounds++ === 0 ? 1 : 0),
-      author: step => [said(), facts({ touched: step.unit === 'U2' ? [0, 1] : [] })],
-    });
-    expect(log.slice(log.indexOf('fix-review pr-1'))).toContain('review pr-1');
-    expect(j.loops['pr-1']).toMatchObject({ round: 2, outcome: 'clean after 2 rounds', outdated: false });
-    expect(remarks).toEqual([]);
-  });
-  test('a review that did not complete says nothing when the changed code is reviewed again', () => {
-    let rounds = 0;
-    const { j, remarks } = drive(journal([['U1'], ['U2', 'U3']], []), {
-      reviewSteps: 3, review: key => ({ ...round(), complete: key !== 'pr-1' || rounds++ > 0 }),
-      author: step => [said(), facts({ touched: step.unit === 'U2' ? [0, 1] : [] })],
-    });
-    expect(j.loops['pr-1']?.outcome).toContain('clean after');
-    expect(remarks).toEqual([]);
-  });
-  test('what a unit given up had changed below it is checked and reviewed again', () => {
-    const { log } = drive(journal([['U1'], ['U2', 'U3']], []), { decision: () => 'stop', author: step => (step.unit === 'U2' ? [said({ status: 'stuck' }), facts({ touched: [0, 1] })] : [said(), facts()]) });
-    expect([count(log, 'check pr-1'), count(log, 'review pr-1')]).toEqual([2, 2]);
-  });
-  test('an app that started is started again on code that changed', () => {
-    const { steps, j } = drive(journal([['U1']], []), { checks: () => false, decision: () => 'stop' });
-    expect(steps.map(s => s.kind)).toContain('fix-checks');
-    expect(j.prs[0]?.app_started).toBe(true);
-    applyAuthor(Object.assign(j, { stage: 'publish', red: [{ name: 'e2e', pr: 100, at: 0, url: 'u' }], todo: [{ kind: 'fix-delivery', only_ci: false }] }), { kind: 'fix-delivery', attempt: 1, consulted: false, note: '' }, said(), facts({ touched: [0] }));
-    expect(j.prs[0]?.app_started).toBe(false);
-  });
-  test('a review that dies is started once more, then left as a remark', () => {
-    let deaths = 1;
-    expect(drive(journal([['U1']], []), { review: () => (deaths-- > 0 ? null : round()) }).j.loops['pr-1']?.outcome).toBe('clean after 1 rounds');
-    const { log, j } = drive(journal([['U1']], []), { review: () => null });
-    expect(count(log, 'review pr-1')).toBe(2);
-    expect(j.loops['pr-1']?.outcome).toContain('could not complete');
-  });
-  test('a requirement without a verdict is told as not shown, and starts no fix', () => {
-    const { log, j } = drive(journal([['U1']], []), { requirement: id => (id === 'R1' ? 'met' : null) });
-    expect(count(log, 'fix-validation')).toBe(0);
-    expect(leftovers(j).map(l => l.text)).toEqual(['Requirement R2 could not be shown met: The requirements check gave no verdict on it.']);
-  });
   test('a check known to fail on the base branch is looked at anew after each push', () => {
-    const { log, j } = drive(journal([['U1']], []), { watch: at => ({ red: ['flaky'], comments: at.pushes === 1 ? 1 : 0 }), author: step => [said(step.kind === 'fix-delivery' ? { not_ours: [{ name: 'flaky', pr: 100 }] } : {}), facts({ touched: step.kind === 'fix-delivery' ? [0] : [] })] });
+    const { log, j } = drive(journal([['U1']], []), { watch: at => ({ red: ['flaky'], comments: at.pushes === 1 ? 1 : 0 }), author: step => [said(step.kind === 'fix-delivery' ? { not_ours: [{ name: 'flaky', pr: 100 }] } : {}), facts({ moved: step.kind === 'fix-delivery' })] });
     expect(count(log, 'fix-delivery')).toBe(LIMITS.pushes + LIMITS.ciPushes - 1);
     expect(drafts(j, true)).toEqual([0]);
     expect(leftovers(j).map(l => l.text).join()).toContain('nobody compared this one');
@@ -284,38 +204,33 @@ describe('publication', () => {
     const { log } = drive(journal([['U1']], []), { watch: () => ({ red: ['e2e'], comments: 0 }), author: step => [said({ rerun: step.kind === 'fix-delivery' }), facts()] });
     expect(count(log, 'watch')).toBe(LIMITS.reruns + 1);
   });
-  test('a fix of the commits alone, such as their messages, is checked and pushed too', () => {
-    const { log } = drive(journal([['U1'], ['U2']], []), { watch: at => ({ red: at.pushes === 1 ? ['commitlint'] : [], comments: 0 }), author: step => [said(), facts({ moved: step.kind === 'fix-delivery' ? [0, 1] : [], files: step.kind === 'unit' ? ['a.ts'] : [] })] });
-    expect(log.slice(-6)).toEqual(['watch', 'fix-delivery', 'check pr-1+pr-2', 'publish', 'watch', 'finish']);
+  test('after a fix for CI or a bot only the scenarios it may have touched are checked, beside CI', () => {
+    const fixing = (affected: string[], files = ['a.ts']) => drive(journal(), { watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: 0 }), author: step => [said({ affected }), facts({ moved: step.kind === 'fix-delivery', files: step.kind === 'publish' ? [] : files })] }).log;
+    expect(fixing(['AE2']).slice(-4)).toEqual(['fix-delivery', 'validate AE2@desktop', 'watch', 'finish']);
+    expect(fixing([]).slice(-3)).toEqual(['fix-delivery', 'watch', 'finish']);
+    // Commits rewritten, such as their messages, change nothing a user sees.
+    expect(fixing(['AE2'], []).slice(-3)).toEqual(['fix-delivery', 'watch', 'finish']);
   });
-  test('commits rewritten below the code a fix changed are checked too, those above it are not', () => {
-    const { log } = drive(journal([['U1'], ['U2'], ['U3'], ['U4']], []), { watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: 0 }), author: step => [said(), facts(step.kind === 'fix-delivery' ? { touched: [1], moved: [0, 1, 2, 3] } : {})] });
-    expect(log).toContain('check pr-1+pr-2+pr-4');
+  test('what a push hook had fixed is checked where it may have touched something', () => {
+    const { log } = drive(journal(), { author: step => [said({ affected: ['AE1'] }), facts({ files: ['a.ts'], moved: step.kind === 'publish' })] });
+    expect(log.slice(-4)).toEqual(['publish', 'validate AE1@desktop', 'watch', 'finish']);
+  });
+  test('a bug QA finds while publishing gets one fix', () => {
+    const { log, j } = drive(journal(), {
+      watch: at => ({ red: at.pushes === 1 ? ['e2e'] : [], comments: 0 }), qa: (key, at) => (key.startsWith('AE1') && at.stage === 'publish' ? 'fail' : 'pass'),
+      author: step => [said({ affected: step.kind === 'fix-delivery' ? ['AE1'] : [] }), facts({ moved: step.kind === 'fix-delivery', files: step.kind === 'publish' ? [] : ['a.ts'] })],
+    });
+    expect(log.slice(log.indexOf('fix-delivery'))).toEqual(['fix-delivery', 'validate AE1@desktop', 'fix-validation', 'validate AE1@desktop', 'watch', 'finish']);
+    expect(drafts(j)).toEqual([0]);
   });
   test('a later push that was refused leaves no draft to be made ready', () => {
-    const { j } = drive(Object.assign(journal([['U1']], []), { open: 1 }), { watch: () => ({ red: ['e2e'], comments: 0 }), decision: () => 'stop', author: (step, at) => (step.kind === 'publish' && at.pushes > 0 ? [said({ status: 'stuck' }), facts({ problem: 'uncommitted changes' })] : [said(), facts({ touched: step.kind === 'fix-delivery' ? [0] : [] })]) });
+    const { j } = drive(Object.assign(journal([['U1']], []), { open: 1, stage: 'publish', pushes: 1, todo: [{ kind: 'publish' }] }), { decision: () => 'stop', author: () => [said({ status: 'stuck' }), facts({ problem: 'uncommitted changes' })] });
     expect(j).toMatchObject({ outcome: 'published', pushes: 1, open: 0 });
   });
   test('a check that fails on the base branch excuses only the pull request it was compared on', () => {
     const { j } = drive(journal([['U1'], ['U2']], []), { watch: () => ({ red: ['e2e@0', 'e2e@1'], comments: 0 }), author: step => [said(step.kind === 'fix-delivery' ? { not_ours: [{ name: 'e2e', pr: 100 }] } : {}), facts()] });
     expect(drafts(j, true)).toEqual([1]);
     expect(leftovers(j).map(l => l.text).join()).toContain('These checks fail on the base branch too, so they are not this change\'s: e2e on #100.');
-  });
-  test('a recording that failed on the finished code, and that no tester could check again, keeps a draft', () => {
-    let replays = 0;
-    const { j } = drive(journal(), { replay: key => !key.startsWith('AE1') || replays++ > 0, qa: (key, at) => (at.replayed && key.startsWith('AE1') ? 'blocked' : 'pass') });
-    expect(j.scenarios[0]).toMatchObject({ status: 'unproven', observed: expect.stringContaining('Its recording failed on the finished code: x') });
-    expect(drafts(j)).toEqual([0]);
-    expect(leftovers(j).map(l => l.text)).toContain('This pull request is left a draft: QA scenario AE1 (desktop) failed, and nobody could check it again.');
-  });
-  test('recordings that could not run on the finished code are checked by a tester, and until then are no pass', () => {
-    let replays = 0;
-    const { log, j } = drive(journal(), { replay: () => (replays++ > 0 ? true : null) });
-    expect(count(log, 'validate')).toBe(2);
-    expect(j.scenarios.every(s => s.status === 'pass')).toBe(true);
-    replays = 0;
-    const down = drive(journal(), { replay: () => null, qa: (_, at) => (at.replayed ? 'blocked' : 'pass') });
-    expect(down.j.scenarios.map(s => s.status)).toEqual(down.j.scenarios.map(() => 'blocked'));
   });
   test('comments of a push nobody answers any more add up', () => {
     const { j } = drive(journal([['U1']], []), { watch: at => ({ red: at.pushes < 5 ? ['e2e'] : [], comments: at.pushes >= LIMITS.pushes ? 2 : 0 }) });
@@ -357,8 +272,27 @@ describe('an author who is stuck', () => {
 });
 
 describe('validation', () => {
+  test('after a fix QA checks what failed and what the fix may have touched, nothing else', () => {
+    let failed = false;
+    const j = journal([['U1']], [['AE1', ['U1']], ['AE2', ['U1']], ['AE3', ['U1']]]);
+    const { steps } = drive(j, { qa: key => (key.startsWith('AE1') && !failed ? ((failed = true), 'fail') : 'pass'), author: step => [said({ affected: step.kind === 'fix-validation' ? ['AE3'] : [] }), facts({ files: step.kind === 'publish' ? [] : ['a.ts'] })] });
+    expect(steps.filter(s => s.kind === 'validate').map(s => s.scenarios)).toEqual([['AE1@desktop', 'AE2@desktop', 'AE3@desktop'], ['AE1@desktop', 'AE3@desktop']]);
+  });
+  test('a window that looks wrong is fixed when this change broke it, and is a remark when it was so before', () => {
+    const run = (over: Partial<AuthorResult>) => drive(journal(), {
+      looks: (key, at) => (key.startsWith('AE1') && !at.fix_rounds ? ['The dialog has no background.'] : []),
+      author: step => [said(step.kind === 'fix-validation' ? over : {}), facts({ files: step.kind === 'publish' || over.older ? [] : ['a.ts'] })],
+    });
+    const fixed = run({});
+    expect(fixed.steps.filter(s => s.kind === 'validate').map(s => s.scenarios)).toEqual([['AE1@desktop', 'AE2@desktop'], ['AE1@desktop']]);
+    expect(leftovers(fixed.j)).toEqual([]);
+    const older = run({ older: [{ id: 'L1', why: 'the same on the base commit' }] });
+    expect(count(older.log, 'validate')).toBe(1);
+    expect(leftovers(older.j).map(l => l.text)).toEqual(['QA saw in scenario AE1@desktop: The dialog has no background. It was so before this change: the same on the base commit']);
+    expect(drafts(older.j)).toEqual([]);
+  });
   test('a bug the author cannot reproduce changes nothing and is told as not confirmed', () => {
-    const { log, j } = drive(journal(), { qa: key => (key.startsWith('AE1') ? 'fail' : 'pass'), author: step => [said(step.kind === 'fix-validation' ? { unconfirmed: [{ id: 'AE1', why: 'works' }] } : {}), facts()] });
+    const { log, j } = drive(journal(), { qa: key => (key.startsWith('AE1') ? 'fail' : 'pass'), author: step => [said(step.kind === 'fix-validation' ? { unconfirmed: [{ id: 'AE1', why: 'works' }] } : {}), facts({ files: step.kind === 'fix-validation' ? [] : ['a.ts'] })] });
     expect(count(log, 'fix-validation')).toBe(1);
     expect(j.scenarios[0]?.status).toBe('unconfirmed');
     expect(drafts(j)).toEqual([]);
@@ -369,91 +303,31 @@ describe('validation', () => {
     expect(count(log, 'fix-validation')).toBe(1);
     expect(j.scenarios[0]?.status).toBe('unproven');
     expect(drafts(j)).toEqual([0]);
+    expect(leftovers(j).map(l => l.text)).toContain('This pull request is left a draft: QA scenario AE1 (desktop) failed, and nobody could check it again.');
   });
-  test('what a push hook had fixed is replayed, and a bug it brought is fixed and pushed again', () => {
-    const { log } = drive(journal(), {
-      author: (step, j) => [said(), facts({ files: step.kind === 'publish' && j.pushes ? [] : ['a.ts'], touched: step.kind.startsWith('fix') ? [0] : [] })],
-      replay: (() => { let runs = 0; return () => ![3, 4].includes(++runs); })(),
-      qa: (key, j) => (key.startsWith('AE1') && j.stage === 'publish' && !j.delivery_bug_fixed ? 'fail' : 'pass'),
-    });
-    expect(log.slice(9)).toEqual(['replay AE1@desktop+AE2@desktop', 'publish', 'replay AE1@desktop+AE2@desktop', 'validate AE1@desktop+AE2@desktop', 'fix-validation', 'check pr-1+pr-2', 'validate AE1@desktop', 'replay AE1@desktop+AE2@desktop', 'publish', 'watch', 'finish']);
-  });
-  test('a recording that fails in the last replay is judged by a tester once', () => {
-    let broken = true;
-    const { log } = drive(journal(), { replay: key => !(key.startsWith('AE1') && broken && !(broken = false)) });
-    expect(log.slice(-5)).toEqual(['replay AE1@desktop+AE2@desktop', 'validate AE1@desktop', 'publish', 'watch', 'finish']);
-  });
-  test('while publishing, only recordings the fix may touch run again, and a bug there gets one fix', () => {
-    const j = journal();
-    let pushed = 0;
-    const { log } = drive(j, {
-      author: (step, at) => {
-        if (step.kind === 'publish') pushed += 1;
-        return [said(), facts({ touched: step.kind.startsWith('fix') ? [0] : [], files: step.kind === 'unit' ? [`${step.unit}.ts`] : step.kind.startsWith('fix') ? ['U1.ts'] : [], top: String(at.number) })];
-      },
-      watch: () => ({ red: pushed === 1 ? ['unit'] : [], comments: 0 }),
-      replay: key => !(key.startsWith('AE1') && pushed === 1),
-      qa: key => (key.startsWith('AE1') && pushed === 1 ? 'fail' : 'pass'),
-    });
-    const after = log.slice(log.indexOf('fix-delivery'));
-    expect(after).toEqual(['fix-delivery', 'check pr-1+pr-2', 'replay AE1@desktop', 'validate AE1@desktop', 'fix-validation', 'check pr-1+pr-2', 'validate AE1@desktop', 'publish', 'watch', 'finish']);
-    expect(drafts(j)).toEqual([0]);
+  test('a requirement without a verdict is told as not shown, and starts no fix', () => {
+    const { log, j } = drive(journal([['U1']], []), { requirement: id => (id === 'R1' ? 'met' : null) });
+    expect(count(log, 'fix-validation')).toBe(0);
+    expect(leftovers(j).map(l => l.text)).toEqual(['Requirement R2 could not be shown met: The requirements check gave no verdict on it.']);
   });
 });
 
 describe('the pause', () => {
   test('it comes only between steps after 48 hours, and "yes" gives as long again', () => {
     const { log, j } = drive(journal(), { hoursPerStep: 10 });
-    expect(count(log, 'ask')).toBeGreaterThan(1);
+    expect(count(log, 'ask')).toBeGreaterThan(0);
     expect(j.outcome).toBe('published');
   });
   test('"no" publishes the pull requests that are ready and says what is not', () => {
-    const { log, j } = drive(journal([['U1'], ['U2'], ['U3', 'U4', 'U5', 'U6']]), { hoursPerStep: 7, goOn: false });
+    const { log, j } = drive(journal([['U1'], ['U2'], ['U3', 'U4', 'U5', 'U6']]), { hoursPerStep: 9, goOn: false });
     expect(log.slice(-3)).toEqual(['ask', 'publish', 'finish']);
     expect(j.publish_count).toBeGreaterThan(0);
     expect(j.publish_count).toBeLessThan(3);
-    expect(drafts(j)).toContain(0);
   });
   test('"no" with nothing ready ends without a publication', () => {
     const { j } = drive(journal([['U1', 'U2', 'U3', 'U4']]), { hoursPerStep: 20, goOn: false });
     expect(j.outcome).toBe('stopped');
   });
-});
-
-test('a fix made on advice is checked as a whole: what it broke in any pull request takes all of it back', () => {
-  const j = journal([['U1'], ['U2']], []);
-  j.step = { kind: 'advice', attempt: 1, consulted: false, note: '', pr: 1, log: 'x/advice.log', prs: [0, 1], before: { b1: '1', b2: '2' } };
-  Object.assign(j.prs[0] as object, { status: 'done', advised: true });
-  Object.assign(j.prs[1] as object, { status: 'checking', advised: true });
-  for (const unit of j.prs.flatMap(pr => pr.units)) unit.done = true;
-  applyAuthor(j, j.step, said(), facts({ touched: [0], moved: [0, 1], files: ['a.ts'] }));
-  const check = nextStep(j, 0);
-  expect(check).toMatchObject({ kind: 'check', prs: [0, 1] });
-  const result = (pr: number, passed: boolean) => ({ pr, passed, app_started: false, log: 'x/check.log', advised: false, advice: '' });
-  const applied = applyChecks(j, check, [result(0, true), result(1, false)]);
-  expect(applied).toMatchObject({ undo: 'all', remarks: [{ scope: 'slice-2' }] });
-  expect(j).toMatchObject({ advice: null, step: null, prs: [{ failed_checks: 0 }, { failed_checks: 0, checks_open: '' }] });
-  // The same failure without such a fix is the pull request's own.
-  expect(applyChecks(j, check, [result(0, true), result(1, false)])).toEqual({ remarks: [] });
-  expect(j.prs[1]?.failed_checks).toBe(1);
-});
-
-test('a pull request that did not pass before the advice fails on its own account, and the fix stays', () => {
-  const result = (pr: number, passed: boolean, advice = '') => ({ pr, passed, app_started: false, log: 'x/check.log', advised: Boolean(advice), advice });
-  for (const [status, checks_open] of [['checking', ''], ['done', 'given up']] as const) {
-    const j = journal([['U1'], ['U2']], []);
-    Object.assign(j.prs[0] as object, { status: 'checking' });
-    Object.assign(j.prs[1] as object, { status, checks_open });
-    for (const unit of j.prs.flatMap(pr => pr.units)) unit.done = true;
-    applyChecks(j, nextStep(j, 0), [result(0, true, 'x/advice.log')]);
-    const advice = nextStep(j, 0);
-    expect(advice).toMatchObject({ kind: 'advice', prs: [0] });
-    applyAuthor(j, advice, said(), facts({ touched: [0], moved: [0, 1], files: ['a.ts'] }));
-    const check = nextStep(j, 0);
-    expect(check).toMatchObject({ kind: 'check', prs: [0, 1] });
-    expect(applyChecks(j, check, [result(0, true), result(1, false)])).toEqual({ remarks: [] });
-    expect(j).toMatchObject({ advice: null, step: { kind: 'fix-checks', pr: 1 }, prs: [{ failed_checks: 0 }, { failed_checks: 1 }] });
-  }
 });
 
 test('whatever the agents answer, a run ends', () => {
@@ -468,12 +342,17 @@ test('whatever the agents answer, a run ends', () => {
     const j = journal(units, Array.from({ length: Math.floor(random() * 6) }, (_, s) => [`AE${s}`, [`U${Math.floor(random() * prs)}0`]]));
     const { steps } = drive(j, {
       author: () => {
-        const touched = units.map((_, at) => at).filter(() => chance(0.4));
-        return [chance(bad * 0.3) ? null : said({ status: chance(bad * 0.4) ? (chance(0.5) ? 'stuck' : 'failed') : 'done', stop: chance(0.1), prose_only: chance(0.1), widened: chance(0.3), rerun: chance(0.5), not_ours: chance(0.1) ? [{ name: 'e2e', pr: 100 }] : [], unconfirmed: chance(0.2) ? [{ id: 'AE0', why: 'w' }, { id: 'R1', why: 'w' }] : [] }), facts({ touched, files: touched.map(at => `${at}.ts`), problem: chance(bad * 0.4) ? 'broken' : '' })];
+        const review = { rounds: 2, problem: chance(bad * 0.4) ? 'no report' : '', failures: chance(0.5) ? 1 : 2, findings: chance(bad) ? [{ id: 'a', gating: chance(0.5), line: 'f' }] : [] };
+        const answered = said({
+          status: chance(bad * 0.4) ? (chance(0.5) ? 'stuck' : 'failed') : 'done', sign_in: chance(bad * 0.1) ? 'Codex' : '', rerun: chance(0.5), affected: chance(0.5) ? ['AE0', 'AE1'] : [],
+          not_ours: chance(0.1) ? [{ name: 'e2e', pr: 100 }] : [], older: chance(0.3) ? [{ id: 'L1', why: 'w' }] : [], unconfirmed: chance(0.2) ? [{ id: 'AE0', why: 'w' }, { id: 'R1', why: 'w' }] : [],
+        });
+        return [chance(bad * 0.3) ? null : answered, facts({ moved: chance(0.4), files: chance(0.6) ? ['a.ts'] : [], problem: chance(bad * 0.4) ? 'broken' : '', review })];
       },
-      checks: () => !chance(bad), advice: () => chance(bad), review: () => (chance(bad * 0.2) ? null : round(chance(bad) ? 1 : 0)), decision: () => (chance(0.1) ? null : chance(0.5) ? 'continue' : 'stop'),
-      qa: () => (chance(bad) ? (chance(0.5) ? 'fail' : 'blocked') : 'pass'), requirement: () => (chance(0.1) ? null : chance(bad) ? 'not-met' : 'met'), replay: () => (chance(0.1) ? null : !chance(bad)), watch: () => ({ red: chance(bad) ? ['e2e'] : [], comments: chance(bad) ? 3 : 0 }),
-      goOn: chance(0.7), reviewSteps: Math.floor(random() * 6), hoursPerStep: random() * 2, newRun: () => chance(0.03),
+      decision: () => (chance(0.1) ? null : chance(0.5) ? 'continue' : 'stop'),
+      qa: () => (chance(bad) ? (chance(0.5) ? 'fail' : 'blocked') : 'pass'), looks: () => (chance(bad * 0.3) ? [`look ${Math.floor(random() * 5)}`] : []), signIn: () => (chance(bad * 0.1) ? 'QA' : ''),
+      requirement: () => (chance(0.1) ? null : chance(bad) ? 'not-met' : 'met'), watch: () => ({ red: chance(bad) ? ['e2e'] : [], comments: chance(bad) ? 3 : 0, sign_in: chance(bad * 0.1) ? 'GitHub' : '' }),
+      goOn: chance(0.7), hoursPerStep: random() * 2, newRun: () => chance(0.03),
     }, 1200);
     longest = Math.max(longest, steps.length);
     expect(['published', 'not-published', 'stopped']).toContain(j.outcome);

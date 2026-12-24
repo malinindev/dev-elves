@@ -1,23 +1,30 @@
-// Walks the QA tester's whole path once before a run starts, without a model, through the tool the
-// tester gets (Playwright's test MCP server behind qa-tool-guard, with its workspace): the apps
-// start and the users sign in, the tester's page opens signed in, a file goes in through a file
-// chooser, a test is written with generator_write_test and replays with Playwright's runner. A
-// break anywhere on that path would leave every scenario unchecked, so it stops the run before
-// it starts instead.
+// Walks the QA tester's whole path once, without a model, through the browser the tester gets
+// (Playwright's MCP server behind qa-tool-guard): the apps start and the users sign in, each user's
+// page opens, a file goes in through a file chooser and by a drop, and a short video is recorded and
+// cut. A break anywhere on that path would leave every scenario of a run unchecked, so
+// /setup-repo walks it once per machine.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { qaUsers, runTests, type Settings, signIn, startApps, stopApp, testerServer, toolErrorsFile, writeTestProject } from './qa-app.ts';
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { laneDir, qaUsers, type Settings, signIn, startApps, stopApp, testerServer } from './qa-app.ts';
 import { resetQaFiles, stageFixtures } from './qa-env.ts';
+import { finishVideos, videoOf } from './qa-video.ts';
 
-const LABEL = 'ew tester check';
 const CALL_MS = 120_000;
-const TEST = 'tests/ew-tester-check.spec.ts';
+/** The scenario the check stands for: a main one, so its browser may record. */
+const CHECK = { id: 'CHECK', device: 'desktop', main: true, lane: 1 };
+/** A page that takes a file by its chooser and by a drop, and says the name of each. */
+const PAGE = `<!doctype html><title>Check</title><input type="file" aria-label="Choose"><div id="zone" style="height:200px;border:1px solid">Drop here</div><p id="said"></p><script>
+const say = (how, files) => { document.querySelector('#said').textContent += how + ' ' + files[0].name + '. '; };
+document.querySelector('input').onchange = event => say('Chosen', event.target.files);
+const zone = document.querySelector('#zone');
+zone.ondragover = event => event.preventDefault();
+zone.ondrop = event => { event.preventDefault(); say('Dropped', event.dataTransfer.files); };
+</script>`;
 
 type Reply = { result?: { content?: { text?: string }[]; isError?: boolean }; error?: { message?: string } };
 
-/** An MCP client of the tester's tool, as Claude Code is: it offers its working folder as the workspace. */
+/** An MCP client of the tester's browser, as Claude Code is. */
 function client(server: ChildProcess) {
   const waiting = new Map<number, (reply: Reply) => void>();
   let buffer = '';
@@ -29,14 +36,13 @@ function client(server: ChildProcess) {
     for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
       const line = buffer.slice(0, end).trim();
       buffer = buffer.slice(end + 1);
-      let message: { id?: number; method?: string } & Reply;
+      let message: { id?: number } & Reply;
       try {
         message = JSON.parse(line);
       } catch {
         continue;
       }
-      if (message.method === 'roots/list') send({ id: message.id, result: { roots: [{ uri: pathToFileURL(process.cwd()).href, name: 'checkout' }] } });
-      else if (message.id !== undefined) waiting.get(message.id)?.(message);
+      if (message.id !== undefined) waiting.get(message.id)?.(message);
     }
   });
   const stopped = new Promise<Reply>(resolve => {
@@ -53,77 +59,67 @@ function client(server: ChildProcess) {
   };
   /** The tool's text, or an error that names the step and what it answered. */
   const tool = async (step: string, name: string, args: object): Promise<string> => {
-    const reply = await request('tools/call', { name, arguments: { intent: LABEL, ...args } });
+    const reply = await request('tools/call', { name, arguments: args });
     const text = (reply.result?.content ?? []).map(part => part.text ?? '').join('\n');
     if (reply.error || reply.result?.isError) throw new Error(`${step} (${name}): ${(reply.error?.message ?? text).trim().slice(0, 800)}`);
     return text;
   };
   const open = async () => {
-    await request('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: {} }, clientInfo: { name: 'engineering-workflows', version: '1' } });
+    await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engineering-workflows', version: '1' } });
     send({ method: 'notifications/initialized' });
   };
   return { open, tool };
 }
 
-/** The test the check writes and replays: the start page, signed in, for each user. */
-function checkTest(second: boolean): string {
-  const users = second ? '{ page, secondPage }' : '{ page }';
-  const visit = (page: string) => `  await ${page}.goto('/');\n  await expect(${page}.locator('body')).toBeAttached();\n`;
-  return `import { test, expect } from 'ew-qa';\n\ntest('${LABEL}', async (${users}) => {\n${visit('page')}${second ? visit('secondPage') : ''}});\n`;
-}
-
 /**
- * What breaks the tester's path, or ''. `fixture` is a file of qa_fixtures to add (the
- * check writes one of its own when there is none), `project` a folder for the check's own QA
- * project, `guard` the path of qa-tool-guard.
+ * Why the tester could not do its work with these settings, or ''. `fixture` is a file of
+ * qa_fixtures, when the project has one; `dir` an empty folder of the check's own.
  */
-export async function testerPathProblem(settings: Settings, playwright: string, fixture: string | undefined, project: string, guard: string): Promise<string> {
+export async function testerPathProblem(settings: Settings, fixture: string | undefined, dir: string, guard: string): Promise<string> {
   const users = qaUsers(settings.users);
   if (typeof users === 'string') return users;
-  let server: ChildProcess | undefined;
+  const servers: ChildProcess[] = [];
+  const page = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(PAGE, { headers: { 'content-type': 'text/html' } }) });
   try {
     // Staged before the seed and the apps run, as QA does: they could change the fixture.
-    rmSync(project, { recursive: true, force: true });
-    const files = resetQaFiles(project);
-    const file = fixture ? stageFixtures([fixture], files)[0] : join(files, 'upload-check.txt');
-    if (!fixture) await Bun.write(file, 'upload check\n');
-    const started = await startApps(settings, Date.now() + 15 * 60_000, false);
+    rmSync(dir, { recursive: true, force: true });
+    const files = resetQaFiles(dir);
+    const file = (fixture && stageFixtures([fixture], files)[0]) || join(files, 'upload-check.txt');
+    if (!fixture) writeFileSync(file, 'upload check\n');
+    const started = await startApps(settings, Date.now() + 15 * 60_000);
     if ('problem' in started) return `The apps did not start for the check (${started.problem}): ${started.error.slice(-1500)}`;
-    const second = Boolean(settings.login.trim()) && users[0]?.length === 2;
-    writeTestProject(started.apps, false, playwright, second, project);
     // Every lane's accounts sign in; the path is walked in the first lane, as the others are the same.
-    const { error: signInError, lanes } = signIn(settings.login, settings.users, project);
-    if (signInError) return signInError;
-    const [sessions] = lanes;
-    mkdirSync(dirname(toolErrorsFile(1, project)), { recursive: true });
-    const { command, args } = testerServer(project, sessions, settings.login, playwright, guard);
-    server = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'] });
-    const tool = client(server);
-    await tool.open();
-    const plan = 'Check that the tester can open the app, add a file and write a test.';
-    if (second) await tool.tool('the second user\'s page', 'generator_setup_page', { plan, project: 'desktop', seedFile: 'tests/seed-second-user.spec.ts' });
-    await tool.tool("the tester's page", 'generator_setup_page', { plan, project: 'desktop', seedFile: 'tests/seed.spec.ts' });
-    // A file chooser of the check's own, on a blank tab, so nothing the app shows (a modal dialog) can cover it.
-    await tool.tool('a new tab', 'browser_tabs', { action: 'new' });
-    await tool.tool('a file chooser', 'browser_evaluate', {
-      function: `() => { const input = document.createElement('input'); input.type = 'file'; input.setAttribute('aria-label', '${LABEL}'); document.body.append(input); }`,
-    });
-    await tool.tool('a click', 'browser_click', { element: LABEL, target: `input[aria-label="${LABEL}"]` });
-    await tool.tool('adding a file', 'browser_file_upload', { paths: [file] });
-    const count = await tool.tool('adding a file', 'browser_evaluate', { function: `() => document.querySelector('input[aria-label="${LABEL}"]').files.length` });
-    if (!/### Result\s+1\b/.test(count)) return `The tester's browser tool did not add ${file}: the file chooser took no file.`;
-    await tool.tool('the recording', 'generator_read_log', {});
-    await tool.tool('writing the test', 'generator_write_test', { fileName: TEST, code: checkTest(second) });
-    server.kill('SIGTERM');
-    const { results, error } = await runTests([TEST], false, 'check-results', settings.login, sessions, project);
-    const result = results[0];
-    if (!result) return `The recorded test did not replay: ${error.slice(-1500)}`;
-    if (result.status !== 'passed') return `The recorded test failed when replayed without the tester: ${result.error.slice(0, 1500)}`;
-    return '';
+    const { error, lanes: [sessions] } = signIn(settings.login, settings.users, started.apps[0]?.url ?? '');
+    if (error) return error;
+    const lane = laneDir(CHECK.lane, dir);
+    mkdirSync(lane, { recursive: true });
+    writeFileSync(join(lane, 'current.json'), JSON.stringify({ checks: [CHECK] }));
+    const open = async (session: string, other: boolean) => {
+      const { command, args } = testerServer(guard, CHECK.lane, CHECK.device, session, settings.login, other, dir);
+      const server = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+      servers.push(server);
+      const browser = client(server);
+      await browser.open();
+      for (const app of started.apps) await browser.tool(`opening ${app.name}${other ? ' as the second user' : ''}`, 'browser_navigate', { url: `${app.url}${app.ready ?? '/'}` });
+      return browser;
+    };
+    if (sessions?.second) await open(sessions.second, true);
+    const { tool } = await open(sessions?.auth ?? '', false);
+    await tool('opening a page with a file chooser', 'browser_navigate', { url: page.url.href });
+    await tool('starting a video', 'browser_start_video', { filename: `${CHECK.id}.webm` });
+    await tool('a click', 'browser_click', { element: 'Choose', target: 'input' });
+    await tool('adding a file', 'browser_file_upload', { paths: [file] });
+    await tool('dropping a file', 'browser_drop', { element: 'Drop here', target: '#zone', paths: [file] });
+    for (const how of ['Chosen', 'Dropped']) await tool(`seeing the file ${how.toLowerCase()}`, 'browser_wait_for', { text: `${how} ${basename(file)}` });
+    await tool('ending the video', 'browser_stop_video', {});
+    await finishVideos([CHECK], dir);
+    const video = videoOf(CHECK, dir);
+    return existsSync(video) && statSync(video).size > 0 ? '' : 'The browser recorded no video.';
   } catch (error) {
     return `The tester's path broke at ${error instanceof Error ? error.message : String(error)}`;
   } finally {
-    server?.kill('SIGKILL');
+    for (const server of servers) server.kill('SIGKILL');
+    await page.stop(true);
     stopApp();
   }
 }

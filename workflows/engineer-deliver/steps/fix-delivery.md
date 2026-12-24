@@ -1,7 +1,6 @@
 # Answer CI and the reviewers
 
-What is red and which comments wait: `{{watched}}`. Settle all of it in this step. Do not push: the
-pipeline checks your fixes and pushes them together. {{only}}
+What is red and which comments wait: `{{watched}}`. Settle all of it in this step. {{only}}
 
 **Red checks.** Read the log (`gh run view <run> --log-failed`). First compare with `{{base_branch}}`: the
 same check there (`gh run list --branch {{base_branch}} --workflow <file>`), or the same test run
@@ -30,6 +29,16 @@ locally on commit `{{base}}`.
 Answer in the thread, in the language it is written in, and resolve it (`gh api graphql` with
 `addPullRequestReviewThreadReply` and `resolveReviewThread`, by the thread's ID). A comment that says
 there is nothing to fix needs no answer.
+
+**After your fixes**, run only the tests of what you changed, commit, and answer the threads once the
+push has gone through. {{push}}
+
+{{affected}}
+
+These open remarks go into the pull requests at the end. Give in `settled` the numbers of those that
+your fixes settled:
+
+{{remarks}}
 
 The branches, bottom first, as they were when this step first started:
 

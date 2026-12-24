@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { LIMITS } from '../../.shared/flow.ts';
 import { type Journal, read, type Red } from '../../.shared/journal.ts';
+import { expiredLogin } from '../../.shared/logins.ts';
 import { paced } from '../../.shared/pace.ts';
 import { gh, published, type Published, SEEN, SEEN_NEXT } from '../../.shared/pull-requests.ts';
 
@@ -147,6 +148,7 @@ async function watch(journal: Journal) {
   let slow: string[] = [];
   /** No check at all, though the repository has workflows; a conflict keeps them from starting. */
   const noCi = (i: number) => hasCi && views[i] !== null && !views[i]?.statusCheckRollup?.length && views[i]?.mergeable !== 'CONFLICTING';
+  let signIn = '';
   for (;;) {
     views = prs.map(pr => {
       const got = gh('pr', 'view', pr.url, '--json', 'headRefOid,mergeable,statusCheckRollup');
@@ -154,6 +156,9 @@ async function watch(journal: Journal) {
     });
     found = prs.map(said);
     me ||= gh('api', 'user', '--jq', '.login').out.trim();
+    // Every question of the hour would fail the same way.
+    if (views.some(view => !view) || !me) signIn = expiredLogin();
+    if (signIn) return emit({ red: [], comments: 0, unsure: [], remarks: [], sign_in: signIn });
     const waited = Date.now() - started;
     slow = prs.flatMap((pr, i) => {
       const checks = checksOf(views[i]?.statusCheckRollup ?? []);
@@ -185,7 +190,7 @@ async function watch(journal: Journal) {
   ]);
   if (slow.length) unsure.push(`CI did not finish within ${late} minutes of push ${journal.pushes}: ${slow.join(', ')}.`);
   if (silent.length) remarks.push(`These review bots did not answer within ${late} minutes of push ${journal.pushes}: ${silent.map(a => `${a.login} on #${a.number}`).join(', ')}.`);
-  emit({ red, comments: open.reduce((n, o) => n + o.threads.length + o.notes.length, 0), unsure, remarks });
+  emit({ red, comments: open.reduce((n, o) => n + o.threads.length + o.notes.length, 0), unsure, remarks, sign_in: '' });
 }
 
 if (import.meta.main) await watch(read());

@@ -163,17 +163,19 @@ const written = () => (readJson(MCP_FILE).mcpServers as Record<string, Server> |
 export const stepServers = (): string[] => Object.keys(written());
 
 /**
- * Waits for the servers the plan needs before a step; returns those that still do not answer. One
- * in `givenUp` was waited for before an earlier step: it is asked once. One that was down when the
+ * Waits for the servers the plan needs before a step; returns those that still do not answer
+ * (`down`), and those whose sign-in is gone (`refused`), which only a person can renew. One in
+ * `givenUp` was waited for before an earlier step: it is asked once. One that was down when the
  * run began is not in the file yet, and gets there. A local server is not asked: it starts with
  * the step, and its bridge starts it again.
  */
-export async function awaitPlanned(givenUp: string[]): Promise<string[]> {
+export async function awaitPlanned(givenUp: string[]): Promise<{ down: string[]; refused: string[] }> {
   const planned = readJson(join(process.env.ARTIFACTS_DIR ?? '', PLANNED_MCP)) as unknown as string[];
-  if (!Array.isArray(planned) || !planned.length) return [];
+  if (!Array.isArray(planned) || !planned.length) return { down: [], refused: [] };
   const servers = machineServers();
   const file = written();
   const until = Date.now() + WAIT_MS();
+  const refused: string[] = [];
   const wait = async (name: string): Promise<string> => {
     const server = servers[name] ?? {};
     let code = server.url ? await status(server) : 200;
@@ -187,7 +189,8 @@ export async function awaitPlanned(givenUp: string[]): Promise<string[]> {
     // Declared without the bridge, one that does not connect fails the step: Claude Code says whether it does.
     if (!isBridged(entry) && !connected(listing().text).has(name)) {
       delete file[name];
-      return name;
+      if (REFUSED.includes(code)) refused.push(name);
+      return REFUSED.includes(code) ? '' : name;
     }
     file[name] = entry;
     return isBridged(entry) && (code === 0 || code >= 500) ? name : '';
@@ -197,5 +200,5 @@ export async function awaitPlanned(givenUp: string[]): Promise<string[]> {
   writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: file }, null, 2));
   // The browser is the pack's own; any other name the machine does not have cannot be waited for.
   const unknown = planned.filter((each, i) => !names[i] && !Object.keys(file).some(name => goesBy(name, each)));
-  return [...answers.filter(Boolean), ...unknown];
+  return { down: [...answers.filter(Boolean), ...unknown], refused };
 }

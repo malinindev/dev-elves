@@ -3,12 +3,13 @@ description: |
   Building block of Engineering; not for a standalone run. Takes a reviewed plan to published pull
   requests with one author: a single Claude Code session that writes every unit and every later
   fix. One loop takes one step at a time, chosen by a script from the run's journal
-  (.shared/journal.ts, the rules in .shared/flow.ts): a unit, the project's checks of a finished
-  pull request, a fix of what its background revmux review found, blind QA beside Codex's
-  requirements check, up to three rounds of fixes for what they found with a recheck of only
-  that, a replay of QA's recordings, a push of the stack, a wait for CI and the review bots, and
-  one fix of all they said. Limits end every circle; what stays open becomes an open remark. After
-  48 hours the run asks a person whether to go on, its only question.
+  (.shared/journal.ts, the rules in .shared/flow.ts): the units of a pull request, then its review,
+  which the author asks revmux for ("fix until clean") and takes to its end; blind QA beside
+  Codex's requirements check, up to three rounds of fixes for what they found with a recheck of what
+  each may have touched; the push of the stack; a wait for CI and the review bots, with the report
+  written meanwhile, and one fix of all they said, pushed at once. Limits end every circle; what
+  stays open becomes an open remark. It asks a person only when a login has expired, and after 48
+  hours whether to go on.
 
 provider: claude
 
@@ -52,16 +53,17 @@ nodes:
             additionalProperties: false
             properties:
               number: { type: number }
-              kind: { type: string, enum: [author, check, consult, wait-review, validate, replay, watch, ask, finish] }
+              kind: { type: string, enum: [author, consult, validate, watch, ask, finish] }
               step: { type: string }
               task: { type: string }
-              prs: { type: string }
               scenarios: { type: string }
               qa: { type: boolean }
               judge: { type: boolean }
               requirements: { type: string }
+              report: { type: boolean }
+              question: { type: string }
               base: { type: string }
-            required: [number, kind, step, task, prs, scenarios, qa, judge, requirements, base]
+            required: [number, kind, step, task, scenarios, qa, judge, requirements, report, question, base]
 
         # The one author: `same` goes on with its own session in every round, after the pause and
         # after a crash. The other agents have sessions of their own and never see this one.
@@ -84,10 +86,10 @@ nodes:
             properties:
               status: { type: string, enum: [done, stuck, failed] }
               summary: { type: string }
-              stop: { type: boolean }
-              prose_only: { type: boolean }
-              widened: { type: boolean }
-              unconfirmed:
+              sign_in: { type: string }
+              fixed: { type: array, items: { type: string } }
+              affected: { type: array, items: { type: string } }
+              unconfirmed: &judged-by-id
                 type: array
                 items:
                   type: object
@@ -96,6 +98,7 @@ nodes:
                     id: { type: string }
                     why: { type: string }
                   required: [id, why]
+              older: *judged-by-id
               not_ours:
                 type: array
                 items:
@@ -106,37 +109,9 @@ nodes:
                     pr: { type: number }
                   required: [name, pr]
               rerun: { type: boolean }
+              settled: { type: array, items: { type: number } }
               remarks: { type: array, items: { type: string } }
-            required: [status, summary, stop, prose_only, widened, unconfirmed, not_ours, rerun, remarks]
-
-        - id: check
-          display: { label: "Checks of the pull request" }
-          depends_on: [pick]
-          when: "$pick.output.kind == 'check'"
-          script: check
-          runtime: bun
-          # The commands get 45 minutes per pull request, the app's start 25, advisory_checks 20.
-          timeout: 14400000
-          with:
-            prs: $pick.output.prs
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              results:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    pr: { type: number }
-                    passed: { type: boolean }
-                    app_started: { type: boolean }
-                    log: { type: string }
-                    advised: { type: boolean }
-                    advice: { type: string }
-                  required: [pr, passed, app_started, log, advised, advice]
-            required: [results]
+            required: [status, summary, sign_in, fixed, affected, unconfirmed, older, not_ours, rerun, settled, remarks]
 
         - id: consult
           display: { label: "Independent decision (Codex)" }
@@ -156,21 +131,6 @@ nodes:
               guidance: { type: string }
               spec_amendment: { type: string }
             required: [decision, guidance, spec_amendment]
-
-        - id: wait-review
-          display: { label: "Wait for the review" }
-          depends_on: [pick]
-          when: "$pick.output.kind == 'wait-review'"
-          script: wait-review
-          runtime: bun
-          # A round ends itself within an hour.
-          timeout: 5400000
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              over: { type: boolean }
-            required: [over]
 
         - id: qa
           depends_on: [pick]
@@ -207,33 +167,6 @@ nodes:
               deviations: { type: array, items: { type: string } }
             required: [items, unrequested, deviations]
 
-        - id: replay
-          display: { label: "Replay of QA's recordings" }
-          depends_on: [pick]
-          when: "$pick.output.kind == 'replay'"
-          script: replay
-          runtime: bun
-          # The seed and the apps' start, then every recorded test.
-          timeout: 7200000
-          with:
-            scenarios: $pick.output.scenarios
-          output_format:
-            type: object
-            additionalProperties: false
-            properties:
-              error: { type: string }
-              passed: { type: array, items: { type: string } }
-              failed:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    key: { type: string }
-                    error: { type: string }
-                  required: [key, error]
-            required: [error, passed, failed]
-
         - id: watch
           display: { label: "CI and the review bots" }
           depends_on: [pick]
@@ -259,23 +192,40 @@ nodes:
               comments: { type: number }
               unsure: { type: array, items: { type: string } }
               remarks: { type: array, items: { type: string } }
-            required: [red, comments, unsure, remarks]
+              sign_in: { type: string }
+            required: [red, comments, unsure, remarks, sign_in]
+
+        # Written while CI runs, and again after a fix; `settle` puts it together with the rest.
+        - id: report
+          display: { label: "Report" }
+          depends_on: [pick]
+          when: "$pick.output.report == 'true'"
+          context: fresh
+          command: report
+          model: ['@ew-assistant', sonnet]
+          retry: { max_attempts: 2, on_error: all, delay_ms: 60000 }
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              summary: { type: string }
+              person: { type: array, items: { type: string } }
+            required: [summary, person]
 
         - id: record
           display: { label: "Record the step" }
-          depends_on: [pick, author, check, consult, wait-review, qa, requirements, replay, watch]
+          depends_on: [pick, author, consult, qa, requirements, watch, report]
           trigger_rule: none_failed_min_one_success
           script: record
           runtime: bun
           with:
             number: $pick.output.number
             author: { from: $author.output, if_skipped: null }
-            checked: { from: $check.output, if_skipped: null }
             decided: { from: $consult.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
             requirements: { from: $requirements.output, if_skipped: null }
-            replayed: { from: $replay.output, if_skipped: null }
             watched: { from: $watch.output, if_skipped: null }
+            report: { from: $report.output, if_skipped: null }
           output_format:
             type: object
             additionalProperties: false
@@ -284,18 +234,18 @@ nodes:
             required: [finished]
 
         - id: ask
-          display: { label: "Go on after 48 hours?" }
+          display: { label: "A person's word" }
           depends_on: [pick, record]
           when: "$pick.output.kind == 'ask'"
           wait:
-            attention: "This task has run for 48 hours and is not finished. Go on? Its branches and journal stay as they are until you answer."
+            attention: $pick.output.question
             form: select
             options:
-              - { id: continue, label: Go on, does: Works on from the same place for 48 hours more. }
+              - { id: continue, label: Go on, does: "Goes on from the same place: signed in again, or for 48 hours more." }
               - { id: stop, label: Stop here, does: Publishes the pull requests that are ready and writes the report. }
 
   - id: settle
-    display: { label: "Open remarks and QA video" }
+    display: { label: "Open remarks, QA videos and the report" }
     depends_on: [work]
     script: settle
     runtime: bun
@@ -305,21 +255,9 @@ nodes:
       additionalProperties: false
       properties:
         published: { type: boolean }
-        failed: { type: array, items: { type: string } }
-      required: [published, failed]
-
-  - id: report
-    display: { label: "Report" }
-    depends_on: [settle]
-    command: report
-    mcp: { path: .ew-mcp.json, optional: true }
-    model: ['@ew-assistant', sonnet]
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
         summary: { type: string }
-      required: [summary]
+        failed: { type: array, items: { type: string } }
+      required: [published, summary, failed]
 
   - id: on-qa-completed
     display: { label: "Hook: QA completed" }
@@ -335,7 +273,7 @@ nodes:
 
   - id: result
     display: { label: "Result" }
-    depends_on: [work, settle, report]
+    depends_on: [work, settle]
     trigger_rule: all_done
     script: result
     runtime: bun

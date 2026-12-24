@@ -1,0 +1,45 @@
+# Get this pull request reviewed until it is clean
+
+It is {{pr}}, units {{units}}. Its changes: `git diff {{below}} HEAD`.
+
+**1. Read it over once**, the whole diff. Look for code the repository already has and you wrote
+again, and for comments and documents the change made untrue. Fix what you find.
+
+**2. Check it once.** Run the test files this pull request adds or changes, and these commands:
+
+{{before_review}}
+
+Fix what fails and run that alone again. {{advisory}}
+
+Commit. {{made}}
+
+**3. The review.** Use the `revmux:revmux` skill. The request is: **revmux fix until clean, ask no
+questions.** The skill's own rules hold: what gates, how to fix, how many rounds, when to stop, with
+its recommended choice wherever it would ask. What it does not know:
+
+- Scope: this pull request, commits `{{below}}..HEAD` on branch `{{branch}}`. Commit on this branch;
+  a finding about code of a lower pull request is fixed there, by the rule of the stack.
+- What to judge by: the units above, as `$ARTIFACTS_DIR/doc.md` plans them, its requirements and what
+  it puts out of scope, and `$ARTIFACTS_DIR/qa/decisions.md` when it exists. Give the reviewers copies.
+  {{out_of_scope}}
+- Every revmux call: `--task {{task}} --tasks-dir {{tasks_dir}} --config-dir {{config_dir}}`; each
+  run also `--no-tui --verify-group-by source`. The config holds the project's rules as of the start of
+  the work, so the check for a branch that edits its own rules is done.
+- Start a round in the background and wait for that command to end, nothing else: no sleeping, no
+  search for its process by name.
+- After the fixes of a round: the tests of what you changed, and
+  {{after_fix}}
+- A round that fails or loses a reviewer: run it again once. When that fails too, stop the review and
+  return `done`: the pipeline sees it in the archive and goes on. When the cause is a login that no
+  longer works (`codex login status`, `claude auth status`), return it in `sign_in` instead.
+- Commit locally and never push.
+
+{{changed_below}}
+
+Return `done` when the review has ended, clean or not. In `fixed`, the IDs of the findings of the
+last round that you fixed after it: every other one goes into the pull request as an open remark, so do
+not repeat them in `remarks`. In `summary`, how many rounds there were and why the review ended.
+
+The branches, bottom first, as they were when this step first started:
+
+{{stack}}

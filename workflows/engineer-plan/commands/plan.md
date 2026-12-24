@@ -1,8 +1,8 @@
 /compound-engineering:ce-plan Pipeline mode. This is the Engineering stage of an automated
 pipeline: nobody answers questions during this step, so never ask; decide and write each
 assumption down. One author then writes the whole change in one session, unit by unit, from this
-plan. Skip ce-doc-review: the pipeline reviews the plan against the code with Claude
-and Codex right after this step, so the skip is not a gap and no reason to return `blocked`.
+plan. Skip ce-doc-review: right after this step you get the plan reviewed against the code by Claude
+and Codex, so the skip is not a gap and no reason to return `blocked`.
 Research the code yourself, as the skill does: no step before this one read it.
 
 Task: $INPUTS.task
@@ -16,6 +16,8 @@ means the language the document or the task is already written in.
 Apps blind QA can open, when the project has several (empty otherwise):
 
 $INPUTS.qa_apps
+
+The test files blind QA has: `$ARTIFACTS_DIR/plan/fixtures.md`.
 
 Specification approved by a person: $INPUTS.spec_approved. When true, a person approved its
 requirements and its Key Decisions: treat every Key Decision as
@@ -74,12 +76,25 @@ requirements and its Key Decisions: treat every Key Decision as
      interface does not show (such as an analytics event); the unit that builds it writes the
      test. The tester has the page alone, without developer tools or browser settings, and sees
      what a downloaded file holds. Give each `browser` scenario:
-     - the devices it makes sense on, `desktop`, `mobile` or both: dragging with a mouse or a
-       click with Cmd is for the desktop; the phone, for what the specification says of it;
+     - the device: the desktop. The phone, instead or as well, only when the task is about the mobile
+       version;
      - the data it starts from (a folder, a file, another user), which the tester makes in the app
-       before the scenario itself, or `none`;
+       before the scenario itself, or `none`. A file is named exactly: its path in the list of test
+       files, after you made sure that it has what the scenario needs (its pages, a form, a comment).
+       When no file fits, say how to make one with what the repository and a machine offer: its name,
+       what it must hold and the way to make it. The author makes it before QA;
+     - `main` when it shows the new behaviour on the way a user normally takes. Its video goes into the
+       pull request. A rare case, an error and an old behaviour that must stay are not main;
      - the units it exercises;
      - at most 15 minutes of a tester's work, the data included: split a longer one.
+
+     The testers go through the scenarios one after another on one document. So let as many as can
+     start from the same file, and put those that change it for the others last.
+   - When the task says “like in …” or brings a screenshot or a design, the plan has one line about the
+     look: where the original is, and what must differ from it. Describe the look no further: the
+     author opens the original, and the tester compares with its picture. Save a picture the task
+     brings, and one of the original when you can take it, under a plain file name in
+     `$ARTIFACTS_DIR/qa/originals/`, and name it in that line and in the scenario that shows the window.
    - When a requirement can be met in a better way than written, change it in the document and
      mark it `(changed at planning: <why>)`. The reviewer of the pull requests sees the marks.
    - When a requirement or a settled decision cannot be built, asks for the wrong thing or would
@@ -104,5 +119,9 @@ requirements and its Key Decisions: treat every Key Decision as
      files it changes, and the project's commit checks, which run before every commit (empty: none):
      `$INPUTS.commit_checks`
      Never ask for a module's or a folder's existing tests as a whole: CI runs them.
-4. Return `status: planned`, `needs-spec` as rule 0 says, or `blocked` with `reason` only when no
+4. A login that no longer works (Codex, or an MCP server the task cannot be planned without): do not go
+   on as if it were not needed. Plan all that does not depend on it, and return in `sign_in` what to
+   sign in to, with the command or page for it, and what of the plan waits for it. A person signs in,
+   and you go on. Empty otherwise.
+5. Return `status: planned`, `needs-spec` as rule 0 says, or `blocked` with `reason` only when no
    plan can be written at all.
