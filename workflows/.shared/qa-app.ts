@@ -250,7 +250,8 @@ const PRIVATE_TIMER_FILE = () => join(RUNTIME_DIR(), 'private-timer');
  * qa_users (`process.env.EW_QA_USER` names it; once with none when qa_users is empty), and saves
  * each browser session (cookies, local storage, IndexedDB) to a private file. A lane's pages and
  * tests start from its first user's, `secondPage` from its second's. The testers' servers and
- * every replay of a recorded test get those files, never the secrets. Returns each lane's files
+ * every replay of a recorded test get those files, never the secrets. A sign-in that fails is tried
+ * once more: it is often the first page a just started app has to build. Returns each lane's files
  * ('' with no qa_login_test), or why a sign-in failed. Run after each start of the apps: a
  * restarted app (an emulator) may not know the earlier session.
  */
@@ -274,16 +275,18 @@ export function signIn(login: string, users: string, project = QA_DIR()): { lane
     const sessions: string[] = [];
     for (const [index, user] of users.entries()) {
       const auth = join(dir, `lane-${lane + 1}${index === 0 ? '' : '-second'}.json`);
-      const run = spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
+      const attempt = () => spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'sign-in.config.mjs'], {
         cwd: project,
         encoding: 'utf8',
-        timeout: 10 * 60_000,
+        timeout: 5 * 60_000,
         maxBuffer: 64 * 1024 * 1024,
         env: { ...process.env, EW_QA_AUTH: auth, EW_QA_OUT: './sign-in-results', EW_QA_USER: user },
       });
+      let run = attempt();
+      if (run.status !== 0 || !existsSync(auth)) run = attempt();
       if (run.status !== 0 || !existsSync(auth)) {
         const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
-        return { lanes: [], error: `qa_login_test did not sign in${user ? ` ${user}` : ''} (exit ${run.status ?? run.signal}): ${output.slice(-3000)}` };
+        return { lanes: [], error: `qa_login_test did not sign in${user ? ` ${index === 0 ? 'the first' : 'the second'} user of line ${lane + 1} of qa_users` : ''} (exit ${run.status ?? run.signal}, tried twice). Its log ends with:\n${user ? `${user}: ` : ''}${output.slice(-3000)}` };
       }
       sessions.push(auth);
     }
@@ -566,14 +569,25 @@ export function loginProblem(test: string, env: NodeJS.ProcessEnv = process.env)
   return '';
 }
 
-export type TestResult = { file: string; project: string; status: 'passed' | 'failed'; error: string; video: string; screenshot: string };
+/** `first_error` is why the first run failed when `status` is that of a second one, else ''. */
+export type TestResult = { file: string; project: string; status: 'passed' | 'failed'; error: string; first_error: string; video: string; screenshot: string };
 
 /**
  * Runs recorded tests with Playwright's runner, no model: the files given, video on or off, into
  * an output folder of their own, signed in by the saved session `auth` and without the sign-in
- * secrets. Returns each test's result, or the runner's error when it reported none.
+ * secrets. Those that fail run once more after the others, and that result stands: the first tests
+ * after a start meet a development server that still builds its pages, and time out on a page that
+ * works. Returns each test's result, or the runner's error when it reported none.
  */
 export async function runTests(files: string[], video: boolean, out: string, login: string, sessions: Sessions, dir = QA_DIR()): Promise<{ results: TestResult[]; error: string }> {
+  const first = await runOnce(files, video, out, login, sessions, dir);
+  const failed = first.results.filter(r => r.status === 'failed');
+  const second = await runOnce([...new Set(failed.map(r => r.file))], video, `${out}-again`, login, sessions, dir);
+  const again = (r: TestResult) => second.results.find(s => failed.includes(r) && s.file === r.file && s.project === r.project);
+  return { results: first.results.map(r => ({ ...(again(r) ?? r), first_error: again(r) ? r.error : '' })), error: first.error };
+}
+
+async function runOnce(files: string[], video: boolean, out: string, login: string, sessions: Sessions, dir: string): Promise<{ results: TestResult[]; error: string }> {
   if (!files.length) return { results: [], error: '' };
   rmSync(join(dir, out), { recursive: true, force: true });
   // Not spawnSync: the lanes' runs go side by side, each with its own accounts.
@@ -614,6 +628,7 @@ export async function runTests(files: string[], video: boolean, out: string, log
         project: test.projectName,
         status: last?.status === 'passed' ? ('passed' as const) : ('failed' as const),
         error: (last?.error?.message ?? (last ? '' : 'did not run')).replace(/\u001b\[[0-9;]*m/g, '').slice(0, 2000),
+        first_error: '',
         video: attachment('video'),
         screenshot: attachment('screenshot'),
       };

@@ -1,5 +1,5 @@
 // The run's pull requests as GitHub has them: what the author published is checked here, never
-// taken from its answer, and whether each is a draft follows what is known not to work.
+// taken from its answer, and whether each is a draft follows `draftReasons`.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

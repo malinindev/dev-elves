@@ -22,7 +22,7 @@ Write `$ARTIFACTS_DIR/report.md`:
 1. The outcome in one line. When CI stayed red, that line says so. When the change is not
    published, say why and name the local branches that hold it.
 2. The pull requests, bottom first, each with what it does in a line; which are drafts
-   (`gh pr view <url> --json isDraft`) and why.
+   (`gh pr view <url> --json isDraft`) and why, as `remarks.md` gives it.
 3. What a person must do: decisions, approvals, what the run could not do itself.
 4. Requirements: a table of each with met, not met or unclear.
 5. QA: a table of each scenario and device with passed, a bug, or not checked.

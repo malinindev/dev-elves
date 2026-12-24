@@ -275,6 +275,7 @@ describe('what stays a draft', () => {
     const { j } = drive(journal([['U1'], ['U2']], []), { watch: () => ({ red: ['e2e@1'], comments: 0 }) });
     expect(drafts(j)).toEqual([]);
     expect(drafts(j, true)).toEqual([1]);
+    expect(leftovers(j).filter(l => l.text.includes('a draft'))).toEqual([{ scope: 'slice-2', text: 'This pull request is left a draft: CI is red: e2e.' }]);
   });
 });
 
@@ -305,6 +306,7 @@ describe('publication', () => {
     const { j } = drive(journal(), { replay: key => !key.startsWith('AE1') || replays++ > 0, qa: (key, at) => (at.replayed && key.startsWith('AE1') ? 'blocked' : 'pass') });
     expect(j.scenarios[0]).toMatchObject({ status: 'unproven', observed: expect.stringContaining('Its recording failed on the finished code: x') });
     expect(drafts(j)).toEqual([0]);
+    expect(leftovers(j).map(l => l.text)).toContain('This pull request is left a draft: QA scenario AE1 (desktop) failed, and nobody could check it again.');
   });
   test('recordings that could not run on the finished code are checked by a tester, and until then are no pass', () => {
     let replays = 0;

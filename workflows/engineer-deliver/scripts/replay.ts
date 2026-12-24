@@ -1,4 +1,4 @@
-// Replays QA's recordings on the finished code, once, without a model: those asked for, and beside
+// Replays QA's recordings on the finished code, without a model: those asked for, and beside
 // them the tests of scenarios known to fail, only to film what the reviewer will see. Videos of
 // the scenarios that prove an acceptance criterion and screenshots of failures stay in qa/ for the
 // pull request.
@@ -26,7 +26,7 @@ for (const r of replayed) {
   if (r.video && existsSync(r.video)) copyFileSync(r.video, name(r, 'webm'));
   if (!r.passed && r.screenshot && existsSync(r.screenshot)) copyFileSync(r.screenshot, name(r, 'png'));
 }
-const lines = replayed.map(r => `- ${r.id} (${r.device}): ${r.passed ? 'passes' : `FAILS: ${r.error.split('\n')[0]}`}`);
+const lines = replayed.map(r => `- ${r.id} (${r.device}): ${r.passed ? `passes${r.first_error ? `, on its second run; the first: ${r.first_error.split('\n')[0]}` : ''}` : `FAILS: ${r.error.split('\n')[0]}`}`);
 writeFileSync(join(dir, 'replay.md'), `# Last replay of QA's recordings\n\n${error ? `${error}\n\n` : ''}${lines.join('\n') || 'No recording ran.'}\n`);
 // When nothing ran (the apps did not start), that is no verdict on any recording.
 const failed = replayed.filter(r => asked.has(keyOf(r)) && !r.passed && r.error !== error).map(r => ({ key: keyOf(r), error: r.error.split('\n')[0] ?? '' }));

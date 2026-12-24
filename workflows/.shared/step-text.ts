@@ -3,7 +3,7 @@
 // text says only what this step needs.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drafts, LIMITS, openFindings, prOfLoop, prOfScenario } from './flow.ts';
+import { draftReasons, LIMITS, openFindings, prOfLoop, prOfScenario } from './flow.ts';
 import { type Journal, keyOf, type Pr, type Step } from './journal.ts';
 import { OPEN_FINDINGS } from './plan-loop.ts';
 
@@ -52,11 +52,11 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
     case 'fix-validation':
       return { ...common, findings: findingsText(journal), round: journal.stage === 'publish' ? 'the only one while publishing' : `${journal.fix_rounds + 1} of ${LIMITS.fixRounds}` };
     case 'publish': {
-      const held = drafts(journal);
+      const held = draftReasons(journal);
       const prs = journal.prs.slice(0, journal.publish_count);
       return {
         ...common,
-        prs: prs.map((pr, i) => `${i + 1}. \`${pr.branch}\` into \`${i ? prs[i - 1]?.branch : common.base_branch}\`${held.includes(i) ? ', as a draft, for something of it is known not to work' : ''}: “${pr.title}”`).join('\n'),
+        prs: prs.map((pr, i) => `${i + 1}. \`${pr.branch}\` into \`${i ? prs[i - 1]?.branch : common.base_branch}\`${held.filter(d => d.at === i).map(d => `, as a draft (${d.why})`).join('')}: “${pr.title}”`).join('\n'),
         branches: prs.map(pr => pr.branch).join(' '),
         title_language: settings.title_language || `the one of the titles in the history of ${common.base_branch}`,
         key_rule: settings.task_key ? ` It carries the task key ${settings.task_key}, written the way that history writes keys.` : '',

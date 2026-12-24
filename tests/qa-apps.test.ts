@@ -195,8 +195,19 @@ describe('blind QA start', () => {
   test('a sign-in that fails is the environment, said without its secrets', () => {
     const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'hunter22', QA_FAIL_SIGN_IN: '1' } });
     expect(result.output).toMatchObject({ problem: 'environment' });
-    expect(String(result.output?.error)).toStartWith('qa_login_test did not sign in (exit 1): the sign-in page rejected [secret] with [secret]');
+    expect(String(result.output?.error)).toStartWith('qa_login_test did not sign in (exit 1, tried twice). Its log ends with:\nthe sign-in page rejected [secret] with [secret]');
     expect(existsSync(join(result.dir, '.ew-qa-mcp-1.json'))).toBe(false);
+  });
+  test('a sign-in that fails once, on an app that has just started, is tried again', () => {
+    const result = start({ login_test: login }, { env: { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'hunter22', QA_FAIL_SIGN_IN: 'once' } });
+    expect(result.output).toMatchObject({ problem: '', login: 'yes' });
+    result.stop();
+  });
+  test('the account that could not sign in is named by its place before the log, by its name only in it', () => {
+    const result = start({ login_test: "await page.goto('/sign-in?user=' + process.env.EW_QA_USER);", users: 'ann@example.com' }, { env: { QA_FAIL_SIGN_IN: '1' } });
+    const [why, log] = String(result.output?.error).split('\n');
+    expect(why).toBe('qa_login_test did not sign in the first user of line 1 of qa_users (exit 1, tried twice). Its log ends with:');
+    expect(log).toStartWith('ann@example.com: ');
   });
   test('the accounts of qa_users each sign in, through EW_QA_USER, which is no secret; a line of them is a lane of its own', () => {
     const users = "await page.goto('/sign-in?user=' + process.env.EW_QA_USER);";

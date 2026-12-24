@@ -6,7 +6,7 @@ import { QA_DIR, runTests, type Settings, signIn, startApps, stopApp, type TestR
 
 /** A recorded test; `lane` is the lane whose accounts it was recorded with (1 when not said). */
 export type Recorded = { id: string; device: string; status: string; observed: string; test: string; lane?: number };
-export type Replayed = Recorded & { passed: boolean; error: string; video: string; screenshot: string };
+export type Replayed = Recorded & { passed: boolean; error: string; first_error: string; video: string; screenshot: string };
 
 /** The tests the tester recorded, one per scenario and project (`qa/results.json`). */
 export const RESULTS_FILE = () => `${QA_DIR()}/results.json`;
@@ -42,8 +42,8 @@ export async function replay(settings: Settings, recorded: Recorded[], withVideo
     const replayed = runnable.map(r => {
       const found = results.find(t => t.file === r.test && t.project === r.device);
       return found
-        ? { ...r, passed: found.status === 'passed', error: found.error, video: found.video, screenshot: found.screenshot }
-        : { ...r, passed: false, error: error || 'The runner did not run this test.', video: '', screenshot: '' };
+        ? { ...r, passed: found.status === 'passed', error: found.error, first_error: found.first_error, video: found.video, screenshot: found.screenshot }
+        : { ...r, passed: false, error: error || 'The runner did not run this test.', first_error: '', video: '', screenshot: '' };
     });
     return { replayed, error };
   } finally {
