@@ -75,6 +75,7 @@ describe('the rules a review goes by', () => {
     prepareReviewRules(base, artifacts, dir);
     expect(readFileSync(join(configDir(artifacts), 'config.toml'), 'utf8')).toBe('strict');
     expect(existsSync(join(configDir(artifacts), 'prompts', 'profiles', 'ew-plan.md'))).toBe(true);
+    expect(existsSync(join(configDir(artifacts), 'lenses', 'scope-guardian.md'))).toBe(true);
     expect(existsSync(tasksDir(artifacts))).toBe(true);
     // Only a listing that ran says the project has none.
     expect(() => prepareReviewRules('no-such-commit', artifacts, dir)).toThrow('git ls-tree no-such-commit failed');

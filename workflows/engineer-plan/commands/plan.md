@@ -50,6 +50,13 @@ requirements and its Key Decisions: treat every Key Decision as
      QA scenarios. Add no requirement, limit, measurement or safeguard the task does not ask for,
      unless the change would otherwise break what works today; one worth a person's thought is a
      line of the out-of-scope list.
+   - A requirement says no more than the task does: “the list opens quickly” is not “10,000 rows open
+     within 100 ms”. Between a simple way with a small flaw, one that shows for a moment and puts itself
+     right, and an involved way without it, plan the simple one, and write the flaw into the
+     out-of-scope list as a `Known limitation:`, in words a user understands.
+   - What a library does not do is not made up for here when the task is done without it: no reading of
+     its internals, no copy of its state. It is a `Known limitation:` that says what the library lacks,
+     for a task of its own. When the task cannot be done without a workaround, plan the simplest.
    - Look for what is ready before you plan something of your own: the design system, the installed
      packages, the code around. A unit that builds what one of them has says why that does not fit.
    - No prototype unit, unless the specification asks for one.

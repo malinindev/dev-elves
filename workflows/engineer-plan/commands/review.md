@@ -21,13 +21,27 @@ choice wherever it would ask), but for what follows.
   search for its process by name.
 - The context of each round, as copies: `request.md` with the task, word for word (below), `doc.md`,
   and from `$ARTIFACTS_DIR` those that exist of `specification.md` and `qa/decisions.md`.
-- `scope.md`: “The technical plan in context/doc.md for this repository. The code it plans to change is
-  in this checkout.”
+- `scope.md`, word for word, with the full path of the round's `context` folder for `<context>`:
+
+  > The technical plan in `<context>/doc.md` for this repository. The code it plans to change is in
+  > this checkout. It was written from `<context>/specification.md` when that file is there, otherwise
+  > from `<context>/request.md`.
+  >
+  > A finding whose title starts with `Cut:` says that the plan builds more than that source asks for.
+  > It is about the size of the plan, not about a mistake in it. Judge three things: whether the source
+  > asks for the thing in its own words; whether the simpler way does what the source asks; whether what
+  > the user would notice is as small as the finding says. When they hold, the finding is confirmed as
+  > it is, with its title, its fix and its severity. That the thing serves a requirement, an example or
+  > a decision of `doc.md` is no reason to keep it: those are the planner's words. Nor is a flaw that
+  > shows for a moment and puts itself right: a source that asks to check or to mind something is met
+  > when the result ends up right and nothing is lost on the way. Never turn such a finding into advice
+  > on how to build the thing better: when the source does need it, reject the finding.
 - `goal.md`, word for word, with what earlier rounds settled after it:
 
-  > Two questions: does this plan do what the task and the requirements ask, and does it break
-  > anything that works today? Find what would make it fail: wrong assumptions about the code,
-  > missing units, wrong order, verification that proves nothing, contradictions within the document.
+  > Three questions: does this plan do what the task and the requirements ask, does it break
+  > anything that works today, and does it build more than the task needs? Find what would make it
+  > fail: wrong assumptions about the code, missing units, wrong order, verification that proves
+  > nothing, contradictions within the document.
   > Judge what it leaves out, and what goes beyond the task, by what it was written from:
   > context/specification.md when it is there, which was settled after the task and holds where they
   > differ, otherwise context/request.md. A change marked as made at planning, with its reason, is no
@@ -52,6 +66,10 @@ A review must not make the plan grow, and a fix that brings in a new mistake cos
 - A finding that asks for what is out of scope is answered with that boundary. Take it off the list
   only when the change breaks what works today without it, or when you put it there yourself and
   without it the plan does not do what was asked.
+- A finding that starts with `Cut:` is answered by taking it out, whole: the requirement goes back to
+  the words of the task, and the decisions, units, tests and scenarios that served it go with it. What
+  the user will notice becomes a `Known limitation:` of the out-of-scope list. Keep it only when you can
+  show in the code that the task is not done, or something that works today breaks, without it.
 - Fix the class, not the instance: every other place of the plan with the same problem (other units,
   folders, routes, screens).
 - The plan holds no code, also when a finding suggests some: answer with what the code must do, in words.

@@ -29,7 +29,9 @@ const stackLines = (journal: Journal, step: Step) =>
 
 /** What the steps take from the run's settings: `before_review` runs once before a review, `after_fix` after a fix, `advisory` once and blocks nothing. */
 export type Settings = { title_language: string; task_key: string; before_review: string; after_fix: string; advisory: string };
-const none = (text: string, instead: string) => text.trim() || instead;
+/** The project's checks as the author runs them: its shell has no `BASE_BRANCH`, which Archon gives to scripts alone. */
+const checks = (text: string, instead = '') =>
+  (text.includes('BASE_BRANCH') ? `\`BASE_BRANCH\` is not set in your shell: set it to \`${process.env.BASE_BRANCH ?? ''}\` for this.\n\n${text.trim()}` : text.trim() || instead);
 
 /** The pull requests below this one that later work changed after their own review, each with the diff that shows it. */
 function changedBelow(journal: Journal, at: number, step: Step): string {
@@ -54,14 +56,14 @@ const pushText = (journal: Journal, common: Record<string, string>) => fill('pus
 function made(journal: Journal, at: number): string {
   const file = artifact('qa', 'to-make.md');
   if (at < journal.prs.length - 1 || !existsSync(file)) return '';
-  return `QA starts right after this step, and its scenarios need files the project does not have. Make each now with what the repository and this machine offer, under exactly this name in \`${artifact('qa', 'made')}\`, and open or read it to see that it is what is asked for. They are never committed.\n\n${readFileSync(file, 'utf8').trim()}`;
+  return `QA starts right after this step, and its scenarios need files the project does not have. Make each now with what the repository and this machine offer, under exactly this name in \`${artifact('qa', 'made')}\`, whatever folder a line below names, and open or read it to see that it is what is asked for. They are never committed.\n\n${readFileSync(file, 'utf8').trim()}`;
 }
 
 function values(journal: Journal, step: Step, settings: Settings): Record<string, string> {
   const at = step.pr ?? journal.prs.length - 1;
   const common = {
     base: journal.base, base_branch: process.env.BASE_BRANCH ?? '', stack: stackLines(journal, step), pr: journal.prs[at] ? nameOf(journal, at) : '', branch: journal.prs[at]?.branch ?? '',
-    after_fix: none(settings.after_fix, 'the project\'s lint and types, for what you changed'), scenarios: scenarioList(journal),
+    after_fix: checks(settings.after_fix, 'the project\'s lint and types, for what you changed'), scenarios: scenarioList(journal),
   };
   switch (step.kind) {
     case 'unit': {
@@ -75,8 +77,8 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
       const below = belowOf(journal, at);
       return {
         ...common, below, units: (journal.prs[at]?.units ?? []).map(u => `${u.id} (${u.title})`).join(', '),
-        before_review: none(settings.before_review, 'the project\'s lint and types, for what this pull request changed'),
-        advisory: settings.advisory.trim() ? `Then once, with \`PR_BASE\` set to the commit \`${step.before?.[below] || below}\`, the project's advisory checks, which block nothing:\n\n${settings.advisory.trim()}\n\nFix what they are right about; what is wrong, or what the plan needs as it is, you leave. Do not run them again.` : '',
+        before_review: checks(settings.before_review, 'the project\'s lint and types, for what this pull request changed'),
+        advisory: settings.advisory.trim() ? `Then once, with \`PR_BASE\` set to the commit \`${step.before?.[below] || below}\`, the project's advisory checks, which block nothing:\n\n${checks(settings.advisory)}\n\nFix what they are right about; what is wrong, or what the plan needs as it is, you leave. Do not run them again.` : '',
         task: reviewTask(at), tasks_dir: tasksDir(), config_dir: configDir(), changed_below: changedBelow(journal, at, step),
         above: journal.prs.slice(at + 1).some(pr => step.before?.[pr.branch]) ? `The branches above it exist already: check out \`${common.branch}\` for the checks and the review, and the top branch again at the end.` : '',
         out_of_scope: later ? `Out of scope, to be written into every round: the units of the pull requests above this one, ${later}. Their absence here is no finding.` : '',

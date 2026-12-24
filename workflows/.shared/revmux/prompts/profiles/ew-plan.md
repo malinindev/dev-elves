@@ -1,8 +1,9 @@
 ---
-description: engineering-workflows plan review — a technical plan checked against the code it will change, on claude plus an adversarial codex peer
+description: engineering-workflows plan review — a technical plan checked against the code it will change and the task it came from, on claude plus an adversarial codex peer
 model: claude/opus:high
 agents:
   - {name: grounding, lenses: [grounding, architecture], color: cyan}
+  - {name: scope, lenses: [scope-guardian], color: green}
   - {name: adversarial, lenses: [adversarial], model: codex/gpt-6.2-sol:high, color: yellow}
 ---
 You are one reviewer on a panel reviewing a **technical plan**, not a diff. Other reviewers work
@@ -44,15 +45,17 @@ request's code, the project's linter and types, so a mistake those catch costs l
   or is in the wrong order; the delivery slices or an interface between units change; a
   requirement or acceptance example is not covered or is wrong; something that works today would
   break and the plan does not see it; or a requirement or acceptance example has no check at all
-  that would catch its failure.
+  that would catch its failure; or the plan builds a unit or a mechanism the task does not need
+  (a `Cut:` finding).
 - **minor** — a real gap with contained impact, including a code-level mistake the build's checks
   catch on the unit's first run: a wrong import, path or name, a handler on the wrong event, a
   missing test wrapper. So is how strong a planned test's assertions are: the build reviews the
   tests themselves.
 
-The task and the requirements set the plan's size. A point that asks for more than they do is
-**minor**, however useful, and its title starts with `Beyond the task:`: one more limit, a
-measurement, a safeguard or a case nobody asked for, a stricter proof of what already has a check.
+The task sets the plan's size, or the specification when there is one. A requirement the planner made
+stricter than its source does not. A point that asks for more than that is **minor**, however useful,
+and its title starts with `Beyond the task:`: one more limit, a measurement, a safeguard or a case
+nobody asked for, a stricter proof of what already has a check.
 It is critical or major only when, without it, the plan does not do what was asked or breaks what
 works today.
 

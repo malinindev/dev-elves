@@ -137,7 +137,7 @@ const scenario = (id: string, over: object = {}) => ({ id, criterion: 'R1', main
 
 describe('a run from the plan to its pull requests', () => {
   test('a stack is built branch on branch, each pull request reviewed before the next, published and confirmed on GitHub', () => {
-    const w = world({ totals: ['U1', 'U2'], export: ['U3'] }, { commit_checks: 'lint --changed', final_checks: 'lint --all', advisory_checks: 'rules --since $PR_BASE', task_key: 'PDF-7' });
+    const w = world({ totals: ['U1', 'U2'], export: ['U3'] }, { commit_checks: 'lint --changed', final_checks: 'lint --all --since origin/$BASE_BRANCH', advisory_checks: 'rules --since $PR_BASE', task_key: 'PDF-7' });
     const published: string[] = [];
     const { steps, tasks } = drive(w, picked => {
       if (picked.step !== 'publish') return undefined;
@@ -161,7 +161,7 @@ describe('a run from the plan to its pull requests', () => {
     expect(review).toContain(`this pull request, commits \`${w.all.base}..feature/pdf-7-totals\` on branch \`feature/pdf-7-totals\``);
     expect(review).toContain('Out of scope, to be written into every round: the units of the pull requests above this one, U3 (builds U3).');
     expect(review).toContain(`--task pr-1 --tasks-dir ${join(w.artifacts, 'revmux', 'tasks')} --config-dir ${join(w.artifacts, 'revmux', 'config')}`);
-    expect(review.indexOf('lint --all')).toBeGreaterThan(0);
+    expect(review).toContain('`BASE_BRANCH` is not set in your shell: set it to `main` for this.\n\nlint --all --since origin/$BASE_BRANCH');
     expect(review.indexOf('rules --since $PR_BASE')).toBeGreaterThan(review.indexOf('lint --all'));
     expect(review.indexOf('lint --changed')).toBeGreaterThan(review.indexOf('**3. The review.**'));
     expect(tasks[4]).toContain('--task pr-2');

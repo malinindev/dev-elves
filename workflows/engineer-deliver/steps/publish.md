@@ -13,8 +13,8 @@ The work is checked. Publish these branches, bottom first:
    `gh pr create --base <its base> --head <its branch>`, adding `--draft` where the list says so.
    - Title: the one in the list. Its language: {{title_language}}.{{key_rule}}
    - Description, in English: short, for a reviewer: what changes for the user and why, what to look
-     at first, how it was verified. Follow the repository's pull request template and its rules for
-     size and stacks. No local paths, no list of files, no screenshots or videos, no `## Open remarks`
+     at first, how it was verified, and each `Known limitation:` of the plan. Follow the repository's
+     pull request template and its rules for size and stacks. No local paths, no list of files, no screenshots or videos, no `## Open remarks`
      and no `## QA videos` section: the pipeline writes those.
 4. More than one: link them as a stack, `gh stack link {{branches}}`. Without that command, say in each
    description which pull request it stands on.
