@@ -135,18 +135,29 @@ const WORK = ['validate', 'fix-validation', 'publish', 'watch', 'fix-delivery'];
  * A journal as this version reads it, with the plan's scenarios in the run's `artifacts`. Before
  * 0.18.0 the pack checked and reviewed a pull request in steps of its own and replayed QA's
  * recordings: a pull request that was in those is reviewed by its author now, and what was left of
- * them later on is dropped.
+ * them later on is dropped. The scenarios such a replay was still to run, for the files a fix had
+ * changed (`stale`), are checked again instead.
  */
-export function current(earlier: Journal, artifacts: string): Journal {
-  const journal: Journal = { ...START, ...earlier };
+export function current(earlier: Journal & { stale?: string[] }, artifacts: string): Journal {
+  const { stale = [], ...rest } = earlier;
+  const journal: Journal = { ...START, ...rest };
   const known = (step: Journal['step']) => Boolean(step && STEPS.includes(step.kind) && (!step.stuck || STEPS.includes(step.stuck.kind)));
   const planned = join(artifacts, 'qa', 'scenarios.json');
   const main = new Set((existsSync(planned) ? (JSON.parse(readFileSync(planned, 'utf8')) as { id: string; main?: boolean }[]) : []).filter(s => s.main).map(s => s.id));
+  const todo = journal.todo.filter(each => WORK.includes(each.kind));
+  const touched = journal.scenarios.filter(s => {
+    const files = earlier.prs.flatMap(pr => pr.units).filter(u => s.units.includes(u.id)).flatMap((u: Unit & { files?: string[] }) => u.files ?? []);
+    return s.status === 'pass' && stale.length > 0 && (!files.length || files.some(file => stale.includes(file)));
+  });
+  if (touched.length && !journal.stopped) {
+    const push = todo.findIndex(each => each.kind === 'publish' || each.kind === 'watch');
+    todo.splice(push < 0 ? todo.length : push, 0, { kind: 'validate', scenarios: touched.map(keyOf), requirements: [] });
+  }
   return {
     ...journal,
     prs: journal.prs.map(pr => ({ ...pr, status: ['building', 'done'].includes(pr.status) ? pr.status : 'review', reviewed: pr.reviewed ?? '', review: pr.review ?? '' })),
     scenarios: journal.scenarios.map(s => ({ ...s, main: s.main ?? main.has(s.id) })),
-    todo: journal.todo.filter(todo => WORK.includes(todo.kind)),
+    todo,
     step: known(journal.step) || journal.step?.kind === 'ask' ? journal.step : null,
   };
 }

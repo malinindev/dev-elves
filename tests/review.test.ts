@@ -20,7 +20,7 @@ describe('how a review ended', () => {
       if (typeof report === 'string') writeFileSync(join(round, 'findings.json'), report);
       else if (report) writeJson(join(round, 'findings.json'), report);
     });
-    return reviewEnd(reviewTask(0), artifacts);
+    return reviewEnd(reviewTask(0), false, artifacts);
   }
 
   test('the last round says what is open: critical and major findings gate, a question never does', () => {

@@ -21,20 +21,38 @@ inputs:
 returns: result
 
 nodes:
-  - id: init
-    display: { label: "Prepare the journal" }
-    script: init
-    runtime: bun
-    output_format:
-      type: object
-      additionalProperties: false
-      properties:
-        started: { type: boolean }
-      required: [started]
+  # A loop only for a GitHub login that expired while the plan was made.
+  - id: prepare
+    display: { label: "Prepare" }
+    loop_group:
+      max_iterations: 10
+      until_bash: 's=$init.output.started; [ "$s" = true ]'
+      nodes:
+        - id: init
+          display: { label: "Prepare the journal" }
+          script: init
+          runtime: bun
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              started: { type: boolean }
+              sign_in: { type: string }
+            required: [started, sign_in]
+
+        - id: sign-in
+          display: { label: "Sign in again" }
+          depends_on: [init]
+          when: "$init.output.started == 'false'"
+          wait:
+            attention: $init.output.sign_in
+            form: select
+            options:
+              - { id: continue, label: Signed in, does: Goes on from the same place. }
 
   - id: work
     display: { label: "Build, check and publish" }
-    depends_on: [init]
+    depends_on: [prepare]
     loop_group:
       # A guard only: flow.ts limits every circle of its own.
       max_iterations: 1000

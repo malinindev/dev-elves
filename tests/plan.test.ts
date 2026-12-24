@@ -9,11 +9,13 @@ describe('plan result', () => {
   const scenario = (over: object = {}) => ({ id: 'AE1', criterion: 'R1', main: true, title: 'shows two decimals', devices: ['desktop'], units: ['U1'], steps: 'Enter 100, 10, 3. See 36.67.', ...over });
   const slice = (name: string, units: string[], over: object = {}) => ({ name, title: `Adds ${name}`, branch: `feature/${name}`, units, ...over });
   const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, slices, requirements: ['R1', 'R2', 'R1'], mcp: ['figma', 'figma'] });
-  function run(stack: string, extracted: unknown = plan(), planned: object = {}) {
-    const artifacts = join(scratch(), 'artifacts');
+  function run(stack: string, extracted: unknown = plan(), planned: object = {}, wrote: 'completed' | 'failed' = 'completed') {
+    const root = scratch();
+    const artifacts = join(root, 'artifacts');
+    const listing = outcomes(root, [{ node_id: 'plan__review.ask-review', state: wrote, output: wrote === 'completed' ? { sign_in: '', fixed: [], summary: '' } : undefined }]);
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
     const inputs = { planned: JSON.stringify({ status: 'planned', reason: '', sign_in: '', ...planned }), extracted: JSON.stringify(extracted), stack };
-    const { output } = runScript('engineer-plan/scripts/result.ts', inputs, { artifacts });
+    const { output } = runScript('engineer-plan/scripts/result.ts', inputs, { artifacts, env: { NODE_OUTCOMES_FILE: listing } });
     const read = (file: string) => readFileSync(join(artifacts, file), 'utf8');
     return { output, artifacts, read, prs: () => JSON.parse(read('plan/slices.json')).map((s: { units: Unit[] }) => s.units.map(u => u.id)) };
   }
@@ -66,6 +68,7 @@ describe('plan result', () => {
     // One that waited for a sign-in was written after it, or still could not be.
     const waited = { status: 'blocked', reason: 'Figma asks to sign in', sign_in: 'Figma' };
     expect(run('auto', plan(), waited).output).toMatchObject({ status: 'approved', units: 2 });
+    expect(run('auto', plan(), waited, 'failed').output).toMatchObject({ status: 'blocked', reason: 'The plan was not finished after the sign-in: the step that wrote it failed.' });
     expect(run('auto', plan([], [], []), waited).output).toMatchObject({ status: 'blocked', reason: 'Figma asks to sign in' });
     expect(run('auto', null, { status: 'needs-spec', reason: 'no direction' }).output).toMatchObject({ status: 'needs-spec', reason: 'no direction' });
   });

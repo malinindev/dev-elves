@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { LIMITS } from '../../.shared/flow.ts';
 import { current, exists, type Journal, read, type Scenario, START, write } from '../../.shared/journal.ts';
+import { expiredLogin } from '../../.shared/logins.ts';
 
 export type Slice = { name: string; title: string; branch: string; units: { id: string; title: string }[] };
 type Planned = { id: string; title: string; main: boolean; devices: string[]; units: string[] };
@@ -28,10 +29,18 @@ export function branchFor(slice: Slice, key: string, taken: Set<string>): string
   return name;
 }
 
-/** Every branch of the repository, here and on GitHub. */
-function takenBranches(): Set<string> {
+/** Every branch of the repository, here and on GitHub; what to sign in to when GitHub refuses. */
+function takenBranches(): Set<string> | { sign_in: string } {
   const local = execFileSync('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { encoding: 'utf8' }).split('\n');
-  const remote = execFileSync('git', ['ls-remote', '--heads', 'origin'], { encoding: 'utf8', timeout: 60_000 }).split('\n').map(line => line.split('refs/heads/')[1] ?? '');
+  let listed = '';
+  try {
+    listed = execFileSync('git', ['ls-remote', '--heads', 'origin'], { encoding: 'utf8', timeout: 60_000 });
+  } catch (error) {
+    const signIn = expiredLogin();
+    if (!signIn) throw error;
+    return { sign_in: signIn };
+  }
+  const remote = listed.split('\n').map(line => line.split('refs/heads/')[1] ?? '');
   return new Set([...local, ...remote].filter(Boolean));
 }
 
@@ -40,9 +49,8 @@ function load<T>(file: string, fallback: T): T {
   return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as T) : fallback;
 }
 
-function first(): Journal {
+function first(taken: Set<string>): Journal {
   const slices = load<Slice[]>('plan/slices.json', []);
-  const taken = takenBranches();
   const allowed = input('qa_devices').split(',').map(d => d.trim()).filter(Boolean);
   const scenarios = load<Planned[]>('qa/scenarios.json', []).flatMap(({ id, title, main, devices, units }) => {
     const own = devices.filter(d => allowed.includes(d));
@@ -61,6 +69,10 @@ function first(): Journal {
 }
 
 if (import.meta.main) {
-  write(exists() ? current(read(), process.env.ARTIFACTS_DIR ?? '') : first());
-  emit({ started: true });
+  const taken = exists() ? new Set<string>() : takenBranches();
+  if ('sign_in' in taken) emit({ started: false, sign_in: taken.sign_in });
+  else {
+    write(exists() ? current(read(), process.env.ARTIFACTS_DIR ?? '') : first(taken));
+    emit({ started: true, sign_in: '' });
+  }
 }

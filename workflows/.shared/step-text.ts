@@ -78,6 +78,7 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
         before_review: none(settings.before_review, 'the project\'s lint and types, for what this pull request changed'),
         advisory: settings.advisory.trim() ? `Then once, with \`PR_BASE\` set to the commit \`${step.before?.[below] || below}\`, the project's advisory checks, which block nothing:\n\n${settings.advisory.trim()}\n\nFix what they are right about; what is wrong, or what the plan needs as it is, you leave. Do not run them again.` : '',
         task: reviewTask(at), tasks_dir: tasksDir(), config_dir: configDir(), changed_below: changedBelow(journal, at, step),
+        above: journal.prs.slice(at + 1).some(pr => step.before?.[pr.branch]) ? `The branches above it exist already: check out \`${common.branch}\` for the checks and the review, and the top branch again at the end.` : '',
         out_of_scope: later ? `Out of scope, to be written into every round: the units of the pull requests above this one, ${later}. Their absence here is no finding.` : '',
         made: made(journal, at),
       };

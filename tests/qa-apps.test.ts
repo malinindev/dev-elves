@@ -254,9 +254,9 @@ describe('blind QA start', () => {
     expect(starts()).toBe(2);
     first.stop();
   }, 30_000);
-  test('an app started ahead that serves a build starts again when the review changed the code', () => {
-    for (const [command, expected] of [[`echo build >/dev/null; echo start >> "$HOME/starts"; ${server}`, 2], [`echo start >> "$HOME/starts"; ${server}`, 1]] as const) {
-      const first = start({ command }, { env: { HOME: scratch() } });
+  test('an app started ahead that serves a build, or whose data a seed made, starts again when the review changed the code', () => {
+    for (const [command, expected, seed] of [[`echo build >/dev/null; echo start >> "$HOME/starts"; ${server}`, 2, ''], [`echo start >> "$HOME/starts"; ${server}`, 2, 'true'], [`echo start >> "$HOME/starts"; ${server}`, 1, '']] as const) {
+      const first = start({ command, seed }, { env: { HOME: scratch() } });
       const again = () => runScript('engineer-qa/scripts/start.ts', first.inputs, { artifacts: first.artifacts, cwd: first.dir, env: { PATH: first.path, HOME: String(first.home) } }).output;
       const starts = () => readFileSync(join(String(first.home), 'starts'), 'utf8').trim().split('\n').length;
       again();

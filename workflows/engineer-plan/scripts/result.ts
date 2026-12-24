@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, refuse } from 'archon:script';
 import { PLANNED_MCP } from '../../.shared/mcp.ts';
+import { lastOutput } from '../../.shared/outcomes.ts';
 import { SCENARIO_FILES } from '../../.shared/qa-app.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
@@ -80,8 +81,11 @@ const twice = (ids: string[]) => new Set(ids).size !== ids.length;
 const fail = (reason: string, status = 'blocked') => emit({ status, reason, units: 0, prs: 0, scenarios: 0 });
 if (import.meta.main) {
   // One that waited for a sign-in was written after it, in the review's step, if it could be.
-  const resumed = planned.status === 'blocked' && planned.sign_in.trim() && extracted?.units.length;
-  if (planned.status !== 'planned' && !resumed) fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
+  const later = planned.status === 'blocked' && planned.sign_in.trim() && extracted?.units.length;
+  // Only a step that reported says that the plan is whole.
+  const whole = later && lastOutput('review.ask-review');
+  if (later && !whole) fail('The plan was not finished after the sign-in: the step that wrote it failed.');
+  else if (planned.status !== 'planned' && !whole) fail(planned.reason, planned.status === 'needs-spec' ? 'needs-spec' : 'blocked');
   else if (!extracted?.units.length) refuse('the plan has no implementation units');
   else if (twice(extracted.units.map(u => u.id))) fail(`The plan names a unit twice: ${extracted.units.map(u => u.id).join(', ')}`);
   else if (twice(extracted.scenarios.map(s => s.id))) fail(`The plan names an acceptance scenario twice: ${extracted.scenarios.map(s => s.id).join(', ')}`);

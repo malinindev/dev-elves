@@ -9,7 +9,7 @@ sign-in-review: { decision: continue, text: "" }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", devices: [desktop], units: [U1], steps: "Open the report.", files: [], to_make: [] }], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 1 }
 plan__on-plan-approved: { status: skipped }
-deliver__init: { started: true }
+init: { started: true, sign_in: '' }
 author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
 consult: { decision: continue, guidance: "Read the table first", spec_amendment: "" }
 requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }

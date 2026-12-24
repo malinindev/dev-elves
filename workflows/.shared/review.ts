@@ -87,20 +87,21 @@ const lastComplete = (all: Round[]) => all.findLastIndex(({ report }) => !incomp
  * What a review leaves: the findings of its last complete round, and of the rounds that failed after
  * it, for a reviewer that did report may have found what no other round did. Each `<round>/<ID>`.
  */
-const found = (all: Round[]): Finding[] =>
-  all.slice(Math.max(0, lastComplete(all))).flatMap(({ name, report }) => [...(report?.findings ?? []), ...questions(report)].map(f => ({ ...f, id: `${name}/${f.id}` })));
+const found = (all: Round[]): Finding[] => findingsOf(all.slice(Math.max(0, lastComplete(all))));
+const findingsOf = (some: Round[]): Finding[] =>
+  some.flatMap(({ name, report }) => [...(report?.findings ?? []), ...questions(report)].map(f => ({ ...f, id: `${name}/${f.id}` })));
 /** revmux could not verify it, as it does the others. */
 const unverified = (f: Finding) => (f.verdict === 'unverified' ? ' (nobody verified it)' : '');
 
-/** How the review of this name ended. */
-export function reviewEnd(task: string, artifacts = process.env.ARTIFACTS_DIR ?? ''): ReviewEnd {
+/** How the review of this name ended; `whole`: with the findings of every round, for one whose fixes are gone. */
+export function reviewEnd(task: string, whole = false, artifacts = process.env.ARTIFACTS_DIR ?? ''): ReviewEnd {
   const all = rounds(task, artifacts);
   const failures = all.length - 1 - lastComplete(all);
   return {
     rounds: all.length,
     problem: !all.length ? 'no round of it was run' : failures ? incomplete(all.at(-1)?.report ?? null) : '',
     failures,
-    findings: found(all).map(f => ({ id: f.id, gating: gates(f), line: `[${f.severity}] ${f.title}${place(f)}${unverified(f)}` })),
+    findings: (whole ? findingsOf(all) : found(all)).map(f => ({ id: f.id, gating: gates(f), line: `[${f.severity}] ${f.title}${place(f)}${unverified(f)}` })),
   };
 }
 

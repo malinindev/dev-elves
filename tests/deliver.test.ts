@@ -158,7 +158,7 @@ describe('a run from the plan to its pull requests', () => {
     // One request to revmux: its scope, what is not in it, and the project's checks once before it.
     const review = tasks[2] ?? '';
     expect(review).toContain('**revmux fix until clean, ask no\nquestions.**');
-    expect(review).toContain(`this pull request, commits \`${w.all.base}..HEAD\` on branch \`feature/pdf-7-totals\``);
+    expect(review).toContain(`this pull request, commits \`${w.all.base}..feature/pdf-7-totals\` on branch \`feature/pdf-7-totals\``);
     expect(review).toContain('Out of scope, to be written into every round: the units of the pull requests above this one, U3 (builds U3).');
     expect(review).toContain(`--task pr-1 --tasks-dir ${join(w.artifacts, 'revmux', 'tasks')} --config-dir ${join(w.artifacts, 'revmux', 'config')}`);
     expect(review.indexOf('lint --all')).toBeGreaterThan(0);
@@ -307,7 +307,19 @@ describe('a login that expired', () => {
     writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), step: { kind: 'consult', attempt: 1, consulted: false, note: 'refused', stuck } });
     expect(w.pick()).toMatchObject(asks);
     codex('exit 0');
-    expect(w.pick('continue').kind).toBe('consult');
+    const asked = w.pick('continue');
+    expect(asked.kind).toBe('consult');
+    // What is to be decided is said still.
+    expect(asked.task).toStartWith('refused\n');
+  }, 30_000);
+  test('of GitHub stops the start of the journal, which goes on once a person has signed in', () => {
+    const w = world({ a: ['U1'] });
+    rmSync(join(w.artifacts, 'journal.json'));
+    w.git('remote', 'set-url', 'origin', join(w.dir, 'refused'));
+    expect(() => w.script('init')).toThrow('init failed');
+    w.signOut(true);
+    expect(w.script('init')).toEqual({ started: false, sign_in: expect.stringContaining('The GitHub login has expired') });
+    expect(existsSync(join(w.artifacts, 'journal.json'))).toBe(false);
   }, 30_000);
   test('of the test accounts asks before QA goes on without them', () => {
     const w = world({ a: ['U1'] }, {}, [scenario('AE1')]);
@@ -363,6 +375,40 @@ describe('what the author leaves in the checkout', () => {
     expect(readFileSync(join(w.artifacts, 'doc.md'), 'utf8')).toContain('(changed at implementation, U1: R2 holds for admins only.)');
     expect(readFileSync(join(w.artifacts, 'deviations.md'), 'utf8')).toBe('- U1: R2 holds for admins only.\n');
   }, 30_000);
+  describe('a review its author could not end', () => {
+    /** The review of the second pull request, after two rounds whose fixes are committed on both branches. */
+    function stuckReview(leave: (w: World) => void) {
+      const w = world({ a: ['U1'], b: ['U2'] });
+      w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
+      const first = w.pick();
+      w.reviewed(0, []);
+      w.record(first, { author: done() });
+      w.record(w.pick(), { author: (w.commit('U2.txt'), done()) });
+      const review = w.pick();
+      expect(review.step).toBe('review b');
+      const before = w.git('rev-parse', 'feature/b');
+      w.reviewed(1, [{ id: 'x', severity: 'major', title: 'Loses the sum' }]);
+      w.reviewed(1, [{ id: 'x', severity: 'major', title: 'Rounds down' }]);
+      w.commit('fix.txt');
+      const fixed = w.git('rev-parse', 'feature/b');
+      leave(w);
+      w.record(review, { author: done({ status: 'stuck', summary: 'the branches conflict', fixed: ['2-round/x'] }) });
+      return { w, before, fixed, at: () => w.git('rev-parse', 'feature/b') };
+    }
+
+    test('keeps its fixes when only another branch is checked out', () => {
+      const { w, fixed, at } = stuckReview(each => each.git('checkout', '-q', 'feature/a'));
+      expect([at(), w.git('branch', '--show-current')]).toEqual([fixed, 'feature/b']);
+      expect(w.remarks()).toEqual([expect.stringContaining('was stopped before its end: the branches conflict')]);
+    }, 30_000);
+    test('names what every round found when the branches had to go back', () => {
+      const { w, before, at } = stuckReview(each => { each.git('checkout', '-q', 'feature/a'); each.commit('lower.txt'); });
+      expect([at(), w.git('branch', '--show-current')]).toEqual([before, 'feature/b']);
+      expect(w.remarks()).toEqual([expect.stringContaining('its fixes were taken back'), expect.stringContaining('Loses the sum'), expect.stringContaining('Rounds down')]);
+      expect(w.remarks()[0]).toContain('refs/ew/undone/');
+      expect(w.journal().prs[1]).toMatchObject({ status: 'done', reviewed: before, review: 'stopped after 2 rounds with 2 serious findings open' });
+    }, 30_000);
+  });
   test('a fix given up is undone, with the branches back where they were', () => {
     const w = world({ a: ['U1'] });
     w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
@@ -840,6 +886,39 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     mkdirSync(join(from, 'plan'));
     writeFileSync(join(from, 'plan', 'approved-doc.md'), '# Plan');
     expect(start().stderr).toContain('before 0.13.0');
+  }, 30_000);
+  test('scenarios a journal of 0.17 was still to replay after a fix are checked again', () => {
+    const w = world({ a: ['U1'], b: ['U2'] }, {}, [scenario('AE1'), { ...scenario('AE2'), units: ['U2'] }, scenario('AE3')]);
+    const older = w.journal();
+    const files: Record<string, string[]> = { U1: ['a.ts'], U2: ['b.ts'] };
+    const write = (more: object) => writeJson(join(w.artifacts, 'journal.json'), {
+      ...older, stage: 'publish', prs: older.prs.map(pr => ({ ...pr, status: 'done', units: pr.units.map(u => ({ ...u, done: true, files: files[u.id] })) })),
+      scenarios: older.scenarios.map(s => ({ ...s, status: s.id === 'AE3' ? 'unconfirmed' : 'pass' })), todo: [{ kind: 'replay', all: false }, { kind: 'publish' }], ...more,
+    });
+    write({ stale: ['a.ts'] });
+    w.goOn();
+    const again = { kind: 'validate' as const, scenarios: ['AE1@desktop'], requirements: [] };
+    expect(w.journal().todo).toEqual([again, { kind: 'publish' }]);
+    // Once: a resumed run reads its journal again.
+    w.script('init');
+    expect(w.journal().todo).toEqual([again, { kind: 'publish' }]);
+    write({ stale: [] });
+    w.script('init');
+    expect(w.journal().todo).toEqual([{ kind: 'publish' }]);
+    // A replay not queued yet, of a journal that checks.
+    write({ stage: 'validate', stale: ['b.ts'], todo: [] });
+    w.script('init');
+    expect(w.journal().todo).toEqual([{ ...again, scenarios: ['AE2@desktop'] }]);
+  }, 30_000);
+  test('a pull request a 0.17 run had in review below another is reviewed on its own branch', () => {
+    const w = world({ a: ['U1'], b: ['U2'] });
+    w.record(w.pick(), { author: (w.commit('U1.txt'), done()) });
+    expect(w.pick().task).not.toContain('The branches above it');
+    w.git('branch', 'feature/b', 'feature/a');
+    writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), step: null });
+    const { task } = w.pick();
+    expect(task).toContain('check out `feature/a` for the checks and the review');
+    expect(task).toContain('..feature/a` on branch `feature/a`');
   }, 30_000);
   test('a journal of 0.17 goes on: what it had checked and replayed is dropped, what was in review is reviewed by the author', () => {
     const w = world({ a: ['U1'], b: ['U2'] }, {}, [scenario('AE1')]);

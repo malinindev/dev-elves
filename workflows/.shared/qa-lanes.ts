@@ -86,8 +86,13 @@ export function planLanes(checks: (Named & { main: boolean })[], lanes: number, 
 }
 
 type Current = { checks: Check[]; started: number };
-const inHand = (lane: number, dir: string) => read<Current>(join(laneDir(lane, dir), 'current.json'), { checks: [], started: 0 });
-const queued = (lane: number, dir: string) => read<Check[]>(join(laneDir(lane, dir), 'queue.json'), []);
+/** Before 0.18.0 what an earlier session saw was `seen`, with no `looks`, and a run may go on from those. */
+const asKept = ({ seen, ...check }: Check & { seen?: Omit<Seen, 'looks'> }): Check => (seen && !check.kept ? { ...check, kept: { ...seen, looks: [] } } : check);
+const inHand = (lane: number, dir: string): Current => {
+  const { checks, started } = read<Current>(join(laneDir(lane, dir), 'current.json'), { checks: [], started: 0 });
+  return { checks: checks.map(asKept), started };
+};
+const queued = (lane: number, dir: string) => read<Check[]>(join(laneDir(lane, dir), 'queue.json'), []).map(asKept);
 
 /**
  * Takes the lane's next group off its queue: the first check and up to GROUP_SIZE - 1 more on the

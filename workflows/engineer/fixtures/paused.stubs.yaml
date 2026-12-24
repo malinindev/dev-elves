@@ -7,7 +7,7 @@ reviewed: { done: true, sign_in: "" }
 plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
 plan__on-plan-approved: { status: skipped }
-deliver__init: { started: true }
+init: { started: true, sign_in: '' }
 author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
 ask: { decision: stop, text: "" }
 deliver__settle: { published: false, summary: "Published.", failed: [] }

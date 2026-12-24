@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Answer, type Check, cutOff, finishRound, judge, lanesFinished, pickGroup, planLanes, putBack, recordLane } from '../workflows/.shared/qa-lanes.ts';
+import { type Answer, type Check, cutOff, finishRound, judge, lanesFinished, pickGroup, planLanes, putBack, readResults, recordLane, type Result } from '../workflows/.shared/qa-lanes.ts';
 import { callsFile, parts, rawVideo, videoOf } from '../workflows/.shared/qa-video.ts';
 import { fakePlaywright, outcomes, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -46,6 +46,15 @@ describe('blind QA result', () => {
     const output = runScript('engineer-qa/scripts/finish.ts', { problem: '', error: '' }, { artifacts }).output;
     expect(output).toMatchObject({ ran: true, passed: false, problem: 'failed' });
     expect(JSON.parse(readFileSync(join(artifacts, 'qa', 'results.json'), 'utf8'))).toEqual([{ ...kept, lane: 1 }, expect.objectContaining({ id: 'AE2', status: 'blocked', observed: expect.stringContaining('Not checked') })]);
+  });
+  test('what a session of 0.17 saw while an app was down is read under its old name', () => {
+    const dir = join(scratch(), 'qa');
+    planLanes(checksOf('AE1'), 1, dir);
+    const seen = { id: 'AE1', device: 'desktop', status: 'fail', observed: 'Error 502' };
+    writeFileSync(join(dir, 'lanes', '1', 'queue.json'), JSON.stringify([{ ...checksOf('AE1')[0], attempt: 2, note: 'stopped', seen }]));
+    expect(pickGroup(1, dir)).toEqual([expect.objectContaining({ kept: { ...seen, looks: [] } })]);
+    recordLane(1, null, dir);
+    expect(readResults(join(dir, 'lanes', '1', 'results.json'))).toEqual([{ ...seen, looks: [], lane: 1 } as Result]);
   });
   test('only the checks asked for are judged; results of others stay in the file', () => {
     const { output, recorded, report } = finish([pass('AE1', 'mobile')], { asked: ['AE1@mobile'], before: [pass('AE1'), { ...pass('AE3'), status: 'fail' }] });

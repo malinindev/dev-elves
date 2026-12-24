@@ -1,7 +1,7 @@
 # The run goes on from an earlier one that had its plan (`--adopt`): no new plan, straight to the
 # steps the earlier run's journal has left.
 start: { base: abc123, planned: true, has_spec: false, spec_approved: false, task_key: PPW-1 }
-deliver__init: { started: true }
+init: { started: true, sign_in: '' }
 author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
 deliver__settle: { published: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }

@@ -4,8 +4,8 @@
 import { appendFileSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { applyAuthor, applyDecision, applyValidation, applyWatch, type Applied, type AuthorResult, type Decision, type Facts, type Leave, type Validation, type Watched } from '../../.shared/flow.ts';
-import { changedFiles, cleanUp, commitOf, forkPoint, keepUndone, refsOf, restore, stackProblem } from '../../.shared/git-stack.ts';
+import { applyAuthor, applyDecision, applyValidation, applyWatch, reviewTakenBack, type Applied, type AuthorResult, type Decision, type Facts, type Leave, type Validation, type Watched } from '../../.shared/flow.ts';
+import { changedFiles, cleanUp, commitOf, currentBranch, forkPoint, git, keepUndone, refsOf, restore, stackProblem } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 import { latestOutput } from '../../.shared/outcomes.ts';
@@ -57,14 +57,18 @@ function amend(step: Step, amendment: string) {
 function apply(journal: Journal, step: Step): Leave[] {
   const act = (applied: Applied, undone: Step) => {
     if (applied.amend?.trim()) amend(step, applied.amend.trim());
-    const branches = Object.keys(undone.before ?? {});
-    if (applied.undo) {
-      const kept = keepUndone(`refs/ew/undone/${number}`, undone.before ?? {});
-      if (kept.length) appendFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'undone.md'), `- The step ${undone.kind} ${undone.unit ?? ''} was taken back; its work is kept in the run's repository: ${kept.join(', ')}\n`);
-      cleanUp();
-    }
-    if (applied.undo && (applied.undo === 'all' || stackProblem(journal.base, branches, branches.at(-1) ?? ''))) restore(undone.before ?? {}, branches.at(-1) ?? '');
-    return applied.remarks;
+    if (!applied.undo) return applied.remarks;
+    const before = undone.before ?? {};
+    const top = Object.keys(before).at(-1) ?? '';
+    const kept = keepUndone(`refs/ew/undone/${number}`, before);
+    if (kept.length) appendFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'undone.md'), `- The step ${undone.kind} ${undone.unit ?? ''} was cut short; what it had made is kept in the run's repository: ${kept.join(', ')}\n`);
+    cleanUp();
+    // A checkout left on another branch is no reason to take back what is committed.
+    if (commitOf(`refs/heads/${top}`) && currentBranch() !== top) git('checkout', '--quiet', top);
+    if (applied.undo !== 'all' && !stackProblem(journal.base, Object.keys(before), top)) return applied.remarks;
+    restore(before, top);
+    if (undone.kind !== 'review') return applied.remarks;
+    return reviewTakenBack(journal, undone, { problem: '', moved: false, files: [], tips: Object.values(before), review: reviewEnd(reviewTask(undone.pr ?? 0), true) }, kept.join(', '));
   };
   switch (step.kind) {
     case 'consult':

@@ -1,6 +1,7 @@
 # Get this pull request reviewed until it is clean
 
-It is {{pr}}, units {{units}}. Its changes: `git diff {{below}} HEAD`.
+It is {{pr}}, units {{units}}. Its changes: `git diff {{below}} {{branch}}`.
+{{above}}
 
 **1. Read it over once**, the whole diff. Look for code the repository already has and you wrote
 again, and for comments and documents the change made untrue. Fix what you find.
@@ -17,7 +18,7 @@ Commit. {{made}}
 questions.** The skill's own rules hold: what gates, how to fix, how many rounds, when to stop, with
 its recommended choice wherever it would ask. What it does not know:
 
-- Scope: this pull request, commits `{{below}}..HEAD` on branch `{{branch}}`. Commit on this branch;
+- Scope: this pull request, commits `{{below}}..{{branch}}` on branch `{{branch}}`. Commit on this branch;
   a finding about code of a lower pull request is fixed there, by the rule of the stack.
 - What to judge by: the units above, as `$ARTIFACTS_DIR/doc.md` plans them, its requirements and what
   it puts out of scope, and `$ARTIFACTS_DIR/qa/decisions.md` when it exists. Give the reviewers copies.

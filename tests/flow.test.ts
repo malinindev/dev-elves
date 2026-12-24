@@ -169,9 +169,9 @@ describe('a login that expired', () => {
   test('goes on with the same step in a new run too, from where the branches were when it began', () => {
     const j = journal();
     const before = { b1: 'c1' };
-    j.step = { kind: 'ask', attempt: 1, consulted: false, note: 'Codex: codex login', stuck: { kind: 'fix-validation', attempt: 2, consulted: false, note: '', before } };
+    j.step = { kind: 'ask', attempt: 1, consulted: false, note: 'Codex: codex login', stuck: { kind: 'fix-validation', attempt: 2, consulted: false, note: 'The branch was dirty.', before } };
     goOn(j, 0);
-    expect(j.step).toMatchObject({ kind: 'fix-validation', attempt: 1, before, note: expect.stringContaining('Codex: codex login') });
+    expect(j.step).toMatchObject({ kind: 'fix-validation', attempt: 1, before, note: expect.stringMatching(/^The branch was dirty\.\n\n.*Codex: codex login/) });
     j.step = { kind: 'ask', attempt: 1, consulted: false, note: '' };
     goOn(j, 0);
     expect(j.step).toBeNull();

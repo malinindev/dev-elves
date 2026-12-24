@@ -166,6 +166,8 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
   mkdirSync(RUNTIME_DIR(), { recursive: true });
   mkdirSync(QA_DIR(), { recursive: true });
   const redact = redactor(settings.login);
+  // The seed too reads the code as it is now.
+  const startedOn = headCommit();
   const seed = settings.seed.trim();
   if (seed) {
     const seeded = spawnSync(guard, ['--kill-after=30s', '5m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -173,7 +175,7 @@ export async function startApps(settings: Settings, deadline: number): Promise<S
     writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
     if (seeded.status !== 0) return { problem: 'environment', error: `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}` };
   }
-  writeFileSync(STARTED_ON_FILE(), headCommit());
+  writeFileSync(STARTED_ON_FILE(), startedOn);
   const saved = existsSync(APPS_FILE()) ? (JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[]) : [];
   const running: Running[] = [];
   for (const app of appsForChange(apps, settings.base)) {
@@ -464,7 +466,7 @@ export function noteAhead(pid: number) {
 const servesBuild = (app: App) => /\bbuild\b/.test(app.start);
 /**
  * The apps the last start left running, when a round can use them: they are all it needs, they
- * answer, and none serves a build of code that has changed. Otherwise [].
+ * answer, and no code has changed since when one serves a build or a seed made their data. Otherwise [].
  */
 export async function runningApps(settings: Settings): Promise<Running[]> {
   const configured = configuredApps(settings);
@@ -472,7 +474,7 @@ export async function runningApps(settings: Settings): Promise<Running[]> {
   const running = JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[];
   const needed = appsForChange(configured, settings.base);
   const startedOn = existsSync(STARTED_ON_FILE()) ? readFileSync(STARTED_ON_FILE(), 'utf8') : '';
-  const usable = needed.every(app => running.some(({ name }) => name === app.name)) && (startedOn === headCommit() || !needed.some(servesBuild));
+  const usable = needed.every(app => running.some(({ name }) => name === app.name)) && (startedOn === headCommit() || !(settings.seed.trim() || needed.some(servesBuild)));
   return usable ? running : [];
 }
 

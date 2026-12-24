@@ -176,8 +176,9 @@ export function finish(journal: Journal, outcome: Journal['outcome'], reason = '
   Object.assign(journal, { stage: 'finished', step: null, todo: [], outcome, reason });
 }
 
-/** The step that waited for a sign-in, to go on with once a person has renewed it. */
-const signedIn = (stuck: Step, note: string): Step => ({ ...stuck, attempt: 1, note: `This step stopped for a sign-in (${note}), which a person has renewed. Go on from what is done already.` });
+/** The step that waited for a sign-in, to go on with once a person has renewed it. What a decision is asked about is its note, and stays as it is. */
+const signedIn = (stuck: Step, note: string): Step =>
+  stuck.kind === 'consult' ? { ...stuck, attempt: 1 } : { ...stuck, attempt: 1, note: [stuck.note, `This step stopped for a sign-in (${note}), which a person has renewed. Go on from what is done already.`].filter(Boolean).join('\n\n') };
 
 /**
  * A person's answer to a pause. `goOn` works on: for as long again after the time ran out, or with
@@ -325,6 +326,14 @@ function reviewEnded(journal: Journal, current: Step, fixed: string[], { review,
   pr.review = gating ? `stopped after ${rounds} with ${gating} serious ${gating === 1 ? 'finding' : 'findings'} open` : cutShort ? `stopped after ${rounds}` : `clean after ${rounds}`;
   return [...(cutShort ? [`The code review (revmux) was stopped before its end: ${cutShort}`] : []), ...lines];
 }
+
+/**
+ * The branches of a review that was cut short did not hold together and went back to where it
+ * found them (`facts`, with the findings of every round): what it had fixed is open again. `kept`
+ * says where its commits are. Returns what to leave open instead of what the review left.
+ */
+export const reviewTakenBack = (journal: Journal, current: Step, facts: Facts, kept: string): Leave[] =>
+  reviewEnded(journal, current, [], facts, `its branches no longer stood on each other, so its fixes were taken back. They are only in the repository of the run: ${kept}`).map(text => ({ scope: scopeOf(journal, current.pr), text }));
 
 /** The last round of fixes starts with an independent look at what survived the ones before. */
 export const needsLook = (journal: Journal, current: Step) =>
