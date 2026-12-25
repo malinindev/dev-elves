@@ -58,7 +58,7 @@ describe('the check of a machine', () => {
     const check = machine();
     const refused = check('', {}, { verify_command: 'pnpm lint', qa_login: 'QA_EMAIL' });
     expect(refused.output).toBeNull();
-    expect(refused.stderr).toContain('verify_command is set but does nothing since 0.12.0, and commit_checks, which replaced it, is empty: run /setup-repo, which moves it.');
+    expect(refused.stderr).toContain('verify_command is set but does nothing since 0.12.0, and commit_checks, which replaced it, is empty: run /elf-setup-repo, which moves it.');
     expect(refused.stderr).toContain('qa_login is set but does nothing since 0.12.0, and qa_login_test');
     expect(refused.stderr).not.toContain('integration_command');
     expect(check('true', {}, { verify_command: 'pnpm lint', integration_command: 'pnpm test', final_checks: 'true' }).output).toEqual({ ready: true });

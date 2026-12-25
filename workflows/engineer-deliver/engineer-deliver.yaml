@@ -96,7 +96,7 @@ nodes:
           command: author
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-builder', sonnet]
-          plugins: [compound-engineering@engineering-workflows, revmux@engineering-workflows]
+          plugins: [compound-engineering@dev-elves, revmux@dev-elves]
           skills: [compound-engineering:ce-debug, compound-engineering:ce-compound, revmux:revmux]
           # A test run or a push with its hooks may take this long without a word.
           idle_timeout: 2700000

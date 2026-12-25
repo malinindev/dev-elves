@@ -10,9 +10,9 @@ description: |
   requests. It asks a person only to sign in again when a login has expired, and after 48 hours
   whether to go on. A run that failed on the machine's or the network's fault goes on from where it
   was with `archon workflow resume`; one that met a fault of the pack goes on in a new run on a fixed
-  version (`--adopt <run>`, through the /engineer skill), which keeps its plan, code, reviews and
+  version (`--adopt <run>`, through the /elf-engineer skill), which keeps its plan, code, reviews and
   results. Ends with a table of time and tokens by step.
-  With `lite` (/engineer-lite) there is no planning step, no QA and no requirements check: an author on
+  With `lite` (/elf-engineer-lite) there is no planning step, no QA and no requirements check: an author on
   Opus plans the task in a few lines, does it in one pull request or several, and the rest is the same.
   Inputs: task (text), lite, branch; the item's specification is read automatically.
   Result: { outcome, pr_urls, document, summary }.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Sets up engineering-workflows on this machine, or connects a product repository to it.
+# Sets up dev-elves on this machine, or connects a product repository to it.
 #
 #   toolchain/setup.sh                   install or update everything on this machine
-#   toolchain/setup.sh project [<path>]  connect a product repository (/setup-repo runs this)
+#   toolchain/setup.sh project [<path>]  connect a product repository (/elf-setup-repo runs this)
 #   toolchain/setup.sh check             report what is installed, change nothing
 #
 # Safe to rerun: each step does nothing when its tool is already at the pinned version.
@@ -11,10 +11,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=toolchain/versions.env
 . "$ROOT/toolchain/versions.env"
-PACK_ID="malinindev/engineering-workflows/workflows"
-PACK_KEY="malinindev.engineering-workflows"
+PACK_ID="malinindev/dev-elves/workflows"
+PACK_KEY="malinindev.dev-elves"
 BIN_DIR="${EW_BIN_DIR:-$HOME/.local/bin}"
-SKILLS=(setup-repo discovery specify engineer engineer-lite feature)
+SKILLS=(elf-setup-repo elf-discovery elf-specify elf-engineer elf-engineer-lite elf-feature)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -55,7 +55,7 @@ install_archon() {
   local config="${ARCHON_HOME:-$HOME/.archon}/config.yaml"
   if ! grep -qE '^defaultAssistant:' "$config" 2>/dev/null; then
     mkdir -p "$(dirname "$config")"
-    printf '\n# Set by engineering-workflows setup.sh\ndefaultAssistant: claude\n' >>"$config"
+    printf '\n# Set by dev-elves setup.sh\ndefaultAssistant: claude\n' >>"$config"
   fi
 }
 
@@ -104,17 +104,17 @@ install_ffmpeg() {
 
 install_claude_plugins() {
   say "Installing Compound Engineering and the revmux skill at the commits pinned in .claude-plugin/marketplace.json"
-  if claude plugin marketplace list 2>/dev/null | grep -q 'engineering-workflows'; then
-    claude plugin marketplace update engineering-workflows >/dev/null
+  if claude plugin marketplace list 2>/dev/null | grep -q 'dev-elves'; then
+    claude plugin marketplace update dev-elves >/dev/null
   else
     claude plugin marketplace add "$ROOT" >/dev/null
   fi
   local plugin
   for plugin in compound-engineering revmux; do
-    if claude plugin list 2>/dev/null | grep -q "$plugin@engineering-workflows"; then
-      claude plugin update "$plugin@engineering-workflows" >/dev/null
+    if claude plugin list 2>/dev/null | grep -q "$plugin@dev-elves"; then
+      claude plugin update "$plugin@dev-elves" >/dev/null
     else
-      claude plugin install "$plugin@engineering-workflows" --scope user >/dev/null
+      claude plugin install "$plugin@dev-elves" --scope user >/dev/null
     fi
   done
 }
@@ -144,7 +144,7 @@ link_skills() {
       ln -sfn "$ROOT/skills/$name" "$dir/$name"
     done
   done
-  say "Linked the skills: /setup-repo /feature /discovery /specify /engineer /engineer-lite (Codex: \$setup-repo …)"
+  say "Linked the skills: /elf-setup-repo /elf-feature /elf-discovery /elf-specify /elf-engineer /elf-engineer-lite (Codex: \$elf-setup-repo …)"
 }
 
 report() {
@@ -164,7 +164,7 @@ report() {
   codex login status >/dev/null 2>&1 || warn "Codex is not signed in: run 'codex login'"
   local plugin
   for plugin in compound-engineering revmux; do
-    claude plugin list 2>/dev/null | grep -q "$plugin@engineering-workflows" ||
+    claude plugin list 2>/dev/null | grep -q "$plugin@dev-elves" ||
       warn "The $plugin plugin is not installed for Claude Code"
   done
 }
@@ -185,6 +185,7 @@ case "${1:-}" in
   check) report ;;
   "")
     check_prerequisites
+    "$ROOT/toolchain/leave-old-name.sh" check
     install_archon
     install_bun
     install_revmux
@@ -193,9 +194,11 @@ case "${1:-}" in
     install_claude_plugins
     install_pack
     link_skills
+    say "Moving from engineering-workflows, the old name, where it is installed"
+    "$ROOT/toolchain/leave-old-name.sh" move "$ROOT/toolchain/setup.sh"
     say "Done"
     report
-    printf "\nNext: in a product repository, run /setup-repo in Claude Code (in Codex, \$setup-repo).\n"
+    printf "\nNext: in a product repository, run /elf-setup-repo in Claude Code (in Codex, \$elf-setup-repo).\n"
     ;;
   *) die "usage: $0 [project [<path>] | check]" ;;
 esac

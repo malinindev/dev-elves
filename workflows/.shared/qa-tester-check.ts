@@ -2,7 +2,7 @@
 // (Playwright's MCP server behind qa-tool-guard): the apps start and the users sign in, each user's
 // page opens, a file goes in through a file chooser and by a drop, and a short video is recorded and
 // cut. A break anywhere on that path would leave every scenario of a run unchecked, so
-// /setup-repo walks it once per machine.
+// /elf-setup-repo walks it once per machine.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -65,7 +65,7 @@ function client(server: ChildProcess) {
     return text;
   };
   const open = async () => {
-    await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engineering-workflows', version: '1' } });
+    await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dev-elves', version: '1' } });
     send({ method: 'notifications/initialized' });
   };
   return { open, tool };

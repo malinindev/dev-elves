@@ -3,7 +3,7 @@ description: |
   Checks once, with no task, that this machine can run Engineering for this repository: the tools and
   their logins, the project's checks on a clean checkout, the MCP servers its tasks need, the gates on
   the way to a push, and blind QA: the apps start, the test users sign in, a page opens, takes a file
-  and is recorded. /setup-repo runs it; a run of Engineering checks none of this and begins with the
+  and is recorded. /elf-setup-repo runs it; a run of Engineering checks none of this and begins with the
   plan. Fails with a list of what to fix.
 
 provider: claude

@@ -57,7 +57,7 @@ nodes:
           command: brief
           model: ['@ew-author', opus]
           effort: high
-          plugins: [compound-engineering@engineering-workflows]
+          plugins: [compound-engineering@dev-elves]
           skills: [compound-engineering:ce-ideate]
           mcp: { path: .ew-mcp.json, optional: true }
           with:
@@ -92,7 +92,7 @@ nodes:
           command: brief
           model: ['@ew-author', opus]
           effort: high
-          plugins: [compound-engineering@engineering-workflows]
+          plugins: [compound-engineering@dev-elves]
           skills: [compound-engineering:ce-ideate]
           mcp: { path: .ew-mcp.json, optional: true }
           with:

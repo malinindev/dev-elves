@@ -33,7 +33,7 @@ function runsOf(runs: Record<string, { status?: string; from?: string; files?: s
 }
 
 test('settings git does not track are read anew from the main checkout; tracked ones stay', () => {
-  const file = '.archon/packs/malinindev.engineering-workflows.yaml';
+  const file = '.archon/packs/malinindev.dev-elves.yaml';
   for (const tracked of [false, true]) {
     let there = '';
     const go = runsOf({ a: {} }, dir => {
