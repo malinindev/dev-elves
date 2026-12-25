@@ -81,7 +81,7 @@ export function linked(text: string, servers: string[]): string[] {
 /** What an HTTP server answers to a handshake now: its status, 0 when it cannot be reached. */
 async function status(server: Server): Promise<number> {
   const headers = { ...Object.fromEntries(Object.entries(server.headers ?? {}).map(([key, value]) => [key, expand(value)])), 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engineering-workflows', version: '1' } } });
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dev-elves', version: '1' } } });
   try {
     const response = await fetch(expand(server.url ?? ''), { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) });
     await response.body?.cancel();

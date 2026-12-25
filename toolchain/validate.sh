@@ -42,9 +42,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q
 mkdir -p "$tmp/.archon/workflows"
-cp -R workflows "$tmp/.archon/workflows/engineering-workflows"
+cp -R workflows "$tmp/.archon/workflows/dev-elves"
 git -C "$tmp" -c user.email=ci@example.com -c user.name=ci commit -q --allow-empty -m init
-(cd "$tmp" && archon workflow test .archon/workflows/engineering-workflows) || bad "workflow fixtures"
+(cd "$tmp" && archon workflow test .archon/workflows/dev-elves) || bad "workflow fixtures"
 
 step "Compound Engineering skills the pack names exist at the pinned commit"
 repo="$(jq -r '.plugins[] | select(.name == "compound-engineering") | .source.repo' .claude-plugin/marketplace.json)"

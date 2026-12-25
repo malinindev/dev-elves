@@ -2,7 +2,7 @@
 // task: the tools and their logins, the project's check commands on a clean checkout, the MCP servers
 // its tasks need, the gates a push passes (git hooks, Claude Code and Codex hooks), which the settings
 // must name, and blind QA's whole way, from the apps' start and the sign-in to a cut video.
-// /setup-repo runs it once per machine. Every tool is called the way a run calls it: the check
+// /elf-setup-repo runs it once per machine. Every tool is called the way a run calls it: the check
 // commands and `claude` through `bash -c`, not a login shell, which could put another `claude` first
 // on PATH.
 import { execFile, spawn, spawnSync } from 'node:child_process';
@@ -19,7 +19,7 @@ import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
 // The check commands run side by side to their end. One still running after this is stopped with all
 // it started and passes: it resolved its tools. Diff-based checks see no change here and end sooner.
 const TRIAL_MS = paced('EW_TRIAL_MS', 10 * 60_000);
-const PLUGINS = ['compound-engineering@engineering-workflows', 'revmux@engineering-workflows'];
+const PLUGINS = ['compound-engineering@dev-elves', 'revmux@dev-elves'];
 const GIT_MIN = [2, 40];
 
 type Ran = { ok: boolean; stdout: string; out: string };
@@ -152,10 +152,10 @@ export function gateProblems(listed: string, branchChecks: string, root = '.'): 
   );
   return publishGates(root).flatMap(gate => {
     const check = named.get(gate.id);
-    if (check === undefined) return [`The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`];
-    if (!check) return [`publish_gates names the gate ${gate.id} without the check that covers it: write it as ${gate.id}=<words of the final_checks command that runs its check over the whole branch>, or ${gate.id}=none when its script stops nothing (/setup-repo does this).`];
+    if (check === undefined) return [`The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /elf-setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`];
+    if (!check) return [`publish_gates names the gate ${gate.id} without the check that covers it: write it as ${gate.id}=<words of the final_checks command that runs its check over the whole branch>, or ${gate.id}=none when its script stops nothing (/elf-setup-repo does this).`];
     if (check === 'none' || branchChecks.includes(check)) return [];
-    return [`publish_gates says the gate ${gate.id} is covered by "${check}", which neither final_checks nor advisory_checks runs: put that check into final_checks, over the whole branch as the gate reads it (commit_checks runs only after a fix), or run /setup-repo.`];
+    return [`publish_gates says the gate ${gate.id} is covered by "${check}", which neither final_checks nor advisory_checks runs: put that check into final_checks, over the whole branch as the gate reads it (commit_checks runs only after a fix), or run /elf-setup-repo.`];
   });
 }
 
@@ -197,7 +197,7 @@ const RETIRED = [
 /** A retired key that is set while its replacement is empty: a run would silently skip what it did. */
 export function retiredKeyProblems(): string[] {
   return RETIRED.filter(([old, replacement]) => input(old).trim() && !input(replacement).trim()).map(
-    ([old, replacement]) => `${old} is set but does nothing since 0.12.0, and ${replacement}, which replaced it, is empty: run /setup-repo, which moves it.`,
+    ([old, replacement]) => `${old} is set but does nothing since 0.12.0, and ${replacement}, which replaced it, is empty: run /elf-setup-repo, which moves it.`,
   );
 }
 
@@ -211,7 +211,7 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
     const log = join(logs, `check-${index + 1}.log`);
     mkdirSync(logs, { recursive: true });
     writeFileSync(log, `${out}\n`);
-    return [`This command fails on a clean checkout of the base branch: \`${command}\`:\n${tail(out)}\nAll its output: ${log}\nFix it, or the command, in the pack's settings (/setup-repo).`];
+    return [`This command fails on a clean checkout of the base branch: \`${command}\`:\n${tail(out)}\nAll its output: ${log}\nFix it, or the command, in the pack's settings (/elf-setup-repo).`];
   });
 }
 

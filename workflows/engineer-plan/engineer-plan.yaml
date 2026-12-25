@@ -26,7 +26,7 @@ nodes:
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-architect', opus]
     effort: high
-    plugins: [compound-engineering@engineering-workflows]
+    plugins: [compound-engineering@dev-elves]
     skills: [compound-engineering:ce-plan]
     output_format:
       type: object
@@ -66,7 +66,7 @@ nodes:
           mcp: { path: .ew-mcp.json, optional: true }
           model: ['@ew-architect', opus]
           effort: high
-          plugins: [revmux@engineering-workflows]
+          plugins: [revmux@dev-elves]
           skills: [revmux:revmux]
           # A round of the review may take this long without a word.
           idle_timeout: 2700000

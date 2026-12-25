@@ -1,5 +1,5 @@
 ---
-description: engineering-workflows plan review — a technical plan checked against the code it will change and the task it came from, on claude plus an adversarial codex peer
+description: dev-elves plan review — a technical plan checked against the code it will change and the task it came from, on claude plus an adversarial codex peer
 model: claude/opus:high
 agents:
   - {name: grounding, lenses: [grounding, architecture], color: cyan}

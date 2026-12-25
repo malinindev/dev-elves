@@ -91,7 +91,7 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
     const from = basename(artifacts);
     const to = `run-${Number(from.slice(4)) + 1}`;
     const runs = join(root, 'archon.json');
-    writeJson(runs, { [from]: { id: from, status, started_at: '2026-12-23T00:00:00Z', workflow_name: 'malinindev/engineering-workflows:engineer', output_root: root, adopted_from_run_id: null, leave_behind: { worktree: dir, worktreeLive: true, branch: 'archon/task', adopted_by: [] }, metadata: { inputs: { task: 'Split a bill.', stack: 'auto', qa_devices: 'desktop' }, dispatch: { supplied_inputs: ['stack', 'task'] } } } });
+    writeJson(runs, { [from]: { id: from, status, started_at: '2026-12-23T00:00:00Z', workflow_name: 'malinindev/dev-elves:engineer', output_root: root, adopted_from_run_id: null, leave_behind: { worktree: dir, worktreeLive: true, branch: 'archon/task', adopted_by: [] }, metadata: { inputs: { task: 'Split a bill.', stack: 'auto', qa_devices: 'desktop' }, dispatch: { supplied_inputs: ['stack', 'task'] } } } });
     writeFileSync(join(bin, 'archon'), FAKE_ARCHON, { mode: 0o755 });
     const asked = spawnSync('bun', [CONTINUE, from, ...flags], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env, FAKE_RUNS: runs } });
     if (asked.status !== 0) throw new Error(asked.stderr);
@@ -865,7 +865,7 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     writeFileSync(join(w.dir, 'half.txt'), 'xy');
     const { started, flags, status } = w.goOn('running', ['--input', 'stack=always']);
     expect(status).toBe('cancelled');
-    expect(flags).toEqual(['workflow', 'run', 'malinindev/engineering-workflows:engineer', '--cwd', w.dir, '--item', 'PDF-7', '--adopt', 'run-1', '--input', 'task=Split a bill.', '--input', 'stack=always', '--detach', '--json']);
+    expect(flags).toEqual(['workflow', 'run', 'malinindev/dev-elves:engineer', '--cwd', w.dir, '--item', 'PDF-7', '--adopt', 'run-1', '--input', 'task=Split a bill.', '--input', 'stack=always', '--detach', '--json']);
     expect(started).toMatchObject({ planned: true, base: w.all.base, task_key: 'PDF-7' });
     // The checkout is as it was: branch, commits, what was staged and what was not.
     expect(w.git('branch', '--show-current')).toBe('feature/pdf-7-b');

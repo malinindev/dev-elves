@@ -1,10 +1,10 @@
 {
-  "name": "engineering-workflows",
+  "name": "dev-elves",
   "owner": {
     "name": "malinindev"
   },
   "metadata": {
-    "description": "Third-party Claude Code plugins that engineering-workflows runs on, pinned to exact commits."
+    "description": "Third-party Claude Code plugins that dev-elves runs on, pinned to exact commits."
   },
   "plugins": [
     {

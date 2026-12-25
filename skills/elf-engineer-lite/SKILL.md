@@ -1,10 +1,10 @@
 ---
-name: engineer-lite
-description: "Take a clear bug or task to a reviewed pull request (or a few of them) with the engineering-workflows Archon pack, the short way: no separate plan with its own review and no browser QA. Opus plans in a few lines and writes the code at once, revmux reviews it until clean, then come the pull request, CI and the bots' comments, without waiting for a person. Use when the user asks for /engineer-lite. For a large, vague or risky task (payments, sign-in, data migration), or one that needs a check in the running app, use /engineer."
+name: elf-engineer-lite
+description: "Take a clear bug or task to a reviewed pull request (or a few of them) with the dev-elves Archon pack, the short way: no separate plan with its own review and no browser QA. Opus plans in a few lines and writes the code at once, revmux reviews it until clean, then come the pull request, CI and the bots' comments, without waiting for a person. Use when the user asks for /elf-engineer-lite. For a large, vague or risky task (payments, sign-in, data migration), or one that needs a check in the running app, use /elf-engineer."
 argument-hint: "<the task, bug or tracker ID>"
 ---
 
-# /engineer-lite
+# /elf-engineer-lite
 
 Starts the Engineering workflow in its lite mode. One author on Opus reads the task and the code,
 plans in a few lines and does it: in one pull request, or in several, one after another, when it is

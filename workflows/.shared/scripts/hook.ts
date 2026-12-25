@@ -15,7 +15,7 @@ const script = normalize(input('script').trim());
 const event = input('event');
 
 function warn(message: string) {
-  console.error(`engineering-workflows: hook ${event}: ${message}`);
+  console.error(`dev-elves: hook ${event}: ${message}`);
   appendFileSync(join(artifacts, 'hooks.log'), `${new Date().toISOString()} ${event} WARNING ${message}\n`);
 }
 

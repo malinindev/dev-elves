@@ -1,10 +1,10 @@
 ---
-name: feature
-description: "Run the whole engineering-workflows chain for a feature, from a raw idea to a reviewed pull request: Discovery (brief) and Specification (spec), each approved by a person, then Engineering (plan, code, validation, PR) on its own. Use when the user asks for /feature or wants an idea taken all the way to a PR."
+name: elf-feature
+description: "Run the whole dev-elves chain for a feature, from a raw idea to a reviewed pull request: Discovery (brief) and Specification (spec), each approved by a person, then Engineering (plan, code, validation, PR) on its own. Use when the user asks for /elf-feature or wants an idea taken all the way to a PR."
 argument-hint: "<the idea or feature, or a tracker ID> [no approvals]"
 ---
 
-# /feature
+# /elf-feature
 
 Starts Discovery with the chain's target set to Engineering. Each stage starts the next on the
 same item by itself once it finishes; the user approves the brief and the specification along

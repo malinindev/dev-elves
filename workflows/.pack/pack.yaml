@@ -1,5 +1,5 @@
 # Settings every workflow of the pack reads. A project overrides them in
-# .archon/packs/malinindev.engineering-workflows.yaml under `settings:`; one run overrides
+# .archon/packs/malinindev.dev-elves.yaml under `settings:`; one run overrides
 # them with `--input name=value`.
 inputs:
   approve_brief:
@@ -50,7 +50,7 @@ inputs:
       lint, types and the tests the change touched, plus the static checks CI runs on the whole
       repository, such as dead code or the size of a pull request; never a whole browser or end-to-end
       suite. After a fix CI runs them. Each command fails on what it finds: a tool that exits 0 with
-      findings is wrapped so it does not (/setup-repo). Empty: commit_checks runs instead.
+      findings is wrapped so it does not (/elf-setup-repo). Empty: commit_checks runs instead.
   advisory_checks:
     default: ""
     section: Checks
@@ -63,18 +63,18 @@ inputs:
     section: Checks
     description: >-
       Not used since 0.12.0: replaced by commit_checks. Kept so settings files of earlier versions still load;
-      /setup-repo moves it.
+      /elf-setup-repo moves it.
   integration_command:
     default: ""
     section: Checks
     description: >-
       Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions still load;
-      /setup-repo moves it.
+      /elf-setup-repo moves it.
   start_checks:
     default: ""
     section: Checks
     description: >-
-      Commands the check of a machine (/setup-repo) runs beside commit_checks and final_checks, one per
+      Commands the check of a machine (/elf-setup-repo) runs beside commit_checks and final_checks, one per
       line: whatever would otherwise fail hours into a run, such as a sign-in only some tasks need. Each
       command leaves the checkout as it was. A run itself does not run them. Empty: none.
   required_mcp:
@@ -83,14 +83,14 @@ inputs:
     description: >-
       The MCP servers the project's tasks cannot do without, one per line as `<server>: <a request that
       only reads>`, such as `amplitude: list the events of project 123456`. The check of a machine
-      (/setup-repo) makes each request once, through a small model. The agents get every MCP server Claude
+      (/elf-setup-repo) makes each request once, through a small model. The agents get every MCP server Claude
       Code reaches on the machine either way. Empty: none.
   publish_gates:
     type: list
     default: ""
     section: Checks
     description: >-
-      The gates on the way to a push that /setup-repo found: git-pre-commit, git-pre-push, and
+      The gates on the way to a push that /elf-setup-repo found: git-pre-commit, git-pre-push, and
       each hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
       codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's
       compact JSON for a hook with no command). Each is written id=<words of the final_checks
@@ -157,7 +157,7 @@ inputs:
     section: QA
     description: >-
       Not used since 0.12.0: replaced by qa_login_test. Kept so settings files of earlier versions still load;
-      /setup-repo moves it.
+      /elf-setup-repo moves it.
   qa_fixtures:
     default: ""
     section: QA
@@ -180,7 +180,7 @@ inputs:
     description: >-
       auto: a stack of pull requests when the plan cuts the work into slices, one pull request
       otherwise; always: every multi-unit plan ships as a stack; never: one pull request.
-      In /engineer-lite the author splits the task by it.
+      In /elf-engineer-lite the author splits the task by it.
 
   review_bots:
     default: ""
@@ -189,7 +189,7 @@ inputs:
       The review bots asked for a review of every pull request after each of the first three
       pushes, one per line as `<bot login>: <request command>`, with {number} for the pull request,
       such as `chatgpt-codex-connector[bot]: gh pr comment {number} --body '@codex review'`.
-      /setup-repo finds them in the repository's past pull requests. Empty: no bot reviews are
+      /elf-setup-repo finds them in the repository's past pull requests. Empty: no bot reviews are
       requested.
 
   review_rounds:
@@ -236,7 +236,7 @@ inputs:
     description: Executable run when any run of the pack ends, with its outcome. Path relative to the project.
 
 # The chain: each stage is its own run on the same item. `target` is the last stage the chain
-# should reach, so a standalone /specify that had to write a brief first does not go on to code.
+# should reach, so a standalone /elf-specify that had to write a brief first does not go on to code.
 bindings:
   # Every edge carries the chain's own choices (approvals, stack) from the run that ended, and
   # Engineering and Specification receive exactly the result that started them.

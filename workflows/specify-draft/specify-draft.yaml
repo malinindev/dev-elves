@@ -38,7 +38,7 @@ nodes:
     command: requirements
     model: ['@ew-author', opus]
     effort: high
-    plugins: [compound-engineering@engineering-workflows]
+    plugins: [compound-engineering@dev-elves]
     skills: [compound-engineering:ce-brainstorm]
     mcp: { path: .ew-mcp.json, optional: true }
 
@@ -56,7 +56,7 @@ nodes:
     command: doc-review
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
-    plugins: [compound-engineering@engineering-workflows]
+    plugins: [compound-engineering@dev-elves]
     skills: [compound-engineering:ce-doc-review]
 
   - id: conformance

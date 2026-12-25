@@ -4,7 +4,7 @@
 // used. An item keyed by a tracker issue (PDF-123) gives the task key that branch names and PR titles
 // carry. A run that goes on from an earlier one (`--adopt`, .shared/take-over.ts) gets that run's plan
 // and journal, and the commit it started on. A lite run has no planning step: the task is laid out in its place
-// (.shared/lite.ts), and the author begins at once. The machine is not checked here: /setup-repo did it.
+// (.shared/lite.ts), and the author begins at once. The machine is not checked here: /elf-setup-repo did it.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';

@@ -1,17 +1,17 @@
 ---
-name: setup-repo
-description: "Set up the current repository for engineering-workflows: register it with Archon and the stage chain, prepare each run's checkout (dependencies, local env files), find the project's check and app-start commands, and save it all for this machine only or through a pull request for the team. Use when the user asks for /setup-repo, or a launch skill says the repository is not set up."
+name: elf-setup-repo
+description: "Set up the current repository for dev-elves: register it with Archon and the stage chain, prepare each run's checkout (dependencies, local env files), find the project's check and app-start commands, and save it all for this machine only or through a pull request for the team. Use when the user asks for /elf-setup-repo, or a launch skill says the repository is not set up."
 argument-hint: "[only for me | pull request]"
 ---
 
-# /setup-repo
+# /elf-setup-repo
 
 Run once per repository, from inside it. Rerunning is safe. Talk to the user in their language;
 keep it short.
 
 Two files hold the setup:
 
-- `.archon/packs/malinindev.engineering-workflows.yaml`, the pack's settings: the checks and how
+- `.archon/packs/malinindev.dev-elves.yaml`, the pack's settings: the checks and how
   blind QA starts the app.
 - `.archon/config.yaml`, Archon's checkout setup: each run works in a fresh checkout of the base
   branch, without `node_modules` or gitignored files, so `worktree.postCreate` installs the
@@ -20,15 +20,21 @@ Two files hold the setup:
 ## 1. Connect
 
 - `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
-  engineering-workflows with the command from its README, and stop.
+  dev-elves with the command from its README, and stop.
 - `<repo>` is the repository's main checkout:
   `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git worktree that
   is the main checkout, where runs start and Archon reads the settings from. Only the team pull
   request (5b) writes them elsewhere, in its own temporary checkout.
-- Run `~/.engineering-workflows/toolchain/setup.sh project <repo>`. It registers the repository
+- Run `~/.dev-elves/toolchain/setup.sh project <repo>`. It registers the repository
   with Archon and the chain Discovery → Specification → Engineering.
 
 ## 2. Already set up?
+
+The pack was called engineering-workflows before 0.21. When git tracks
+`.archon/packs/malinindev.engineering-workflows.yaml` and there is no settings file under the new
+name, the settings only need the new name: do it as in 5b, with `git mv` in the temporary checkout and
+the new path wherever `.archon/config.yaml` names the old one, and tell the user that runs take no
+settings until it is merged.
 
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`, then check it against step 3 and offer what is missing or out of date, one
@@ -270,10 +276,10 @@ Leave the user's checkout as it is; work in a temporary one.
 
 1. Base branch: `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.
 2. `git fetch origin <base>`, then
-   `git worktree add -b engineering-workflows-settings <tmp> origin/<base>`.
+   `git worktree add -b dev-elves-settings <tmp> origin/<base>`.
 3. In `<tmp>`, write the settings file and `.archon/config.yaml` with the checkout setup (merged
    into the existing one, if it is tracked). Commit only these two files ("Add
-   engineering-workflows settings"), `git push -u origin engineering-workflows-settings`, and
+   dev-elves settings"), `git push -u origin dev-elves-settings`, and
    `gh pr create --base <base> --fill`.
 4. `git worktree remove <tmp>`.
 5. Give the pull request link. Runs use the setup once it is merged.
@@ -285,7 +291,7 @@ before it starts, so what is missing here would stop it halfway. After a pull re
 once it is merged. From `<repo>`:
 
 ```bash
-archon workflow run malinindev/engineering-workflows:check-machine --cwd <repo> --item check-machine --detach --json
+archon workflow run malinindev/dev-elves:check-machine --cwd <repo> --item check-machine --detach --json
 archon workflow wait <runId> --json --timeout 3600
 ```
 
@@ -297,5 +303,5 @@ tell the user what is theirs (a login, a variable), and run it again.
 
 ## 7. Done
 
-One line: the repository is ready; start a task with `/feature` or `/engineer` (in Codex,
-`$feature`, `$engineer`).
+One line: the repository is ready; start a task with `/elf-feature` or `/elf-engineer` (in Codex,
+`$elf-feature`, `$elf-engineer`).

@@ -1,9 +1,11 @@
-# engineering-workflows
+# dev-elves
+
+**Дайте задачу и идите по делам. Эльфы напишут код, проверят его и откроют PR.**
 
 Вы пишете задачу в Claude Code или Codex и получаете готовый к ревью pull request: код с тестами, видео того, как это работает, и список того, что осталось под вопросом.
 
 ```text
-/engineer Итог показывает 36.666666 вместо 36.67
+/elf-engineer Итог показывает 36.666666 вместо 36.67
 ```
 
 Пакет сам планирует работу, пишет код, отдаёт его на ревью другим моделям, проверяет результат в браузере, чинит найденное и красный CI. Мержите вы.
@@ -16,10 +18,10 @@
 
 ```mermaid
 flowchart TD
-    T([Задача]) -->|"идея или проблема<br/>/feature, /discovery"| D1
-    T -->|"понятная фича<br/>/specify"| S1
-    T -->|"баг или техзадача<br/>/engineer"| E1
-    T -->|"понятная задача без риска<br/>/engineer-lite"| L1
+    T([Задача]) -->|"идея или проблема<br/>/elf-feature, /elf-discovery"| D1
+    T -->|"понятная фича<br/>/elf-specify"| S1
+    T -->|"баг или техзадача<br/>/elf-engineer"| E1
+    T -->|"понятная задача без риска<br/>/elf-engineer-lite"| L1
 
     subgraph DISC["Discovery"]
         D1["Бриф<br/>ce-ideate"] --> DA{{"Согласование брифа"}}
@@ -66,35 +68,37 @@ flowchart TD
 **2. Установите пакет.** Остальное команда поставит сама. Она же обновляет до последней версии:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/malinindev/engineering-workflows/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/malinindev/dev-elves/main/install.sh | bash
 ```
 
-**3. Подключите репозиторий.** Откройте его в Claude Code и выполните `/setup-repo`. Скилл найдёт команды проверок и запуска приложения, покажет их и спросит, как сохранить настройки: только у вас или через PR для всей команды. В конце он проверит, что на этой машине всё запускается. Если настройки ушли в PR, сначала дождитесь мержа. На новой машине и после смены настроек выполните `/setup-repo` ещё раз.
+Если стоял `engineering-workflows` (так пакет назывался до 0.21), та же команда перенесёт настройки и уберёт старое. Сначала дождитесь конца начатых запусков: пока они идут, она ничего не меняет. Команды теперь начинаются с `elf-`: был `/engineer`, стал `/elf-engineer`. Если настройки лежат в git, выполните в репозитории `/elf-setup-repo`: он переименует файл через PR.
+
+**3. Подключите репозиторий.** Откройте его в Claude Code и выполните `/elf-setup-repo`. Скилл найдёт команды проверок и запуска приложения, покажет их и спросит, как сохранить настройки: только у вас или через PR для всей команды. В конце он проверит, что на этой машине всё запускается. Если настройки ушли в PR, сначала дождитесь мержа. На новой машине и после смены настроек выполните `/elf-setup-repo` ещё раз.
 
 **4. Дайте задачу:**
 
 | Команда | Когда | Что получите |
 | --- | --- | --- |
-| `/engineer` | Баг или понятная техническая задача | PR |
-| `/engineer-lite` | То же, но попроще и без большого риска | PR быстрее и дешевле: [короткий план, без проверки в браузере](#короткий-путь-engineer-lite) |
-| `/feature` | Идея или проблема, решения ещё нет | Бриф, спецификацию и PR |
-| `/specify` | Фича понятна, нужны точные требования | Спецификацию |
-| `/discovery` | Нужно разобраться в проблеме | Бриф |
+| `/elf-engineer` | Баг или понятная техническая задача | PR |
+| `/elf-engineer-lite` | То же, но попроще и без большого риска | PR быстрее и дешевле: [короткий план, без проверки в браузере](#короткий-путь-elf-engineer-lite) |
+| `/elf-feature` | Идея или проблема, решения ещё нет | Бриф, спецификацию и PR |
+| `/elf-specify` | Фича понятна, нужны точные требования | Спецификацию |
+| `/elf-discovery` | Нужно разобраться в проблеме | Бриф |
 
-В Codex вместо `/` пишите `$`: `$engineer`, `$setup-repo`.
+В Codex вместо `/` пишите `$`: `$elf-engineer`, `$elf-setup-repo`.
 
-Скилл сам следит за работой и пишет, когда готов очередной этап. Если задача есть в трекере, назовите её номер: `/engineer ABC-123`. Он попадёт в ветку и заголовок PR.
+Скилл сам следит за работой и пишет, когда готов очередной этап. Если задача есть в трекере, назовите её номер: `/elf-engineer ABC-123`. Он попадёт в ветку и заголовок PR.
 
 ## Как запускаются скиллы
 
 Скилл сам ничего не пишет и не проверяет. Он запускает workflow в Archon, ждёт и рассказывает вам, что происходит. Работу делают шаги workflow: шаг открывает свою сессию Claude Code или Codex со своим промптом, а промпт вызывает нужный навык.
 
-Вот весь путь от `/engineer` до навыка, который пишет план:
+Вот весь путь от `/elf-engineer` до навыка, который пишет план:
 
 ```mermaid
 flowchart TD
-    A["Вы пишете /engineer в чате"]
-    B["skills/engineer/SKILL.md<br/>инструкция агенту в чате"]
+    A["Вы пишете /elf-engineer в чате"]
+    B["skills/elf-engineer/SKILL.md<br/>инструкция агенту в чате"]
     C["archon workflow run …:engineer"]
     D["workflows/engineer/engineer.yaml<br/>этап: список блоков"]
     E["workflows/engineer-plan/engineer-plan.yaml<br/>шаг plan"]
@@ -111,7 +115,7 @@ flowchart TD
 
 По шагам:
 
-1. **Скилл.** [`skills/engineer/SKILL.md`](skills/engineer/SKILL.md) — несколько строк: какой workflow запустить и с какими данными. Как запускать и вести до конца, описано один раз для всех скиллов в [`run-and-follow.md`](skills/_shared/run-and-follow.md).
+1. **Скилл.** [`skills/elf-engineer/SKILL.md`](skills/elf-engineer/SKILL.md) — несколько строк: какой workflow запустить и с какими данными. Как запускать и вести до конца, описано один раз для всех скиллов в [`run-and-follow.md`](skills/_shared/run-and-follow.md).
 2. **Workflow.** [`engineer.yaml`](workflows/engineer/engineer.yaml) — список блоков. Блок `engineer-plan` лежит в соседней папке.
 3. **Шаг.** В [`engineer-plan.yaml`](workflows/engineer-plan/engineer-plan.yaml) написано, какой промпт взять, на какой модели и какие навыки разрешены:
 
@@ -120,7 +124,7 @@ flowchart TD
      command: plan  # промпт из commands/plan.md
      model: ['@ew-architect', opus]
      effort: high
-     plugins: [compound-engineering@engineering-workflows]
+     plugins: [compound-engineering@dev-elves]
      skills: [compound-engineering:ce-plan]
    ```
 
@@ -134,12 +138,12 @@ flowchart TD
 
 | Скилл | Workflow | Какие навыки вызывают шаги |
 | --- | --- | --- |
-| `/discovery` | `discovery` | `ce-ideate` |
-| `/specify` | `specify` | `ce-brainstorm`, `ce-doc-review` |
-| `/engineer` | `engineer` | `ce-plan`, `ce-debug`, `ce-compound`, `revmux` |
-| `/engineer-lite` | `engineer` с настройкой `lite` | `ce-debug`, `ce-compound`, `revmux` |
-| `/feature` | `discovery` с целью «дойти до PR» | все по очереди |
-| `/setup-repo` | `check-machine` в конце, для проверки машины | никаких |
+| `/elf-discovery` | `discovery` | `ce-ideate` |
+| `/elf-specify` | `specify` | `ce-brainstorm`, `ce-doc-review` |
+| `/elf-engineer` | `engineer` | `ce-plan`, `ce-debug`, `ce-compound`, `revmux` |
+| `/elf-engineer-lite` | `engineer` с настройкой `lite` | `ce-debug`, `ce-compound`, `revmux` |
+| `/elf-feature` | `discovery` с целью «дойти до PR» | все по очереди |
+| `/elf-setup-repo` | `check-machine` в конце, для проверки машины | никаких |
 
 Как подключить свой плагин, написано в [разработке](#подключить-другой-плагин).
 
@@ -157,7 +161,7 @@ sequenceDiagram
     participant D as Discovery
     participant S as Specification
     participant E as Engineering
-    H->>D: /feature задача
+    H->>D: /elf-feature задача
     D->>H: бриф на согласование
     H->>D: утвердить
     D-->>S: итог continue → старт на том же item
@@ -185,7 +189,7 @@ flowchart TD
     P -->|"нужна спецификация"| SPEC(["needs-spec"])
     P --> PR["Ревью плана · revmux<br/>просит и правит та же сессия,<br/>до 3 раундов"]
     PR --> W
-    A ==>|"/engineer-lite: автор на Opus,<br/>сам пишет короткий план"| W
+    A ==>|"/elf-engineer-lite: автор на Opus,<br/>сам пишет короткий план"| W
     RS["Падение · archon resume<br/>журнал, сверка с git и GitHub"] -.-> W
     NV["Ошибка пакета · новая версия, continue-run<br/>новый запуск берёт план, код,<br/>ревью и результаты проверок"] -.-> W
 
@@ -200,7 +204,7 @@ flowchart TD
 
     FC -->|"все PR прошли ревью"| QA
     FC --> RQ
-    FC ==>|"/engineer-lite:<br/>все PR прошли ревью"| SHIP
+    FC ==>|"/elf-engineer-lite:<br/>все PR прошли ревью"| SHIP
 
     subgraph CHECK["Проверка всей задачи"]
         QA["Браузер · до трёх тестеров<br/>до 3 сценариев в сеансе<br/>до трёх видео"] --> J{"Есть что чинить?"}
@@ -234,7 +238,7 @@ flowchart TD
     class A,SPEC,RS,NV,J,WT,REP,NP,STALL,LOGIN script
 ```
 
-Синее — пишет код и документы. Оранжевое — проверяет и не видит, как работал автор. Серое — скрипты без модели. Жирные стрелки — короткий путь `/engineer-lite`.
+Синее — пишет код и документы. Оранжевое — проверяет и не видит, как работал автор. Серое — скрипты без модели. Жирные стрелки — короткий путь `/elf-engineer-lite`.
 
 Engineering берёт задачу или утверждённую спецификацию и доводит её до pull request.
 
@@ -303,11 +307,11 @@ PR остаётся черновиком, если:
 
 Причина будет в Open remarks.
 
-### Короткий путь: /engineer-lite
+### Короткий путь: /elf-engineer-lite
 
 Для понятной задачи без большого риска. Отдельного плана с ревью и проверки в браузере нет, остальное то же:
 
-| | `/engineer` | `/engineer-lite` |
+| | `/elf-engineer` | `/elf-engineer-lite` |
 | --- | --- | --- |
 | План | подробный, `ce-plan`, с ревью revmux | короткий, его пишет сам автор, без ревью |
 | Код | Sonnet, по плану | Opus, сразу после своего плана |
@@ -326,7 +330,7 @@ PR остаётся черновиком, если:
 
 Например, «добавить комментарии и выгрузку их в Excel» станет двумя PR: сначала комментарии, потом выгрузка.
 
-**Когда брать `/engineer`:** задача большая или расплывчатая, ошибка дорого стоит (оплата, вход, перенос данных) или важно, как всё работает на экране. В `/engineer-lite` приложение никто не открывает, и отчёт об этом говорит.
+**Когда брать `/elf-engineer`:** задача большая или расплывчатая, ошибка дорого стоит (оплата, вход, перенос данных) или важно, как всё работает на экране. В `/elf-engineer-lite` приложение никто не открывает, и отчёт об этом говорит.
 
 Большая задача запуск не останавливает. Он закончится с итогом `failed`, только если без вашего решения нельзя начать или менять нечего. Если на решении застрял не первый PR, готовые откроются, а в Open remarks будет написано, чего не хватает.
 
@@ -346,7 +350,7 @@ PR остаётся черновиком, если:
 | `not-published` | Код готов, но push не прошёл. Он в локальных ветках, причина в отчёте |
 | `stopped` | Вы остановили запуск до первого готового PR |
 | `needs-spec` | Задача ушла в Specification |
-| `failed` | Публиковать нечего: план не получился, менять нечего или `/engineer-lite` не может начать без вашего решения |
+| `failed` | Публиковать нечего: план не получился, менять нечего или `/elf-engineer-lite` не может начать без вашего решения |
 
 Отчёт лежит в `report.md` и в комментарии к нижнему PR. В нём результат, что нужно сделать вам, что намеренно не сделано и почему, сценарии и Open remarks. Время, токены и цена по шагам лежат в `timing.md`. Codex токены и цену не сообщает, в таблице так и написано.
 
@@ -426,7 +430,7 @@ PR остаётся черновиком, если:
 
 ## Когда понадобитесь вы
 
-- **Утвердить бриф и спецификацию**, если начали с `/feature`, `/discovery` или `/specify`. Это можно [выключить](#согласования-и-язык).
+- **Утвердить бриф и спецификацию**, если начали с `/elf-feature`, `/elf-discovery` или `/elf-specify`. Это можно [выключить](#согласования-и-язык).
 - **Войти заново**, если истёк вход в GitHub, Codex или другой сервис. Запуск скажет, куда войти, и продолжит с того же места.
 - **Решить, продолжать ли**, если задача идёт больше 48 часов. Если нет, пакет опубликует PR, которые уже готовы.
 
@@ -435,7 +439,7 @@ PR остаётся черновиком, если:
 | Что случилось | Что делать |
 | --- | --- |
 | Запуск упал: сеть, модель, перезагрузка | Обычно скилл продолжит сам. Вручную: `archon workflow resume <run-id>` |
-| Код готов, но push не прошёл | Причина в отчёте, код в локальных ветках. Устраните её и запушьте ветки сами или запустите `/engineer` ещё раз |
+| Код готов, но push не прошёл | Причина в отчёте, код в локальных ветках. Устраните её и запушьте ветки сами или запустите `/elf-engineer` ещё раз |
 | Ошибка в самом пакете | Обновите пакет и [переведите запуск на новую версию](#перевести-запуск-на-новую-версию): готовый код не потеряется |
 | Непонятно, что происходит | `archon workflow attention` покажет, что ждёт вас. Ещё команды: [ниже](#посмотреть-что-происходит) |
 
@@ -467,7 +471,7 @@ archon workflow resume <run-id>
 Нужно, когда запуск упёрся в ошибку самого пакета. `resume` тут не поможет: он продолжает на старой версии. Обновите пакет командой установки и выполните из репозитория продукта:
 
 ```bash
-bun ~/.engineering-workflows/skills/engineer/scripts/continue-run.ts <run-id>
+bun ~/.dev-elves/skills/elf-engineer/scripts/continue-run.ts <run-id>
 ```
 
 Скрипт остановит старый запуск и начнёт новый в той же рабочей копии. План, код, ревью и результаты проверок сохранятся, заново пойдёт только прерванный шаг. Если план не успел пройти ревью, он пишется снова с черновика.
@@ -480,7 +484,7 @@ bun ~/.engineering-workflows/skills/engineer/scripts/continue-run.ts <run-id>
 ### Начать этап заново
 
 - **С другими входами:** запустите этап на том же ключе. `--supersedes <run-id>` возьмёт входы прошлого запуска, `--input` заменит нужные.
-- **Требования изменились:** `/specify` на том же ключе допишет спецификацию, следующий запуск Engineering возьмёт её. На запуск, который уже идёт, это не повлияет.
+- **Требования изменились:** `/elf-specify` на том же ключе допишет спецификацию, следующий запуск Engineering возьмёт её. На запуск, который уже идёт, это не повлияет.
 
 <details>
 <summary><b>Запуск без скиллов</b></summary>
@@ -488,7 +492,7 @@ bun ~/.engineering-workflows/skills/engineer/scripts/continue-run.ts <run-id>
 Из репозитория продукта. Сразу в Engineering:
 
 ```bash
-archon workflow run malinindev/engineering-workflows:engineer --cwd . --item ABC-123 \
+archon workflow run malinindev/dev-elves:engineer --cwd . --item ABC-123 \
   --input task="Итог показывает 36.666666 вместо 36.67" --detach --json
 ```
 
@@ -497,7 +501,7 @@ archon workflow run malinindev/engineering-workflows:engineer --cwd . --item ABC
 Вся цепочка от Discovery до PR:
 
 ```bash
-archon workflow run malinindev/engineering-workflows:discovery --cwd . --item ABC-124 \
+archon workflow run malinindev/dev-elves:discovery --cwd . --item ABC-124 \
   --input target=engineer --input task="Пользователи бросают длинные формы" --detach --json
 ```
 
@@ -515,7 +519,7 @@ archon workflow run malinindev/engineering-workflows:discovery --cwd . --item AB
 
 ## Настройки
 
-Настройки лежат в `.archon/packs/malinindev.engineering-workflows.yaml` в основной рабочей копии репозитория. Файл создаёт `/setup-repo`, дальше его можно править руками. Для одного запуска настройку меняет флаг `--input имя=значение`.
+Настройки лежат в `.archon/packs/malinindev.dev-elves.yaml` в основной рабочей копии репозитория. Файл создаёт `/elf-setup-repo`, дальше его можно править руками. Для одного запуска настройку меняет флаг `--input имя=значение`.
 
 Все настройки необязательны. Но без `commit_checks` и `final_checks` автор сам ищет линтер и типы проекта, а без `qa_start_command` или `qa_apps` проверки в браузере не будет.
 
@@ -562,10 +566,10 @@ settings:
 
 | Настройка | По умолчанию | Что делает |
 | --- | --- | --- |
-| `approve_brief`, `approve_spec` | `true` | Ждать ли, пока вы утвердите бриф и спецификацию. Если выключить обе, `/feature` дойдёт до PR сам |
+| `approve_brief`, `approve_spec` | `true` | Ждать ли, пока вы утвердите бриф и спецификацию. Если выключить обе, `/elf-feature` дойдёт до PR сам |
 | `doc_language` | язык задачи | Язык брифа, спецификации и плана. Описания PR и отчёт всегда на английском |
 | `title_language` | как в истории базовой ветки | Язык заголовков PR и документов. Если пусто, заголовки документов на `doc_language` |
-| `stack` | `auto` | Делить ли работу на несколько PR. `auto`: когда изменение больше примерно 750 строк. Ещё есть `always` и `never`. Действует и в `/engineer-lite` |
+| `stack` | `auto` | Делить ли работу на несколько PR. `auto`: когда изменение больше примерно 750 строк. Ещё есть `always` и `never`. Действует и в `/elf-engineer-lite` |
 | `max_returns` | `2` | Сколько раз Engineering может вернуть задачу в Specification |
 
 ### Проверки
@@ -575,12 +579,12 @@ settings:
 | `final_checks` | Один раз перед ревью PR | Всё, что CI проверяет кроме тестов: линтер, формат, типы, мёртвый код. Плюс тесты из файлов, которые изменила ветка |
 | `commit_checks` | Один раз после ревью, если были правки, и один раз после исправлений по итогам проверки в браузере | Линтер и типы затронутых пакетов. Считайте от `origin/$BASE_BRANCH`, а не от последнего коммита |
 | `advisory_checks` | Один раз перед ревью PR | Проверка, которая советует, но не блокирует, например проверка с моделью. `$PR_BASE` — коммит, на котором стоит PR |
-| `start_checks` | Только в `/setup-repo` | Что ещё должно работать на машине, по команде в строке. Например `pnpm exec ampli pull --help` |
-| `publish_gates` | Только в `/setup-repo` | Для каждого хука, который может запретить push: какая команда из `final_checks` или `advisory_checks` находит то же самое заранее. Заполняет `/setup-repo` |
+| `start_checks` | Только в `/elf-setup-repo` | Что ещё должно работать на машине, по команде в строке. Например `pnpm exec ampli pull --help` |
+| `publish_gates` | Только в `/elf-setup-repo` | Для каждого хука, который может запретить push: какая команда из `final_checks` или `advisory_checks` находит то же самое заранее. Заполняет `/elf-setup-repo` |
 
 **Не ставьте сюда полные наборы тестов**, особенно браузерные. Их запускает CI на нескольких машинах сразу, а на одной это могут быть часы. Если задача сломала чужой тест, CI это покажет, и автор починит.
 
-**Проверка должна падать, когда что-то нашла.** Некоторые инструменты выходят с кодом 0 в любом случае, и такая проверка всегда считалась бы пройденной. `/setup-repo` находит их и оборачивает команду.
+**Проверка должна падать, когда что-то нашла.** Некоторые инструменты выходят с кодом 0 в любом случае, и такая проверка всегда считалась бы пройденной. `/elf-setup-repo` находит их и оборачивает команду.
 
 Проверки идут в том же окружении, из которого начат запуск. Профиль shell заново не читается.
 
@@ -588,7 +592,7 @@ settings:
 
 Одна запись на хук, через запятую: `<id>=<слова проверки>` или `<id>=none`, если хук ничего не останавливает. Проверка должна быть в `final_checks` или `advisory_checks`.
 
-`id` — это `git-pre-commit`, `git-pre-push`, а для хуков Claude Code и Codex `claude-pretooluse:<хеш>` и `codex-pretooluse:<хеш>`. Хеш — первые 8 знаков SHA-256 команды хука, а если команды нет, его настроек в компактном JSON. Пример: `claude-pretooluse:1a2b3c4d=pnpm check-rules`. Если хук забыт, `/setup-repo` назовёт его `id`.
+`id` — это `git-pre-commit`, `git-pre-push`, а для хуков Claude Code и Codex `claude-pretooluse:<хеш>` и `codex-pretooluse:<хеш>`. Хеш — первые 8 знаков SHA-256 команды хука, а если команды нет, его настроек в компактном JSON. Пример: `claude-pretooluse:1a2b3c4d=pnpm check-rules`. Если хук забыт, `/elf-setup-repo` назовёт его `id`.
 
 ### Приложение и тестеры
 
@@ -610,12 +614,12 @@ settings:
 | Настройка | Что делает |
 | --- | --- |
 | `review_bots` | Каких ботов просить о ревью после каждого из первых трёх push. Строка на бота: `<логин>: <команда>`, `{number}` — номер PR |
-| `required_mcp` | MCP-серверы, без которых задачи проекта не сделать. Строка на сервер: `<сервер>: <запрос только на чтение>`. Запрос делает только `/setup-repo` |
+| `required_mcp` | MCP-серверы, без которых задачи проекта не сделать. Строка на сервер: `<сервер>: <запрос только на чтение>`. Запрос делает только `/elf-setup-repo` |
 | `on_brief_approved` и другие | Ваш скрипт на событие, см. [хуки](#хуки) |
 
 ### Рабочая копия запуска
 
-Каждый запуск работает в свежей копии базовой ветки, без `node_modules` и файлов из `.gitignore`. Поэтому `/setup-repo` пишет ещё и `.archon/config.yaml`: `worktree.postCreate` ставит зависимости, `worktree.copyFiles` копирует локальные `.env`. Базовую ветку задаёт `worktree.baseBranch`, иначе это ветка по умолчанию.
+Каждый запуск работает в свежей копии базовой ветки, без `node_modules` и файлов из `.gitignore`. Поэтому `/elf-setup-repo` пишет ещё и `.archon/config.yaml`: `worktree.postCreate` ставит зависимости, `worktree.copyFiles` копирует локальные `.env`. Базовую ветку задаёт `worktree.baseBranch`, иначе это ветка по умолчанию.
 
 Запуски начинайте из основной рабочей копии: в git worktree файла настроек нет. Скиллы делают это сами.
 
@@ -623,7 +627,7 @@ settings:
 
 ### Номер задачи
 
-Если дать номер из трекера (`/engineer ABC-123`), ветка называется по правилам из `AGENTS.md` проекта, а без них `feature/abc-123-…`. В заголовок PR номер ставится так, как принято в истории базовой ветки.
+Если дать номер из трекера (`/elf-engineer ABC-123`), ветка называется по правилам из `AGENTS.md` проекта, а без них `feature/abc-123-…`. В заголовок PR номер ставится так, как принято в истории базовой ветки.
 
 ### Модели
 
@@ -634,7 +638,7 @@ settings:
 | `@ew-author` | Opus | Бриф, требования, правки спецификации |
 | `@ew-architect` | Opus | Архитектура и план |
 | `@ew-builder` | Sonnet | Автор: весь код, исправления, публикация |
-| `@ew-author-lite` | Opus | Автор в `/engineer-lite` |
+| `@ew-author-lite` | Opus | Автор в `/elf-engineer-lite` |
 | `@ew-assistant` | Sonnet | Ревью документа, данные из плана, текст отчёта |
 | `@ew-qa` | Sonnet | Тестеры |
 
@@ -642,7 +646,7 @@ Codex работает на модели из своих настроек, revmu
 
 ### Настройки, которые больше ничего не делают
 
-`approve_plan` (с 0.10.0), `verify_command`, `integration_command` и `qa_login` (с 0.12.0), `check_rounds` (с 0.13.0), `review_rounds` и `plan_review_rounds` (с 0.18.0). Старые файлы с ними работают. `/setup-repo` предложит замену или удаление.
+`approve_plan` (с 0.10.0), `verify_command`, `integration_command` и `qa_login` (с 0.12.0), `check_rounds` (с 0.13.0), `review_rounds` и `plan_review_rounds` (с 0.18.0). Старые файлы с ними работают. `/elf-setup-repo` предложит замену или удаление.
 
 ## Хуки и MCP
 
@@ -654,8 +658,8 @@ Codex работает на модели из своих настроек, revmu
 | --- | --- |
 | `on_brief_approved` | Бриф утверждён |
 | `on_spec_approved` | Спецификация утверждена |
-| `on_plan_approved` | План готов и прошёл ревью. В `/engineer-lite` его нет |
-| `on_qa_completed` | Закончилась последняя проверка в браузере. В `/engineer-lite` её нет |
+| `on_plan_approved` | План готов и прошёл ревью. В `/elf-engineer-lite` его нет |
+| `on_qa_completed` | Закончилась последняя проверка в браузере. В `/elf-engineer-lite` её нет |
 | `on_workflow_completed` | Запуск любого этапа закончился, с любым итогом |
 
 Первые два срабатывают и тогда, когда согласование выключено.
@@ -713,7 +717,7 @@ bun install && toolchain/validate.sh
 Живой прогон идёт на [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo), маленьком веб-приложении с CI:
 
 ```bash
-archon workflow run engineer --workflow-source ~/.engineering-workflows/workflows \
+archon workflow run engineer --workflow-source ~/.dev-elves/workflows \
   --cwd ~/repos/engineering-workflows-demo --item DEMO-1 --input task="…"
 ```
 
@@ -721,7 +725,7 @@ archon workflow run engineer --workflow-source ~/.engineering-workflows/workflow
 
 ```text
 install.sh                       установка и обновление
-skills/                          /setup-repo, /engineer, /engineer-lite, /feature, /specify, /discovery
+skills/                          /elf-setup-repo, /elf-engineer, /elf-engineer-lite, /elf-feature, /elf-specify, /elf-discovery
   _shared/                       общая инструкция «запустить и довести до конца»
 workflows/                       пакет Archon
   .pack/pack.yaml                настройки, значения по умолчанию, связи этапов
@@ -732,7 +736,7 @@ workflows/                       пакет Archon
   engineer-plan/                 план и его ревью
   engineer-deliver/              автор, публикация, отчёт
   engineer-qa/                   проверка в браузере
-  check-machine/                 проверка машины для /setup-repo
+  check-machine/                 проверка машины для /elf-setup-repo
 tests/                           unit-тесты
 toolchain/                       версии, установка, validate.sh
 .claude-plugin/marketplace.json  плагины Claude Code

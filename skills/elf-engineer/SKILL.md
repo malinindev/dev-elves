@@ -1,10 +1,10 @@
 ---
-name: engineer
-description: "Take a bug, a technical task or an approved specification to a reviewed pull request (or a stack of them) with the engineering-workflows Archon pack, without waiting for a person: plan, implementation unit by unit by one author, each pull request reviewed by revmux until clean, blind QA with videos of the main scenarios and a requirements check, CI and bot reviews. Use when the user asks for /engineer or to implement or fix something end to end."
+name: elf-engineer
+description: "Take a bug, a technical task or an approved specification to a reviewed pull request (or a stack of them) with the dev-elves Archon pack, without waiting for a person: plan, implementation unit by unit by one author, each pull request reviewed by revmux until clean, blind QA with videos of the main scenarios and a requirements check, CI and bot reviews. Use when the user asks for /elf-engineer or to implement or fix something end to end."
 argument-hint: "<the task, bug or tracker ID>"
 ---
 
-# /engineer
+# /elf-engineer
 
 Starts the Engineering workflow. When the item has an approved specification, Engineering plans
 from it; a bug or a technical task goes straight in. A feature too vague to plan is sent to

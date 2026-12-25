@@ -1,21 +1,21 @@
 # Run a workflow and follow it to the end
 
-This is the procedure every launch skill of engineering-workflows follows. The skill that sent you
+This is the procedure every launch skill of dev-elves follows. The skill that sent you
 here names the workflow and its inputs. Talk to the user in their language; keep it short.
 
 ## 1. Check the machine and the project
 
 - `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
-  engineering-workflows with the command from its README, and stop.
+  dev-elves with the command from its README, and stop.
 - The current directory is inside the product repository. `<repo>` is the repository's main
   checkout: `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git
   worktree that is the main checkout, not the worktree: Archon reads the pack's settings from the
   directory a run starts in, and they live in the main checkout.
 - The repository is set up: `archon project list --json` lists `<repo>`. If not, tell the user
-  to run `/setup-repo` (in Codex, `$setup-repo`) first, and stop.
-- When `<repo>/.archon/packs/malinindev.engineering-workflows.yaml` is missing, say in one line
-  that blind QA will not run without settings (not for `/engineer-lite`, which has none), and the author
-  will look for the project's checks itself, and that `/setup-repo` finds both; then go on.
+  to run `/elf-setup-repo` (in Codex, `$elf-setup-repo`) first, and stop.
+- When `<repo>/.archon/packs/malinindev.dev-elves.yaml` is missing, say in one line
+  that blind QA will not run without settings (not for `/elf-engineer-lite`, which has none), and the author
+  will look for the project's checks itself, and that `/elf-setup-repo` finds both; then go on.
 
 Run every `archon` command from `<repo>` (`cd <repo> && archon …`): `approve`, `reject` and
 `respond` refuse to run outside a git checkout.
@@ -34,7 +34,7 @@ All runs of one task share an Archon item, so stages pass results to each other.
 ## 3. Start
 
 ```bash
-archon workflow run malinindev/engineering-workflows:<workflow> --cwd <repo> --item <key> \
+archon workflow run malinindev/dev-elves:<workflow> --cwd <repo> --item <key> \
   --input task="<the task text>" [--input <setting>=<value> ...] --detach --json
 ```
 
@@ -123,7 +123,7 @@ Keep the current run's ID; it changes when one stage starts the next.
      same item. Stop following.
    - The run itself `failed` (no outcome): show the error from `archon workflow get <runId> --json`.
      - A tool or a login is missing on the machine: the message names it. It is the user's to fix, and
-       `/setup-repo` checks the whole machine; then `archon workflow resume <runId> --detach`.
+       `/elf-setup-repo` checks the whole machine; then `archon workflow resume <runId> --detach`.
      - A step failed on the infrastructure (the model's service, the network, a timeout, a restart
        of the machine, an MCP server that "could not connect", also when the message says that
        retrying will not help): continue it yourself with `archon workflow resume <runId> --detach`, say so in one
@@ -150,7 +150,7 @@ the run's work by hand.
    Give the run ID, the step, the error word for word, and what it should have done. The run may
    stay as it is.
 2. Wait for the version that fixes it. Install it on the machine the run is on:
-   `curl -fsSL https://raw.githubusercontent.com/malinindev/engineering-workflows/main/install.sh | bash`.
+   `curl -fsSL https://raw.githubusercontent.com/malinindev/dev-elves/main/install.sh | bash`.
    Another run on the machine keeps the version it began with.
 3. Move the run to it, from `<repo>`: `bun <this skill's folder>/scripts/continue-run.ts <runId>`.
    `archon workflow resume` would go on with the old version. The script stops the run if it still

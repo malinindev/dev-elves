@@ -1,10 +1,10 @@
 ---
-name: discovery
-description: "Research a raw business problem or idea and produce a product brief a person approves, with the engineering-workflows Archon pack. Use when the user asks for /discovery, or wants a problem or idea explored before requirements. Not for bugs or technical tasks (use /engineer) or ready requirements (use /specify)."
+name: elf-discovery
+description: "Research a raw business problem or idea and produce a product brief a person approves, with the dev-elves Archon pack. Use when the user asks for /elf-discovery, or wants a problem or idea explored before requirements. Not for bugs or technical tasks (use /elf-engineer) or ready requirements (use /elf-specify)."
 argument-hint: "<the problem or idea, or a tracker ID> [no approval]"
 ---
 
-# /discovery
+# /elf-discovery
 
 Starts the Discovery workflow: it researches the problem and the product, proposes a solution
 and writes `brief.md`. The user approves the brief, asks for changes, or stops.

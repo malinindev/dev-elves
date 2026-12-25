@@ -99,7 +99,7 @@ export function runScript(
  */
 export function fakeTools(bin: string, broken: string[] = []) {
   mkdirSync(bin, { recursive: true });
-  const plugins = JSON.stringify([{ id: 'compound-engineering@engineering-workflows', enabled: true }, { id: 'revmux@engineering-workflows', enabled: true }]);
+  const plugins = JSON.stringify([{ id: 'compound-engineering@dev-elves', enabled: true }, { id: 'revmux@dev-elves', enabled: true }]);
   const tools: Record<string, string> = {
     gh: 'exit 0',
     codex: 'exit 0',

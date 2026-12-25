@@ -1,4 +1,4 @@
-# Working on engineering-workflows
+# Working on dev-elves
 
 An Archon 0.19 workflow pack (`workflows/`) plus five launch skills (`skills/`) that take a task
 to a reviewed pull request. The README (Russian) is the pack's only documentation, one
@@ -29,7 +29,7 @@ plain words, and put no history of versions, no runs and no times there.
   again and knows none of the reasons. The author asks revmux for the review of its own pull request
   and answers it; the pack reads the last report (`review.ts`) and never runs a round. Whoever judges the work (revmux, QA, Codex) never sees the
   author's session.
-- `/engineer-lite` is a mode of `engineer`, not a workflow of its own: `lite.ts` lays the task out where
+- `/elf-engineer-lite` is a mode of `engineer`, not a workflow of its own: `lite.ts` lays the task out where
   the plan's files would be, and the journal's `lite` skips QA and the requirements check. Its author
   plans in a few lines in `doc.md` and after each pull request names those still to come (`partDone` in
   `flow.ts`). It is a second node, `author-lite`, because Archon puts no input into `model`; a run uses
@@ -63,7 +63,7 @@ plain words, and put no history of versions, no runs and no times there.
 ## Layout rules
 
 - Archon packs are flat: `workflows/<name>/<name>.yaml`. Entry points are `discovery`,
-  `specify`, `engineer` and `check-machine` (what /setup-repo runs once per machine); the parts of
+  `specify`, `engineer` and `check-machine` (what /elf-setup-repo runs once per machine); the parts of
   the first three are named `<entrypoint>-<part>` and included.
 - A step's prompt lives in `<workflow>/commands/<step>.md`, its script in
   `<workflow>/scripts/<step>.ts`; shared ones in `workflows/.shared/`. The author's prompt is one,
