@@ -127,13 +127,22 @@ describe('a lite run', () => {
     const { log, j, remarks } = drive(lite(), { author: step => [said({ summary: 'It is there.' }), facts(step.kind === 'unit' ? units.shift() : {})] });
     expect(log.slice(0, 5)).toEqual(['unit task', 'review pr-1', 'unit task-2', 'unit task-2', 'review pr-2']);
     expect(j.prs.map(pr => pr.name)).toEqual(['comments', 'search']);
-    expect(remarks).toEqual(['Nothing was changed for “export”, so it has no pull request: It is there.']);
+    expect(remarks).toEqual(['“export” has no pull request of its own: It is there.']);
   });
   test('publishes what is ready when a later part is given up', () => {
     const { log, j, remarks } = drive(lite(), { author: step => (step.kind === 'unit' && step.pr ? [said({ status: 'stuck', summary: 'No access.' }), facts()] : [said(), facts(step.kind === 'unit' ? parts('comments', 'export', 'search') : {})]), decision: () => 'stop' });
     expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'consult', 'publish', 'watch', 'finish']);
     expect(j).toMatchObject({ outcome: 'published', publish_count: 1, prs: [{ name: 'comments' }] });
-    expect(remarks).toEqual([expect.stringMatching(/^A part of the task is not done: export, search\. Why: No access\..*b-export\.$/)]);
+    expect(remarks).toEqual([expect.stringMatching(/^A part of the task is not done: export, search\. Why: No access\..*refs\/ew\/undone\.$/)]);
+  });
+  test('has the top pull request reviewed again when the last part went into one below', () => {
+    let tip = 't1';
+    const { log, j } = drive(lite(), { author: step => {
+      if (step.unit === 'task-2') tip = 't1b';
+      return [said(), facts({ tips: [tip, tip], ...(step.unit === 'task' ? parts('comments', 'export') : {}) })];
+    } });
+    expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'review pr-1', 'publish', 'watch', 'finish']);
+    expect(j.prs.map(pr => pr.reviewed)).toEqual(['t1b']);
   });
   test('that changed nothing has nothing to review or publish', () => {
     const { log, j, remarks } = drive(lite(), { author: () => [said({ summary: 'The total is rounded already.' }), facts({ files: [], tips: ['base'] })] });

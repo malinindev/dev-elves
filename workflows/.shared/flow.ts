@@ -344,12 +344,20 @@ function partDone(journal: Journal, current: Step, summary: string, { tips, part
     name, title: name, branch, units: [{ id: unitAt(made.length + i), title: name, done: false, left: false }], status: 'building', reviewed: '', review: '',
   }));
   journal.prs = [...made, ...later];
-  if (journal.prs.length) journal.publish_count = journal.prs.length;
-  else {
+  if (journal.prs.length) {
+    journal.publish_count = journal.prs.length;
+    if (empty && !later.length) reviewAgain(journal, tips);
+  } else {
     journal.prs = [own];
     finish(journal, 'failed', `Nothing was changed, so there is no pull request. The author says: ${summary}`);
   }
-  return empty ? `Nothing was changed for “${own.name}”, so it has no pull request: ${summary}` : '';
+  return empty ? `“${own.name}” has no pull request of its own: ${summary}` : '';
+}
+
+/** The last part has no pull request whose review would read what it changed in those below: the top one is reviewed again for that. */
+function reviewAgain(journal: Journal, tips: (string | undefined)[]) {
+  const top = journal.prs.at(-1);
+  if (top && journal.prs.some((pr, i) => pr.reviewed && tips[i] && tips[i] !== pr.reviewed)) top.status = 'review';
 }
 
 /** Why a review step that says it is done is not: no round to speak of, though another could still give one. */
@@ -454,10 +462,11 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
         return { remarks: [], undo: 'uncommitted' };
       }
       if (journal.lite) {
-        // The pull requests below it are whole and reviewed: they are published without the rest of the task.
+        // The pull requests below it are published without the rest of the task, as they were before this part.
         const rest = journal.prs.splice(current.pr ?? 0);
         journal.publish_count = journal.prs.length;
-        return { remarks: [whole(`A part of the task is not done: ${rest.map(pr => pr.name).join(', ')}. Why: ${why.replace(/[.\s]+$/, '')}. What was committed of it is on the local branch ${rest[0]?.branch}.`)], undo: 'uncommitted' };
+        reviewAgain(journal, journal.prs.map(pr => current.before?.[pr.branch]));
+        return { remarks: [whole(`A part of the task is not done: ${rest.map(pr => pr.name).join(', ')}. Why: ${why.replace(/[.\s]+$/, '')}. What was made of it is kept in the repository of the run, under refs/ew/undone.`)], undo: 'all' };
       }
       unitDone(journal, current);
       for (const unit of journal.prs[current.pr ?? 0]?.units ?? []) if (unit.id === current.unit) unit.left = true;

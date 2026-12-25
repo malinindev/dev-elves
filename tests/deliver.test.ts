@@ -314,6 +314,25 @@ describe('a lite run', () => {
     expect(w.progress()[1]).toBe('The code of pull request 1 of 2 is written: Round the total.');
     expect(w.remarks()).toEqual(['Round the total: Rates are not rounded.']);
   }, 60_000);
+  test('takes back what a part that is given up changed in the pull requests below it', () => {
+    const w = lite();
+    let reviewed = '';
+    const { steps } = drive(w, picked => {
+      if (picked.step === 'unit task-2') {
+        reviewed ||= w.git('rev-parse', 'fix/pdf-7-total');
+        w.commit('part.txt');
+        w.git('branch', '-f', 'fix/pdf-7-total', 'HEAD');
+        return done({ status: 'stuck', summary: 'No access.' });
+      }
+      if (picked.step !== 'unit task') return undefined;
+      w.commit('task.txt');
+      return done({ name: 'Round the total', later: ['Round the tip'] });
+    });
+    expect(steps).toEqual(['unit task', 'review Round the total', 'unit task-2', 'consult', 'publish', 'watch', 'finish']);
+    expect(w.git('rev-parse', 'fix/pdf-7-total')).toBe(reviewed);
+    expect(w.pulls().map(pr => pr.head)).toEqual(['fix/pdf-7-total']);
+    expect(w.remarks()[0]).toContain('A part of the task is not done: Round the tip. Why: No access.');
+  }, 60_000);
   test('stays lite when it goes on in a new run', () => {
     const w = lite();
     w.record(w.pick(), { author_lite: done({ status: 'failed', summary: 'cut off' }) });
