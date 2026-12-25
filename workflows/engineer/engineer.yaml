@@ -12,7 +12,9 @@ description: |
   was with `archon workflow resume`; one that met a fault of the pack goes on in a new run on a fixed
   version (`--adopt <run>`, through the /engineer skill), which keeps its plan, code, reviews and
   results. Ends with a table of time and tokens by step.
-  Inputs: task (text); the item's specification is read automatically.
+  With `lite` (/engineer-lite) there is no plan, no QA and no requirements check: an author on Opus does
+  the task as it was given, in one pull request, and the rest is the same.
+  Inputs: task (text), lite, branch; the item's specification is read automatically.
   Result: { outcome, pr_urls, document, summary }.
 
 provider: claude
@@ -33,6 +35,12 @@ inputs:
   task:
     required: true
     description: The task, bug or specification request, as text.
+  lite:
+    default: "false"
+    description: "Skip the plan, QA and the requirements check: an author on Opus does the task at once, in one pull request. For a small, clear task."
+  branch:
+    default: ""
+    description: "Name of the branch of a lite run, by the repository's rules; empty: the pack makes one. A run with a plan takes the plan's names."
   target:
     default: engineer
     description: "The last stage this chain should reach; Engineering is always the last."
@@ -63,7 +71,7 @@ nodes:
         task_key: { type: string }
       required: [base, planned, has_spec, spec_approved, task_key]
 
-  # A run that goes on from an earlier one has that run's plan.
+  # A run that goes on from an earlier one has that run's plan, and a lite run needs none.
   - id: plan
     depends_on: [start]
     when: "$start.output.planned == 'false'"

@@ -1,6 +1,6 @@
 # Working on engineering-workflows
 
-An Archon 0.19 workflow pack (`workflows/`) plus four launch skills (`skills/`) that take a task
+An Archon 0.19 workflow pack (`workflows/`) plus five launch skills (`skills/`) that take a task
 to a reviewed pull request. The README (Russian) is the pack's only documentation, one
 file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
 stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in
@@ -29,6 +29,10 @@ plain words, and put no history of versions, no runs and no times there.
   again and knows none of the reasons. The author asks revmux for the review of its own pull request
   and answers it; the pack reads the last report (`review.ts`) and never runs a round. Whoever judges the work (revmux, QA, Codex) never sees the
   author's session.
+- `/engineer-lite` is a mode of `engineer`, not a workflow of its own: `lite.ts` lays the task out where
+  the plan's files would be, and the journal's `lite` skips QA and the requirements check. Its author is
+  a second node, `author-lite`, because Archon puts no input into `model`; a run uses one of the two.
+  What a step says of a plan or of QA has to be true in both modes.
 - What happens next is a rule, not an agent's choice: `workflows/.shared/flow.ts` is the whole order
   and every limit, a pure function of the journal (`journal.ts`, `$ARTIFACTS_DIR/journal.json`),
   which scripts alone write. `pick` writes a step down before it runs and `record` applies its

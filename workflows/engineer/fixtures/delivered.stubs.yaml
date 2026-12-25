@@ -12,7 +12,7 @@ author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], u
 requirements: { items: [{ id: R1, status: met, evidence: "test/split.test.ts" }], unrequested: [], deviations: [] }
 watch: { red: [], comments: 0, unsure: [], remarks: [], sign_in: "" }
 report: { summary: "Published.", person: [], left_out: [] }
-deliver__settle: { published: true, summary: "Published.", failed: [] }
+deliver__settle: { published: true, qa: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 0, reason: "", summary: "Delivered as one pull request." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
@@ -23,12 +23,12 @@ fixture:
   expect: completed
   iteration-stubs:
     pick:
-      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
-      - { number: 2, kind: author, step: "review pr-1", task: "Review pull request 1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
-      - { number: 3, kind: validate, step: "", task: "", scenarios: "", qa: false, judge: true, requirements: "", report: false, question: "", base: abc123 }
-      - { number: 4, kind: author, step: "publish", task: "Publish", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
-      - { number: 5, kind: watch, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: true, question: "", base: abc123 }
-      - { number: 6, kind: finish, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 1, kind: author, lite: false, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 2, kind: author, lite: false, step: "review pr-1", task: "Review pull request 1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 3, kind: validate, lite: false, step: "", task: "", scenarios: "", qa: false, judge: true, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 4, kind: author, lite: false, step: "publish", task: "Publish", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 5, kind: watch, lite: false, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: true, question: "", base: abc123 }
+      - { number: 6, kind: finish, lite: false, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
     record:
       - { finished: false }
       - { finished: false }

@@ -91,6 +91,7 @@ export function reportText(journal: Journal, prs: Published[], told: Told | null
     '# Report',
     outcomeLine(journal, prs),
     told?.summary.trim() ?? '',
+    journal.lite && journal.outcome === 'published' ? 'Nobody checked this change in the running app: it was made by /engineer-lite, which has no QA.' : '',
     ...(told?.person.length ? ['## For a person to do', told.person.map(line => `- ${line}`).join('\n')] : []),
     ...(told?.left_out?.length ? ['## Left out on purpose', told.left_out.map(line => `- ${line}`).join('\n')] : []),
     ...(journal.scenarios.length ? ['## QA scenarios', ['| Scenario | Device | Result |', '| --- | --- | --- |', ...journal.scenarios.map(row)].join('\n')] : []),
@@ -118,5 +119,5 @@ if (import.meta.main) {
   }
   const leftOut = told?.left_out?.length ? `Left out on purpose:\n${told.left_out.map(line => `- ${line}`).join('\n')}` : '';
   const summary = [told?.summary ?? '', leftOut, unattached ? `QA's videos could not be attached to the pull request (${unattached}); they are in qa/videos of the run.` : ''].filter(Boolean).join('\n\n');
-  emit({ published: prs.length > 0, summary, failed });
+  emit({ published: prs.length > 0, qa: !journal.lite, summary, failed });
 }

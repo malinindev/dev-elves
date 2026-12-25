@@ -132,7 +132,7 @@ export function nextStep(journal: Journal, now: number): Step {
     const found = buildStep(journal);
     if (found) return found;
     journal.stage = 'validate';
-    journal.todo = [{ kind: 'validate', scenarios: null, requirements: null }];
+    journal.todo = journal.lite ? [] : [{ kind: 'validate', scenarios: null, requirements: null }];
   }
   while (journal.stage !== 'finished') {
     const [todo] = journal.todo;
@@ -218,7 +218,7 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
   const left = journal.prs.slice(journal.publish_count).map(pr => pr.name);
   return [
     ...(left.length ? [whole(`A person stopped the run before these pull requests were ready, so they are not published: ${left.join(', ')}.`)] : []),
-    ...(checked ? [] : [whole('A person stopped the run before QA, the requirements check and their fixes were over.')]),
+    ...(checked || journal.lite ? [] : [whole('A person stopped the run before QA, the requirements check and their fixes were over.')]),
   ];
 }
 
@@ -233,7 +233,7 @@ export function goOn(journal: Journal, now: number) {
   if (journal.step?.kind === 'ask') journal.step = journal.step.stuck ? signedIn(journal.step.stuck, journal.step.note) : null;
   if (journal.step?.kind === 'finish') journal.step = null;
   if (journal.outcome === 'not-published') Object.assign(journal, { stage: 'publish', todo: [{ kind: 'publish' }], outcome: '', reason: '' });
-  if (journal.outcome === 'stopped') Object.assign(journal, { stage: 'build', stopped: false, publish_count: journal.prs.length, outcome: '', reason: '' });
+  if (journal.outcome === 'stopped' || journal.outcome === 'failed') Object.assign(journal, { stage: 'build', stopped: false, publish_count: journal.prs.length, outcome: '', reason: '' });
 }
 
 // ---------------------------------------------------------------- the author
@@ -408,6 +408,11 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
   const leave = (text: string): Leave[] => [{ scope, text }];
   switch (current.kind) {
     case 'unit':
+      // The unit of a lite run is the whole task: without it there is nothing to publish.
+      if (journal.lite) {
+        finish(journal, 'failed', `The task was not finished: ${why.replace(/[.\s]+$/, '')}. Run it with /engineer, which plans it first. What was committed is on the local branch ${journal.prs[current.pr ?? 0]?.branch}.`);
+        return { remarks: [], undo: 'uncommitted' };
+      }
       unitDone(journal, current);
       for (const unit of journal.prs[current.pr ?? 0]?.units ?? []) if (unit.id === current.unit) unit.left = true;
       return { remarks: leave(`Unit ${current.unit} was left before it was done: ${why}`), undo: 'uncommitted' };
@@ -523,7 +528,7 @@ export function leftovers(journal: Journal): Leave[] {
     ...journal.ci_unsure,
     ...(journal.comments_left ? [`${journal.comments_left} review comments were left unanswered: they came after the last push the run answers comments for.`] : []),
     ...(journal.unreviewed.length ? [`Pushed for red CI after the bots' last review, so no bot looked at it: ${journal.unreviewed.join(' ')}`] : []),
-    ...(published && !journal.stopped && !journal.requirements_checked ? ['The requirements check (Codex) did not report, so no requirement was checked against the code.'] : []),
+    ...(published && !journal.lite && !journal.stopped && !journal.requirements_checked ? ['The requirements check (Codex) did not report, so no requirement was checked against the code.'] : []),
   ].map(whole).concat(
     published ? draftReasons(journal, true).map(({ at, why }) => ({ scope: scopeOf(journal, at), text: `This pull request is left a draft: ${why}.` })) : [],
     journal.scenarios.filter(s => said[s.status]).map(s => ({ scope: scopeOf(journal, prOfScenario(journal, s)), text: `QA: scenario ${s.id} (${s.device}), “${s.title}”, ${said[s.status]}${s.observed ? `: ${s.observed}` : '.'}` })),

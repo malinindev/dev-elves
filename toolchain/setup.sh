@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACK_ID="malinindev/engineering-workflows/workflows"
 PACK_KEY="malinindev.engineering-workflows"
 BIN_DIR="${EW_BIN_DIR:-$HOME/.local/bin}"
-SKILLS=(setup-repo discovery specify engineer feature)
+SKILLS=(setup-repo discovery specify engineer engineer-lite feature)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -144,7 +144,7 @@ link_skills() {
       ln -sfn "$ROOT/skills/$name" "$dir/$name"
     done
   done
-  say "Linked the skills: /setup-repo /feature /discovery /specify /engineer (Codex: \$setup-repo …)"
+  say "Linked the skills: /setup-repo /feature /discovery /specify /engineer /engineer-lite (Codex: \$setup-repo …)"
 }
 
 report() {

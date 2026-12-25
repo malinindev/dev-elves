@@ -1,6 +1,6 @@
 # Get this pull request reviewed until it is clean
 
-It is {{pr}}, units {{units}}. Its changes: `git diff {{below}} {{branch}}`.
+It is {{pr}}{{units}}. Its changes: `git diff {{below}} {{branch}}`.
 {{above}}
 
 **1. Read it over once**, the whole diff. Look for code the repository already has and you wrote
@@ -20,8 +20,7 @@ its recommended choice wherever it would ask. What it does not know:
 
 - Scope: this pull request, commits `{{below}}..{{branch}}` on branch `{{branch}}`. Commit on this branch;
   a finding about code of a lower pull request is fixed there, by the rule of the stack.
-- What to judge by: the units above, as `$ARTIFACTS_DIR/doc.md` plans them, its requirements and what
-  it puts out of scope, and `$ARTIFACTS_DIR/qa/decisions.md` when it exists. Give the reviewers copies.
+- What to judge by: {{judge_by}}
   {{out_of_scope}}
 - Every revmux call: `--task {{task}} --tasks-dir {{tasks_dir}} --config-dir {{config_dir}}`; each
   run also `--no-tui --verify-group-by source`. The config holds the project's rules as of the start of

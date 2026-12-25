@@ -6,7 +6,7 @@ import { keyOf } from '../workflows/.shared/journal.ts';
 const HOUR = 3_600_000;
 function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string, string[]][] = [['AE1', ['U1']], ['AE2', ['U3']]]): Journal {
   return {
-    base: 'base', started: 0, deadline: 48 * HOUR, stage: 'build',
+    base: 'base', lite: false, started: 0, deadline: 48 * HOUR, stage: 'build',
     prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false })), status: 'building' as const, reviewed: '', review: '' })),
     todo: [], step: null, number: 0, applied: 0,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, main: true, units: of, status: 'pending' as const, observed: '' })),
@@ -91,6 +91,32 @@ describe('the order of a run', () => {
     expect(log.filter(l => l.startsWith('review'))).toEqual(['review pr-1', 'review pr-2']);
     // Its last review is the one that read the change.
     expect(j.prs[0]?.reviewed).toBe('t1-changed');
+  });
+});
+
+describe('a lite run', () => {
+  const lite = (): Journal => ({ ...journal([['task']], []), lite: true, requirement_ids: [] });
+  test('goes from the task to its review and to GitHub, with nothing checked and no remark about it', () => {
+    const { log, j, remarks } = drive(lite());
+    expect(log).toEqual(['unit task', 'review pr-1', 'publish', 'watch', 'finish']);
+    expect(j.outcome).toBe('published');
+    expect([...remarks, ...leftovers(j)]).toEqual([]);
+  });
+  test('answers CI and the bots as any other', () => {
+    const { log } = drive(lite(), { watch: j => ({ red: j.pushes < 2 ? ['lint'] : [], comments: 0 }) });
+    expect(log.slice(-5)).toEqual(['publish', 'watch', 'fix-delivery', 'watch', 'finish']);
+  });
+  test('ends without a pull request when the task is given up, and a new run tries it again', () => {
+    const { log, j } = drive(lite(), { author: () => [said({ status: 'stuck', summary: 'It needs three pull requests.' }), facts()], decision: () => 'stop' });
+    expect(log).toEqual(['unit task', 'consult', 'finish']);
+    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/It needs three pull requests\..*\/engineer.*b1/) });
+    goOn(j, 0);
+    expect(nextStep(j, 0)).toMatchObject({ kind: 'unit', unit: 'task' });
+  });
+  test('stopped by a person once its review is over says nothing of checks it never has', () => {
+    const { j, remarks } = drive(lite(), { hoursPerStep: 17, goOn: false });
+    expect(j).toMatchObject({ outcome: 'published', stopped: true });
+    expect([...remarks, ...leftovers(j)].join()).not.toContain('QA');
   });
 });
 

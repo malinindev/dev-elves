@@ -38,7 +38,7 @@ function facts(journal: Journal, step: Step): Facts {
 
 /** The author's answer; a step that failed because a login has expired says so, whether the author saw it or not. */
 function answered(step: Step, seen: Facts): AuthorResult | null {
-  const result = given<AuthorResult>('author');
+  const result = given<AuthorResult>('author') ?? given<AuthorResult>('author_lite');
   if (!result || result.sign_in.trim()) return result;
   const failed = result.status !== 'done' || Boolean(seen.review?.problem) || (Boolean(seen.problem) && step.kind !== 'unit');
   return failed ? { ...result, sign_in: expiredLogin() } : result;

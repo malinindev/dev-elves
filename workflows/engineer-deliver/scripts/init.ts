@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
 import { LIMITS } from '../../.shared/flow.ts';
+import { LITE } from '../../.shared/lite.ts';
 import { current, exists, type Journal, read, type Scenario, START, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 
@@ -58,7 +59,7 @@ function first(taken: Set<string>): Journal {
   });
   const now = Date.now();
   return {
-    ...START,
+    ...START, lite: existsSync(join(process.env.ARTIFACTS_DIR ?? '', LITE)),
     base: input('base'), started: now, deadline: now + LIMITS.hours * 3_600_000,
     prs: slices.map(slice => ({
       name: slice.name, title: slice.title, branch: branchFor(slice, input('task_key'), taken),

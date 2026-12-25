@@ -69,6 +69,7 @@ const judge = judges(step);
 emit({
   number: journal.number,
   kind: author ? 'author' : step.kind,
+  lite: journal.lite,
   step: [step.kind, step.unit ?? (step.kind === 'review' ? journal.prs[step.pr ?? 0]?.name : '') ?? ''].filter(Boolean).join(' '),
   task: author ? stepText(journal, step, interrupted, settings) : step.kind === 'consult' ? situation(journal, step, settings) : '',
   scenarios: (step.scenarios ?? []).join(','),

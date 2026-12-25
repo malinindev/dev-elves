@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Journal } from '../workflows/.shared/journal.ts';
+import { layOutTask } from '../workflows/.shared/lite.ts';
 import { reviewTask } from '../workflows/.shared/review.ts';
 import { CONTINUE, FAKE_ARCHON, fakeGitHub, fakePlaywright, fakeTools, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
@@ -177,7 +178,7 @@ describe('a run from the plan to its pull requests', () => {
       'Open on GitHub: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2. CI and the review bots are next.',
     ]);
     const settled = w.script('settle');
-    expect(settled).toEqual({ published: true, summary: 'Bills are split.\n\nLeft out on purpose:\n- Tips are not split: the task names bills alone.', failed: [] });
+    expect(settled).toEqual({ published: true, qa: true, summary: 'Bills are split.\n\nLeft out on purpose:\n- Tips are not split: the task names bills alone.', failed: [] });
     expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; no CI check is red.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n\n## Left out on purpose\n\n- Tips are not split: the task names bills alone.\n');
     const listing = outcomes(w.artifacts, [{ node_id: 'settle', state: 'completed', output: settled }]);
     expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: settled.summary });
@@ -265,6 +266,46 @@ describe('a run from the plan to its pull requests', () => {
     expect(readFileSync(log(), 'utf8')).toContain('started: app at http://localhost:');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts: w.artifacts, cwd: w.dir });
   }, 30_000);
+});
+
+describe('a lite run', () => {
+  /** A run `layOutTask` prepared, as `start` does in a lite one. */
+  const lite = () => {
+    const w = world({}, { task_key: 'PDF-7' });
+    layOutTask(w.artifacts, 'Round the total\n\nIt shows 36.6666.', '', 'fix/pdf-7-total');
+    rmSync(join(w.artifacts, 'journal.json'));
+    w.script('init');
+    return w;
+  };
+  test('goes from the task to its pull request, reviewed against the task, and the report says nobody looked at the app', () => {
+    const w = lite();
+    expect(w.pick()).toMatchObject({ kind: 'author', lite: true });
+    const { steps, tasks } = drive(w);
+    expect(steps).toEqual(['unit task', 'review Round the total', 'publish', 'watch', 'finish']);
+    expect(w.pulls().map(pr => pr.head)).toEqual(['fix/pdf-7-total']);
+    const [task, review, publish] = tasks as [string, string, string];
+    expect(task).toContain(`\`${join(w.artifacts, 'doc.md')}\` is the task`);
+    expect(review).toContain(join(w.artifacts, 'plan', 'approved-doc.md'));
+    expect(publish).toContain("write one by the repository's rules");
+    expect([review, publish].join()).not.toMatch(/units|QA checks/);
+    expect(w.progress().join('\n')).not.toMatch(/plan is ready|QA/);
+    expect(w.script('settle')).toMatchObject({ published: true, qa: false });
+    expect(readFileSync(join(w.artifacts, 'report.md'), 'utf8')).toContain('Nobody checked this change in the running app');
+    expect(w.remarks()).toEqual([]);
+  });
+  test('stays lite when it goes on in a new run', () => {
+    const w = lite();
+    w.record(w.pick(), { author: done({ status: 'failed', summary: 'cut off' }) });
+    w.goOn();
+    expect(w.journal().lite).toBe(true);
+    expect(w.pick()).toMatchObject({ lite: true, step: 'unit task', task: expect.stringContaining('read the task') });
+  });
+  test('that gives the task up publishes nothing and says why', () => {
+    const w = lite();
+    expect(drive(w, () => done({ status: 'stuck', summary: 'Too large.' })).steps).toEqual(['unit task', 'consult']);
+    w.script('settle');
+    expect(w.script('result', {}, { NODE_OUTCOMES_FILE: outcomes(w.artifacts, []) })).toMatchObject({ status: 'failed', pr_urls: [], reason: expect.stringContaining('Too large.') });
+  });
 });
 
 describe('a login that expired', () => {

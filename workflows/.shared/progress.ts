@@ -7,16 +7,16 @@ import { published } from './pull-requests.ts';
 
 /** What is over by now, in order. A line once reached stays reached, and its place in the list with it. */
 export function reached(journal: Journal, urls: string[]): string[] {
-  const { prs, scenarios } = journal;
+  const { prs, scenarios, lite } = journal;
   const which = (at: number) => (prs.length > 1 ? ` of pull request ${at + 1} of ${prs.length}` : '');
   const passed = scenarios.filter(s => s.status === 'pass').length;
   return [
-    `The plan is ready: ${prs.length} ${prs.length === 1 ? 'pull request' : 'pull requests'}, ${scenarios.length} QA scenarios.`,
+    lite ? 'The author works on the task, without a plan.' : `The plan is ready: ${prs.length} ${prs.length === 1 ? 'pull request' : 'pull requests'}, ${scenarios.length} QA scenarios.`,
     ...prs.flatMap((pr, at) => [
-      ...(pr.status === 'building' ? [] : [`The code${which(at)} is written: ${pr.title}.`]),
+      ...(pr.status === 'building' ? [] : [`The code${which(at)} is written${lite ? '' : `: ${pr.title}`}.`]),
       ...(pr.status === 'done' ? [`The review${which(at)} is over${pr.review ? `: ${pr.review}` : ''}.`] : []),
     ]),
-    ...(['publish', 'finished'].includes(journal.stage) && !journal.stopped ? [scenarios.length ? `QA is over: ${passed} of ${scenarios.length} scenarios pass.` : 'QA is over: the plan has no scenario for it.'] : []),
+    ...(['publish', 'finished'].includes(journal.stage) && !journal.stopped && !lite ? [scenarios.length ? `QA is over: ${passed} of ${scenarios.length} scenarios pass.` : 'QA is over: the plan has no scenario for it.'] : []),
     ...(journal.pushes > 0 && urls.length ? [`Open on GitHub: ${urls.join(', ')}. CI and the review bots are next.`] : []),
   ];
 }
