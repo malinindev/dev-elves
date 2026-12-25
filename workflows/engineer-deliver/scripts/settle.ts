@@ -15,6 +15,8 @@ import { addRemarks, type Remark, remarks, WHOLE } from '../../.shared/remarks.t
 
 const REMARKS = '## Open remarks';
 const VIDEOS = '## QA videos';
+/** A reviewer watches a few. A scenario on two devices has two. */
+const VIDEOS_AT_MOST = 3;
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 
 /** The description with this section replaced, or dropped when it has no lines. */
@@ -33,16 +35,15 @@ export const folded = (texts: string[]): string[] =>
 
 /** A scenario's name over its video. */
 const nameOf = (s: Scenario) => `**${s.title}**${s.device === 'desktop' ? '' : ` (${s.device})`}`;
-/** The main scenarios that pass and have a video. */
-const filmed = (journal: Journal) => journal.scenarios.filter(s => s.main && s.status === 'pass').map(s => ({ scenario: s, file: videoOf(s) })).filter(v => existsSync(v.file));
+/** The main scenarios that pass and have a video, the most important first. */
+const filmed = (journal: Journal) => journal.scenarios.filter(s => s.main && s.status === 'pass').sort((a, b) => (a.place ?? 0) - (b.place ?? 0)).map(s => ({ scenario: s, file: videoOf(s) })).filter(v => existsSync(v.file));
 
 /**
  * Puts the videos into the description: `gh` uploads each file the body names and rewrites its
  * place into the uploaded one. Not done twice for the same videos; returns what went wrong.
  */
 function attachVideos(pr: Published, journal: Journal): string {
-  // gh attaches at most 50 files per command.
-  const videos = filmed(journal).slice(0, 50);
+  const videos = filmed(journal).slice(0, VIDEOS_AT_MOST);
   if (!videos.length) return '';
   const digest = createHash('sha256').update(videos.map(v => `${v.scenario.title}\0${readFileSync(v.file).toString('base64')}`).join('\0')).digest('hex');
   const done = join(artifacts, 'ship', 'attached.json');
@@ -91,6 +92,7 @@ export function reportText(journal: Journal, prs: Published[], told: Told | null
     outcomeLine(journal, prs),
     told?.summary.trim() ?? '',
     ...(told?.person.length ? ['## For a person to do', told.person.map(line => `- ${line}`).join('\n')] : []),
+    ...(told?.left_out?.length ? ['## Left out on purpose', told.left_out.map(line => `- ${line}`).join('\n')] : []),
     ...(journal.scenarios.length ? ['## QA scenarios', ['| Scenario | Device | Result |', '| --- | --- | --- |', ...journal.scenarios.map(row)].join('\n')] : []),
     ...(all.length ? [REMARKS, folded(all.map(r => r.text)).join('\n')] : []),
   ].filter(Boolean).join('\n\n').concat('\n');
@@ -114,6 +116,7 @@ if (import.meta.main) {
     const posted = gh('pr', 'comment', prs[0].url, '--body-file', report);
     if (!posted.ok) console.error(`The report could not be posted on ${prs[0].url}: ${posted.error}`);
   }
-  const summary = [told?.summary ?? '', unattached ? `QA's videos could not be attached to the pull request (${unattached}); they are in qa/videos of the run.` : ''].filter(Boolean).join('\n\n');
+  const leftOut = told?.left_out?.length ? `Left out on purpose:\n${told.left_out.map(line => `- ${line}`).join('\n')}` : '';
+  const summary = [told?.summary ?? '', leftOut, unattached ? `QA's videos could not be attached to the pull request (${unattached}); they are in qa/videos of the run.` : ''].filter(Boolean).join('\n\n');
   emit({ published: prs.length > 0, summary, failed });
 }

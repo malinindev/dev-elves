@@ -40,6 +40,8 @@ key 0.12.0 retired whose replacement is empty, which leaves the run without that
   and `final_checks` in their place, as in step 3.
 - `commit_checks` or `final_checks` runs a test suite, or a check over the whole repository that
   the tool could scope to the change: offer the targeted version.
+- `commit_checks` reads only uncommitted files or the last commit: since 0.19.0 it runs once, after
+  all the fixes of a review are committed. Offer the version scoped to the branch.
 - A check command whose tool exits 0 on findings (see "Checks fail on what they find"): offer
   the wrapped version.
 - A gate on the push that `publish_gates` does not name, names without `=<check>` (before
@@ -71,16 +73,14 @@ files the task changed. Never a test suite: not the repository's, not a package'
 split across machines. On one machine they take hours. A test the task breaks without changing it
 is caught by CI: after the push the run waits for CI on every pull request and fixes a red one.
 
-- `commit_checks`: the fast checks the author runs after each fix, before it commits, seconds to a minute: lint of
-  the changed files and types of the package they are in, the way the project runs them, plus a
-  gate's check that is scoped to a diff and quick (see "Gates on the push"). The changed files are
-  those of `git diff --name-only --diff-filter=d HEAD` and the untracked ones, passed NUL-separated
-  (`-z` into `xargs -0 -r`); with none, skip the tool. A failing `git diff` must fail the command
-  (`set -o pipefail`), not run nothing. It also runs on clean checkouts: on a finished pull request,
-  where it may read the last commit (`HEAD~1`), and in the check of the machine on the base branch,
-  where the last commit is somebody else's, so there it must find no change and pass
-  (`git merge-base --is-ancestor HEAD origin/$BASE_BRANCH`). No tests: the author runs the tests of
-  the files it touched itself.
+- `commit_checks`: lint and types, which the author runs once when a pull request's review has ended,
+  for all of its fixes, and once after a fix of what QA found. Scope them to the whole branch, never to
+  the last commit: in a monorepo the packages it changed and those that depend on them (such as
+  `turbo run lint check-types --affected` with `TURBO_SCM_BASE=origin/$BASE_BRANCH`), elsewhere types
+  and the lint of the files of `git diff -z --name-only --diff-filter=d --merge-base origin/$BASE_BRANCH` (into
+  `xargs -0 -r`; `set -o pipefail`, so a failing `git diff` fails the command). It also runs in the
+  check of the machine on the base branch, where it must find no change and pass. No tests, and no
+  lint of single files between the rounds of a review: the author runs both itself.
 - `final_checks`: the checks of a whole pull request, on its branch, once, before its review (after a
   fix CI runs them): what CI runs beyond the tests, scoped to what the change reaches (in a
   monorepo, the affected packages and those that depend on them, as CI does: for example
@@ -120,9 +120,7 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   `.claude/settings.json`, `.claude/settings.local.json` and `.codex/hooks.json`. A gate the run
   first meets at the push refuses it after hours of work, so put each gate's check into
   `final_checks`, scoped to the whole branch as the gate scopes it (wrapped as above when its tool
-  exits 0 on findings), and also into `commit_checks` when it is quick and scoped to a diff (so
-  every commit already passes it): a check in `commit_checks` alone sees one commit at a time and
-  misses what the gate finds across the branch. Name every hook in `publish_gates`,
+  exits 0 on findings), and also into `commit_checks` when it is quick. Name every hook in `publish_gates`,
   comma-separated, each as `<id>=<words of the final_checks command that runs its check>`, such as
   `claude-pretooluse:1a2b3c4d=pnpm check-rules`, or `<id>=none` for one whose script turned out to
   stop nothing. A gate whose check the owner put into `advisory_checks` names its words there. The ids: `git-pre-commit`, `git-pre-push`, and for each hook

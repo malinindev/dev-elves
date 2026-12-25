@@ -6,7 +6,7 @@ start: { base: abc123, planned: false, has_spec: false, spec_approved: false, ta
 plan__plan: { status: blocked, reason: "The design cannot be opened.", sign_in: "Figma asks to sign in again" }
 plan__sign-in: { decision: continue, text: "" }
 sign-in-review: { decision: continue, text: "" }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, main: true, title: "report shows", devices: [desktop], units: [U1], steps: "Open the report.", files: [], to_make: [] }], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [{ id: AE1, criterion: R1, title: "report shows", devices: [desktop], units: [U1], steps: "Open the report.", files: [], to_make: [] }], videos: [AE1], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 1 }
 plan__on-plan-approved: { status: skipped }
 init: { started: true, sign_in: '' }
@@ -20,7 +20,7 @@ lane-record: { finished: true }
 qa__stop: { stopped: true }
 qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed, reason: "" }
 watch: { red: [], comments: 0, unsure: [], remarks: [], sign_in: "" }
-report: { summary: "Published.", person: [] }
+report: { summary: "Published.", person: [], left_out: [] }
 deliver__settle: { published: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], remarks: 1, reason: "", summary: "Delivered with one open remark." }

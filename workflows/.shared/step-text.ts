@@ -27,7 +27,7 @@ const belowOf = (journal: Journal, at: number) => (at > 0 ? (journal.prs[at - 1]
 const stackLines = (journal: Journal, step: Step) =>
   journal.prs.filter(pr => step.before?.[pr.branch]).map((pr, i) => `${i + 1}. \`${pr.branch}\` at \`${step.before?.[pr.branch]}\`: ${pr.name}, units ${pr.units.map(u => u.id).join(', ')}`).join('\n');
 
-/** What the steps take from the run's settings: `before_review` runs once before a review, `after_fix` after a fix, `advisory` once and blocks nothing. */
+/** What the steps take from the run's settings: `before_review` runs once before a review, `after_fix` once after the review's fixes and once after a later fix, `advisory` once and blocks nothing. */
 export type Settings = { title_language: string; task_key: string; before_review: string; after_fix: string; advisory: string };
 /** The project's checks as the author runs them: its shell has no `BASE_BRANCH`, which Archon gives to scripts alone. */
 const checks = (text: string, instead = '') =>

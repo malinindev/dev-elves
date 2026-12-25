@@ -4,7 +4,7 @@ start: { base: abc123, planned: false, has_spec: false, spec_approved: false, ta
 plan__plan: { status: planned, reason: "", sign_in: "" }
 ask-review: { sign_in: "", fixed: [], summary: "Two rounds, clean." }
 reviewed: { done: true, sign_in: "" }
-plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
+plan__extract: { units: [{ id: U1, title: rounding, depends_on: [] }], scenarios: [], videos: [], slices: [{ name: rounding, title: "PPW-1: Round the total", branch: fix/ppw-1-rounding, units: [U1] }], requirements: [R1], mcp: [] }
 plan__result: { status: approved, reason: "", units: 1, prs: 1, scenarios: 0 }
 plan__on-plan-approved: { status: skipped }
 init: { started: true, sign_in: '' }

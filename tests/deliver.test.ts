@@ -118,7 +118,7 @@ function drive(w: World, author: (picked: Picked) => object | undefined = () => 
     const picked = w.pick();
     steps.push(picked.step);
     const found: Record<string, unknown> = {};
-    if (picked.report) found.report = { summary: 'Bills are split.', person: ['Turn the flag on.'] };
+    if (picked.report) found.report = { summary: 'Bills are split.', person: ['Turn the flag on.'], left_out: ['Tips are not split: the task names bills alone.'] };
     if (picked.kind === 'author') {
       tasks.push(picked.task);
       const said = author(picked);
@@ -163,7 +163,7 @@ describe('a run from the plan to its pull requests', () => {
     expect(review).toContain(`--task pr-1 --tasks-dir ${join(w.artifacts, 'revmux', 'tasks')} --config-dir ${join(w.artifacts, 'revmux', 'config')}`);
     expect(review).toContain('`BASE_BRANCH` is not set in your shell: set it to `main` for this.\n\nlint --all --since origin/$BASE_BRANCH');
     expect(review.indexOf('rules --since $PR_BASE')).toBeGreaterThan(review.indexOf('lint --all'));
-    expect(review.indexOf('lint --changed')).toBeGreaterThan(review.indexOf('**3. The review.**'));
+    expect(review.indexOf('lint --changed')).toBeGreaterThan(review.indexOf('**4. Once the review has ended**'));
     expect(tasks[4]).toContain('--task pr-2');
     expect(tasks[4]).not.toContain('Out of scope');
     // What the person who waits is told, a line for each part that is over.
@@ -177,10 +177,10 @@ describe('a run from the plan to its pull requests', () => {
       'Open on GitHub: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2. CI and the review bots are next.',
     ]);
     const settled = w.script('settle');
-    expect(settled).toEqual({ published: true, summary: 'Bills are split.', failed: [] });
-    expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; no CI check is red.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n');
+    expect(settled).toEqual({ published: true, summary: 'Bills are split.\n\nLeft out on purpose:\n- Tips are not split: the task names bills alone.', failed: [] });
+    expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; no CI check is red.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n\n## Left out on purpose\n\n- Tips are not split: the task names bills alone.\n');
     const listing = outcomes(w.artifacts, [{ node_id: 'settle', state: 'completed', output: settled }]);
-    expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: 'Bills are split.' });
+    expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: settled.summary });
   }, 60_000);
 
   test('what the last round left open is a remark of its pull request, but what the author fixed after it', () => {
@@ -619,13 +619,13 @@ describe('after a push', () => {
     w.script('settle');
     expect(w.pulls().map(pr => pr.body)).toEqual([a, b] as string[]);
   }, 30_000);
-  test('the videos of the main scenarios that pass are in the bottom description, each under its name, once', () => {
+  test('the videos of the main scenarios that pass are in the bottom description, each under its name, the most important first, once', () => {
     const w = published({});
-    const scenarios = [['AE1', true, 'pass'], ['AE2', true, 'fail'], ['AE3', false, 'pass'], ['AE4', true, 'pass']].map(([id, main, status]) => ({ ...scenario(String(id), { main }), device: 'desktop', status, observed: 'seen' }));
+    const scenarios = [['AE1', 2, 'pass'], ['AE2', 3, 'fail'], ['AE3', 0, 'pass'], ['AE4', 1, 'pass']].map(([id, place, status]) => ({ ...scenario(String(id), { main: place !== 0, place }), device: 'desktop', status, observed: 'seen' }));
     writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), scenarios });
     mkdirSync(join(w.artifacts, 'qa', 'videos'), { recursive: true });
     for (const id of ['AE1', 'AE2', 'AE3', 'AE4']) writeFileSync(join(w.artifacts, 'qa', 'videos', `${id}-desktop.webm`), `video ${id}`);
-    const videos = '## QA videos\n\n**shows AE1**\n\n![](https://uploads.example/AE1-desktop.webm)\n\n**shows AE4**\n\n![](https://uploads.example/AE4-desktop.webm)';
+    const videos = '## QA videos\n\n**shows AE4**\n\n![](https://uploads.example/AE4-desktop.webm)\n\n**shows AE1**\n\n![](https://uploads.example/AE1-desktop.webm)';
     w.script('settle');
     w.script('settle');
     expect(w.pulls()[0]?.body).toContain(videos);

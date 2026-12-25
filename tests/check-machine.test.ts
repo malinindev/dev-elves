@@ -76,7 +76,7 @@ describe('the check of a machine', () => {
     expect(check('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, final_checks: 'true || gate-check --all' }).output).toEqual({ ready: true });
     // An advisory check covers a gate too, and is not tried here.
     expect(check('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, advisory_checks: 'gate-check --all; false' }).output).toEqual({ ready: true });
-    // Each gate names the check of final_checks that covers it: one only in commit_checks sees one commit at a time.
+    // Each gate names the check of final_checks that covers it: one only in commit_checks runs after a fix alone.
     const bare = check('true', {}, { publish_gates: `${id},git-pre-push=none` }).stderr;
     expect(bare).toContain(`publish_gates names the gate ${id} without the check that covers it`);
     const perCommit = check('true', {}, { publish_gates: `${id}=gate-check,git-pre-push=none`, commit_checks: 'true # gate-check', final_checks: 'true' });

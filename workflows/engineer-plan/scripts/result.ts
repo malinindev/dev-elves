@@ -10,10 +10,12 @@ import { lastOutput } from '../../.shared/outcomes.ts';
 import { SCENARIO_FILES } from '../../.shared/qa-app.ts';
 
 type Unit = { id: string; title: string; depends_on: string[] };
-type Scenario = { id: string; criterion: string; main: boolean; title: string; devices: string[]; units: string[]; steps: string; files?: { name: string; content: string }[]; to_make?: { name: string; how: string }[] };
+type Scenario = { id: string; criterion: string; title: string; devices: string[]; units: string[]; steps: string; files?: { name: string; content: string }[]; to_make?: { name: string; how: string }[] };
 type Slice = { name: string; title: string; branch: string; units: string[] };
-type Extracted = { units: Unit[]; scenarios: Scenario[]; slices: Slice[]; requirements: string[]; mcp: string[] };
+type Extracted = { units: Unit[]; scenarios: Scenario[]; videos: string[]; slices: Slice[]; requirements: string[]; mcp: string[] };
 
+/** Scenarios recorded for the pull request, at most. */
+const VIDEOS = 3;
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const planned = JSON.parse(input('planned')) as { status: string; reason: string; sign_in: string };
 const text = input('extracted');
@@ -66,8 +68,9 @@ function approved(plan: Extracted) {
   write('plan/requirements.json', JSON.stringify([...new Set(plan.requirements)]));
   write(PLANNED_MCP, JSON.stringify([...new Set(plan.mcp)]));
   write('qa/scenarios.md', plan.scenarios.map(s => `## ${s.id}: ${s.title}\n\n${s.steps}\n`).join('\n'));
-  // Per scenario: the criterion it proves, whether its video goes into the pull request, the units it exercises.
-  write('qa/scenarios.json', JSON.stringify(plan.scenarios.map(({ id, criterion, main, title, devices, units }) => ({ id, criterion, main, title, devices, units })), null, 2));
+  const filmed = [...new Set(plan.videos)].filter(id => plan.scenarios.some(s => s.id === id)).slice(0, VIDEOS);
+  // Per scenario: the criterion it proves, whether its video goes into the pull request and in which place, the units it exercises.
+  write('qa/scenarios.json', JSON.stringify(plan.scenarios.map(({ id, criterion, title, devices, units }) => ({ id, criterion, main: filmed.includes(id), place: filmed.indexOf(id) + 1, title, devices, units })), null, 2));
   const files = plan.scenarios.flatMap(s => (s.files ?? []).map(f => ({ scenario: s.id, name: f.name, content: f.content })));
   if (files.length) write(SCENARIO_FILES, JSON.stringify(files, null, 2));
   const missing = new Map(plan.scenarios.flatMap(s => (s.to_make ?? []).map(f => [f.name, f.how] as const)));

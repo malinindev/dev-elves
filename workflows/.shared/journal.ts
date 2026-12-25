@@ -31,6 +31,8 @@ export type Scenario = {
   title: string;
   /** It shows the new behaviour on the way a user normally takes: its video goes into the pull request. */
   main: boolean;
+  /** The place of that video in the pull request, from 1; a journal from before 0.19.0 has none. */
+  place?: number;
   units: string[];
   /** blocked: not checked; unproven: failed, and could not be checked again. */
   status: 'pending' | 'pass' | 'fail' | 'blocked' | 'unconfirmed' | 'unproven';

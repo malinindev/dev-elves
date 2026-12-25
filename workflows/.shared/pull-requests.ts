@@ -16,8 +16,8 @@ const file = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'prs.json');
 /** The published pull requests, bottom first. */
 export const published = (): Published[] => (existsSync(file()) ? (JSON.parse(readFileSync(file(), 'utf8')) as Published[]) : []);
 
-/** What the report's agent wrote: the result in words, and what is left to a person. */
-export type Told = { summary: string; person: string[] };
+/** What the report's agent wrote: the result in words, what is left to a person, and what the change leaves out on purpose (none before 0.19.0). */
+export type Told = { summary: string; person: string[]; left_out?: string[] };
 const told = () => join(process.env.ARTIFACTS_DIR ?? '', 'ship', 'told.json');
 export const readReport = (): Told | null => (existsSync(told()) ? (JSON.parse(readFileSync(told(), 'utf8')) as Told) : null);
 export const hasReport = () => existsSync(told());

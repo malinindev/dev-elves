@@ -230,7 +230,8 @@ nodes:
             properties:
               summary: { type: string }
               person: { type: array, items: { type: string } }
-            required: [summary, person]
+              left_out: { type: array, items: { type: string } }
+            required: [summary, person, left_out]
 
         - id: record
           display: { label: "Record the step" }
