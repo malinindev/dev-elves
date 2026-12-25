@@ -21,4 +21,5 @@ There is no plan: `{{doc}}` is the task as it was given, and all of it is yours,
 
 Return `stuck`, with the reason in `summary`, when the task is too large for one pull request a person
 can review, or needs a decision only a person can make. Find that out before you write the code. Nor is
-a part of the task quietly dropped or bent: what cannot be done as asked is `stuck` too.
+a part of the task quietly dropped or bent: what cannot be done as asked is `stuck` too. When there is
+nothing to change, because the code does it already, commit nothing and say so in `summary`.

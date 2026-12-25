@@ -14,8 +14,8 @@ here names the workflow and its inputs. Talk to the user in their language; keep
 - The repository is set up: `archon project list --json` lists `<repo>`. If not, tell the user
   to run `/setup-repo` (in Codex, `$setup-repo`) first, and stop.
 - When `<repo>/.archon/packs/malinindev.engineering-workflows.yaml` is missing, say in one line
-  that blind QA will not run without settings, and the author will look for the project's checks
-  itself, and that `/setup-repo` finds both; then go on.
+  that blind QA will not run without settings (not for `/engineer-lite`, which has none), and the author
+  will look for the project's checks itself, and that `/setup-repo` finds both; then go on.
 
 Run every `archon` command from `<repo>` (`cd <repo> && archon …`): `approve`, `reject` and
 `respond` refuse to run outside a git checkout.

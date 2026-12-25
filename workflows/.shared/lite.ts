@@ -10,7 +10,7 @@ export const LITE = join('plan', 'lite');
 const UNIT = 'task';
 
 /** The first line of the task, for the names people see. */
-export function nameOf(task: string): string {
+function nameOf(task: string): string {
   const line = task.split('\n').map(each => each.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? 'change';
   return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
 }

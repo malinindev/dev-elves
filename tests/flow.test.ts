@@ -59,7 +59,7 @@ function drive(j: Journal, over: Partial<World> = {}, most = 400) {
       log.push('new run');
       continue;
     }
-    if (step.kind === 'ask') answer(j, world.goOn, now);
+    if (step.kind === 'ask') remarks.push(...answer(j, world.goOn, now).map(l => l.text));
     else if (step.kind === 'consult') {
       const decision = world.decision(step);
       remarks.push(...applyDecision(j, step, decision && { decision, guidance: 'g', spec_amendment: '' }).remarks.map(l => l.text));
@@ -109,9 +109,15 @@ describe('a lite run', () => {
   test('ends without a pull request when the task is given up, and a new run tries it again', () => {
     const { log, j } = drive(lite(), { author: () => [said({ status: 'stuck', summary: 'It needs three pull requests.' }), facts()], decision: () => 'stop' });
     expect(log).toEqual(['unit task', 'consult', 'finish']);
-    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/It needs three pull requests\..*\/engineer.*b1/) });
+    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/It needs three pull requests\. An independent reviewer decided to stop: g\. Run it with \/engineer.*b1/) });
     goOn(j, 0);
     expect(nextStep(j, 0)).toMatchObject({ kind: 'unit', unit: 'task' });
+  });
+  test('that changed nothing has nothing to review or publish', () => {
+    const { log, j, remarks } = drive(lite(), { author: () => [said({ summary: 'The total is rounded already.' }), facts({ files: [], tips: ['base'] })] });
+    expect(log).toEqual(['unit task', 'finish']);
+    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringContaining('The total is rounded already.') });
+    expect(remarks).toEqual([]);
   });
   test('stopped by a person once its review is over says nothing of checks it never has', () => {
     const { j, remarks } = drive(lite(), { hoursPerStep: 17, goOn: false });

@@ -225,7 +225,8 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
 /**
  * A run that goes on from this journal (take-over.ts): its author has a session of its own and
  * knows nothing of the work yet, and the 48 hours count anew. What ended the earlier run without
- * its pull requests published, a push that did not go through or a person's word, is tried again.
+ * its pull requests published, a push that did not go through, a person's word or a
+ * lite task that was not finished, is tried again.
  */
 export function goOn(journal: Journal, now: number) {
   journal.new_author = true;
@@ -275,8 +276,13 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
   const said = [...(landed ? [`The author's last step was pushed, but it stopped before its end: ${why}${comments}`] : []), ...remarks].map(text => ({ scope, text }));
   switch (current.kind) {
     case 'unit':
+      if (journal.lite && facts.tips[0] === journal.base) {
+        finish(journal, 'failed', `Nothing was changed, so there is no pull request. The author says: ${answer.summary}`);
+        return { remarks: [] };
+      }
       unitDone(journal, current);
-      return { remarks: [...said, ...(facts.files.length ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${answer.summary}` }])] };
+      // A lite run that goes on after a given-up task may find it done by the commits that are there.
+      return { remarks: [...said, ...(facts.files.length || journal.lite ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${answer.summary}` }])] };
     case 'review':
       return { remarks: [...said, ...reviewEnded(journal, current, answer.fixed, facts).map(text => ({ scope, text }))] };
     case 'fix-validation':
@@ -392,10 +398,13 @@ function deliveryFixed(journal: Journal, current: Step, result: Answer, facts: F
   }
 }
 
+/** Whether the run is over without this step: the unit of a lite run is the whole task, so nothing is left to publish. */
+export const endsRun = (journal: Journal, current: Step) => journal.lite && current.kind === 'unit';
+
 export function applyDecision(journal: Journal, current: Step, decision: Decision | null): Applied {
   const stuck = current.stuck as Step;
   if (decision?.decision !== 'continue') {
-    return giveUp(journal, stuck, decision ? `${current.note} An independent reviewer decided to go on without it: ${decision.guidance}` : `${current.note} No independent decision came.`);
+    return giveUp(journal, stuck, decision ? `${current.note} An independent reviewer decided ${endsRun(journal, stuck) ? 'to stop' : 'to go on without it'}: ${decision.guidance}` : `${current.note} No independent decision came.`);
   }
   journal.step = { ...stuck, attempt: 1, consulted: true, decision: decision.guidance, note: '' };
   return { remarks: [], amend: decision.spec_amendment };
@@ -408,8 +417,7 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
   const leave = (text: string): Leave[] => [{ scope, text }];
   switch (current.kind) {
     case 'unit':
-      // The unit of a lite run is the whole task: without it there is nothing to publish.
-      if (journal.lite) {
+      if (endsRun(journal, current)) {
         finish(journal, 'failed', `The task was not finished: ${why.replace(/[.\s]+$/, '')}. Run it with /engineer, which plans it first. What was committed is on the local branch ${journal.prs[current.pr ?? 0]?.branch}.`);
         return { remarks: [], undo: 'uncommitted' };
       }

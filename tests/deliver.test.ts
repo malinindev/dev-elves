@@ -10,7 +10,7 @@ import { reviewTask } from '../workflows/.shared/review.ts';
 import { CONTINUE, FAKE_ARCHON, fakeGitHub, fakePlaywright, fakeTools, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 type Pull = { url: string; number: number; title: string; head: string; base: string; draft: boolean; body: string; report?: string; checks?: object[]; mergeable?: string; comments?: object[]; threads?: object[]; silent?: boolean };
-type Picked = { number: number; kind: string; step: string; task: string; prs: string; scenarios: string; qa: boolean; judge: boolean; requirements: string; report: boolean; question: string; base: string };
+type Picked = { number: number; kind: string; lite: boolean; step: string; task: string; prs: string; scenarios: string; qa: boolean; judge: boolean; requirements: string; report: boolean; question: string; base: string };
 type Found = { id: string; severity: string; title: string; file?: string };
 /** A run whose plan has these pull requests, each with its units. */
 function world(slices: Record<string, string[]>, settings: Record<string, string> = {}, scenarios: object[] = []) {
@@ -51,7 +51,7 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   };
   const pick = (answered = '') => script('pick', { answered }) as unknown as Picked;
   const record = (picked: Picked, found: Record<string, unknown> = {}) => {
-    const none = { author: null, decided: null, qa: null, requirements: null, watched: null };
+    const none = { author: null, author_lite: null, decided: null, qa: null, requirements: null, watched: null };
     const { report, ...steps } = found;
     const given = Object.fromEntries(Object.entries({ ...none, ...steps }).map(([name, value]) => [name, JSON.stringify(value)]));
     // A report asked for and not given is one that failed.
@@ -126,7 +126,7 @@ function drive(w: World, author: (picked: Picked) => object | undefined = () => 
       if (!said && picked.step.startsWith('unit')) w.commit(`${picked.step.slice(5)}.txt`);
       if (!said && picked.step.startsWith('review')) w.reviewed(w.journal().step?.pr ?? 0, []);
       if (!said && picked.step === 'publish') w.publish();
-      found.author = said ?? done();
+      found[picked.lite ? 'author_lite' : 'author'] = said ?? done();
     } else if (picked.kind === 'validate') found.requirements = met;
     else if (picked.kind === 'watch') found.watched = w.script('watch');
     else if (picked.kind === 'consult') found.decided = { decision: 'stop', guidance: 'leave it', spec_amendment: '' };
@@ -295,7 +295,8 @@ describe('a lite run', () => {
   });
   test('stays lite when it goes on in a new run', () => {
     const w = lite();
-    w.record(w.pick(), { author: done({ status: 'failed', summary: 'cut off' }) });
+    w.record(w.pick(), { author_lite: done({ status: 'failed', summary: 'cut off' }) });
+    expect(w.journal().step?.note).toContain('cut off');
     w.goOn();
     expect(w.journal().lite).toBe(true);
     expect(w.pick()).toMatchObject({ lite: true, step: 'unit task', task: expect.stringContaining('read the task') });

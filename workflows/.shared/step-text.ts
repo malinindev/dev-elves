@@ -3,7 +3,7 @@
 // text says only what this step needs.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { draftReasons, LIMITS, openFindings, prOfScenario } from './flow.ts';
+import { draftReasons, endsRun, LIMITS, openFindings, prOfScenario } from './flow.ts';
 import { type Journal, keyOf, type Pr, type Step } from './journal.ts';
 import { remarks } from './remarks.ts';
 import { configDir, OPEN_FINDINGS, reviewTask, tasksDir } from './review.ts';
@@ -144,6 +144,6 @@ export function stepText(journal: Journal, step: Step, interrupted: boolean, set
 /** What the independent reviewer decides on: the stuck step as the author got it, and why it is stuck. */
 export function situation(journal: Journal, step: Step, settings: Settings): string {
   const stuck = step.stuck as Step;
-  const all = journal.lite && stuck.kind === 'unit' ? '\n\nThis run has no plan, and the step is the whole task: when you decide `stop`, the run ends with nothing published, and a person starts one that plans first. Choose it for a task too large for one pull request, or one only a person can decide on.' : '';
+  const all = endsRun(journal, stuck) ? '\n\nThis run has no plan, and the step is the whole task: when you decide `stop`, the run ends with nothing published, whatever is said of `stop` below, and `guidance` is the reason a person reads in the report. Choose it for a task too large for one pull request, or one only a person can decide on.' : '';
   return `${step.note}${all}\n\nThe author's step, as it was given:\n\n${stepText({ ...journal, new_author: false }, { ...stuck, note: '', decision: '' }, false, settings)}`;
 }

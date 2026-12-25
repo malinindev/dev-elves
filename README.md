@@ -481,7 +481,7 @@ archon workflow run malinindev/engineering-workflows:engineer --cwd . --item ABC
   --input task="Итог показывает 36.666666 вместо 36.67" --detach --json
 ```
 
-Для короткого пути добавьте `--input lite=true`.
+Для короткого пути добавьте `--input lite=true`. Если в проекте свои правила имён веток, ещё `--input branch=<имя с номером задачи>`: без него ветка будет `feature/…`.
 
 Вся цепочка от Discovery до PR:
 
