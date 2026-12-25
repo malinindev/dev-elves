@@ -180,7 +180,7 @@ describe('a run from the plan to its pull requests', () => {
     expect(settled).toEqual({ published: true, summary: 'Bills are split.\n\nLeft out on purpose:\n- Tips are not split: the task names bills alone.', failed: [] });
     expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; no CI check is red.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n\n## Left out on purpose\n\n- Tips are not split: the task names bills alone.\n');
     const listing = outcomes(w.artifacts, [{ node_id: 'settle', state: 'completed', output: settled }]);
-    expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: 'Bills are split.' });
+    expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: settled.summary });
   }, 60_000);
 
   test('what the last round left open is a remark of its pull request, but what the author fixed after it', () => {
