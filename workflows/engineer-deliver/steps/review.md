@@ -28,8 +28,8 @@ its recommended choice wherever it would ask. What it does not know:
   the work, so the check for a branch that edits its own rules is done.
 - Start a round in the background and wait for that command to end, nothing else: no sleeping, no
   search for its process by name.
-- After the fixes of a round: the tests of what you changed, and
-  {{after_fix}}
+- After the fixes of a round, before their commit: the tests of what you changed, and the project's
+  linter on the files you changed alone. No types and no lint of a whole package between rounds.
 - A round that fails or loses a reviewer: run it again once. When that fails too, stop the review and
   return `done`: the pipeline sees it in the archive and goes on. When the cause is a login that no
   longer works (the round's log says so; `codex login status` cannot tell), return it in `sign_in`
@@ -37,6 +37,12 @@ its recommended choice wherever it would ask. What it does not know:
 - Commit locally and never push.
 
 {{changed_below}}
+
+**4. Once the review has ended**, and only when it made you change code, run once, for all of its fixes:
+
+{{after_fix}}
+
+Fix what fails, run that alone again, and commit. No round follows for that.
 
 Return `done` when the review has ended, clean or not. In `fixed`, the findings you fixed after their
 round, each as `<round>/<ID>`, such as `02-after-fix/bugs-1`: those of the last round in which every

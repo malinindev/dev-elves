@@ -1,8 +1,9 @@
 # Working on engineering-workflows
 
 An Archon 0.19 workflow pack (`workflows/`) plus four launch skills (`skills/`) that take a task
-to a reviewed pull request. The README (Russian) is the user-facing description; keep it true
-when behaviour changes.
+to a reviewed pull request. The README (Russian) is a short introduction for a person who
+has never seen the pack; the details are in `docs/` (Russian). Keep both true when behaviour changes, in
+plain words, and put no history of versions or runs there.
 
 ## Principles
 
@@ -31,7 +32,7 @@ when behaviour changes.
   and every limit, a pure function of the journal (`journal.ts`, `$ARTIFACTS_DIR/journal.json`),
   which scripts alone write. `pick` writes a step down before it runs and `record` applies its
   result, so a crash loses one step at most. A new circle gets its limit in `LIMITS` and a row in
-  the README's table.
+  the table of `docs/engineering.md`.
 - A started run can move to a newer version: `skills/_shared/continue-run.ts` starts a run in the
   checkout of the earlier one, and `workflows/.shared/take-over.ts` brings its plan, code, reviews
   and results. So the files of a run are read by later versions: a new field of the journal gets
@@ -42,8 +43,10 @@ when behaviour changes.
   `workflows/.shared/mcp-bridge.ts`, which always connects. Only one the bridge cannot serve (a sign-in
   with OAuth, which Claude Code keeps, or the `sse` transport) is declared to Archon directly, and
   only while Claude Code connects to it.
-- The pack runs no lint, types or tests of the project: the author runs them once before its review
-  and once after a later fix, and CI checks the published code.
+- The pack runs no lint, types or tests of the project: the author runs them once before its review,
+  once after it and once after a later fix, and CI checks the published code. Between the rounds of a
+  review it runs only the tests of what it changed and the linter on those files.
+- A run records three videos at most: one per action of the user, the most important first.
 - A tester's answer is QA's result. After a later change QA checks again what the change touched,
   and only that.
 - Everything the pack writes in a pull request is in English, short, and about the finished code.

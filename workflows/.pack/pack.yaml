@@ -38,10 +38,10 @@ inputs:
     default: ""
     section: Checks
     description: >-
-      The quick checks the author runs after a fix (of a review round, of QA), before it commits: lint
-      of the changed files, types of their package, and a gate's check that is quick and scoped to the
-      diff. No tests: the author runs those of the files it touched. Empty: the project's own lint and
-      types, as the author finds them.
+      Lint and types of the packages the branch changed, scoped to origin/$BASE_BRANCH. The author runs
+      them once when a review has ended, for all of its fixes, and once after a fix of what QA found;
+      between the rounds of a review it lints only the files it changed. No tests: the author runs those
+      of the files it touched. Empty: the project's own lint and types, as the author finds them.
   final_checks:
     default: ""
     section: Checks

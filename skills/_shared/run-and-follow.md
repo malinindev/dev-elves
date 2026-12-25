@@ -108,7 +108,8 @@ Keep the current run's ID; it changes when one stage starts the next.
      (`archon workflow artifacts <runId> brief.md` or `spec.md`). Stop following.
    - `pr-ready`: show the pull request links from `pr_urls` and the report
      (`archon workflow artifacts <runId> report.md`, which ends with the time and cost of each
-     step). Stop following.
+     step). When the summary has `Left out on purpose`, name each point and its reason, and ask
+     nothing about it: the user decides whether it becomes a task. Stop following.
    - `pr-with-remarks`: the same, and say how many open remarks the run left: they are in the
      "Open remarks" section of each pull request's description and in the report. Stop following.
    - `stopped`: say so. Stop following.

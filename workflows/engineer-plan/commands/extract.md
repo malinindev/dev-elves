@@ -6,8 +6,8 @@ in English, whatever the language of the plan: words the app shows stay as the a
   depends on.
 - `scenarios`: the plan's QA scenarios marked `browser`, each as an ID (the AE-ID, or `<AE-ID>.<n>`
   for a second scenario of the same example, or a new `QA<n>` for a reproduction step), the
-  `criterion` it proves (the AE-ID or R-ID), `main` (true for those the plan marks main), a short
-  title that says what the video of it shows, and steps written for a tester: first how to make
+  `criterion` it proves (the AE-ID or R-ID), a short
+  title that says what it shows, and steps written for a tester: first how to make
   the data it starts from, then what to do from the app's start page, and what must be seen. The tester gets the app's address separately: name
   no host, port, command or file of the code, and say nothing about how the change is built.
   When the plan names a picture of the original for a window the scenario shows, the steps end with
@@ -22,6 +22,8 @@ in English, whatever the language of the plan: words the app shows stay as the a
   - `devices`: the devices the plan gives the scenario, `desktop`, `mobile` or both; `desktop` when
     it names none.
   - `units`: the U-IDs the scenario exercises.
+- `videos`: the IDs of the scenarios the plan's `Videos` line names, in its order. Empty when it names
+  none.
 - `slices`: the plan's pull requests, bottom of the stack first, always at least one: each with its
   short kebab-case `name`, the `title` and `branch` the plan gives it, and the U-IDs it contains.
 - `requirements`: the ID of every requirement (R-ID) and acceptance example (AE-ID) in the document,

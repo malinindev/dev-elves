@@ -6,9 +6,9 @@ import { fakeTools, outcomes, runScript, scratch, writeJson } from './helpers.ts
 describe('plan result', () => {
   type Unit = { id: string; title: string; depends_on: string[] };
   const twoUnits: Unit[] = [{ id: 'U1', title: 'a', depends_on: [] }, { id: 'U2', title: 'b', depends_on: ['U1'] }];
-  const scenario = (over: object = {}) => ({ id: 'AE1', criterion: 'R1', main: true, title: 'shows two decimals', devices: ['desktop'], units: ['U1'], steps: 'Enter 100, 10, 3. See 36.67.', ...over });
+  const scenario = (over: object = {}) => ({ id: 'AE1', criterion: 'R1', title: 'shows two decimals', devices: ['desktop'], units: ['U1'], steps: 'Enter 100, 10, 3. See 36.67.', ...over });
   const slice = (name: string, units: string[], over: object = {}) => ({ name, title: `Adds ${name}`, branch: `feature/${name}`, units, ...over });
-  const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, slices, requirements: ['R1', 'R2', 'R1'], mcp: ['figma', 'figma'] });
+  const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, videos: ['AE1'], slices, requirements: ['R1', 'R2', 'R1'], mcp: ['figma', 'figma'] });
   function run(stack: string, extracted: unknown = plan(), planned: object = {}, wrote: 'completed' | 'failed' = 'completed') {
     const root = scratch();
     const artifacts = join(root, 'artifacts');
@@ -34,8 +34,14 @@ describe('plan result', () => {
   test('a scenario keeps the criterion it proves, the devices it makes sense on, the units it exercises and its files', () => {
     const files = [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }];
     const { read } = run('auto', plan([], twoUnits, [scenario({ devices: ['desktop', 'mobile'], files })]));
-    expect(JSON.parse(read('qa/scenarios.json'))).toEqual([{ id: 'AE1', criterion: 'R1', main: true, title: 'shows two decimals', devices: ['desktop', 'mobile'], units: ['U1'] }]);
+    expect(JSON.parse(read('qa/scenarios.json'))).toEqual([{ id: 'AE1', criterion: 'R1', main: true, place: 1, title: 'shows two decimals', devices: ['desktop', 'mobile'], units: ['U1'] }]);
     expect(JSON.parse(read('qa/scenario-files.json'))).toEqual([{ scenario: 'AE1', ...files[0] }]);
+  });
+  test('three scenarios at most are recorded, in the order the plan gives', () => {
+    const scenarios = ['AE1', 'AE2', 'AE3', 'AE4', 'AE5'].map(id => scenario({ id }));
+    const { read } = run('auto', { ...plan([], twoUnits, scenarios), videos: ['AE4', 'QA9', 'AE1', 'AE4', 'AE5', 'AE2'] });
+    const kept = (JSON.parse(read('qa/scenarios.json')) as { id: string; main: boolean; place: number }[]).map(s => [s.id, s.main, s.place]);
+    expect(kept).toEqual([['AE1', true, 2], ['AE2', false, 0], ['AE3', false, 0], ['AE4', true, 1], ['AE5', true, 3]]);
   });
   test('a file no fixture gives is made by the author, once, however many scenarios need it', () => {
     const file = { name: 'two-pages.pdf', how: 'Join the first pages of a.pdf and b.pdf' };

@@ -13,7 +13,7 @@ import { current, exists, type Journal, read, type Scenario, START, write } from
 import { expiredLogin } from '../../.shared/logins.ts';
 
 export type Slice = { name: string; title: string; branch: string; units: { id: string; title: string }[] };
-type Planned = { id: string; title: string; main: boolean; devices: string[]; units: string[] };
+type Planned = { id: string; title: string; main: boolean; place?: number; devices: string[]; units: string[] };
 
 /** The branch of a slice: the plan's when git can take it, it carries the key and nobody has it. */
 export function branchFor(slice: Slice, key: string, taken: Set<string>): string {
@@ -52,9 +52,9 @@ function load<T>(file: string, fallback: T): T {
 function first(taken: Set<string>): Journal {
   const slices = load<Slice[]>('plan/slices.json', []);
   const allowed = input('qa_devices').split(',').map(d => d.trim()).filter(Boolean);
-  const scenarios = load<Planned[]>('qa/scenarios.json', []).flatMap(({ id, title, main, devices, units }) => {
+  const scenarios = load<Planned[]>('qa/scenarios.json', []).flatMap(({ id, title, main, place, devices, units }) => {
     const own = devices.filter(d => allowed.includes(d));
-    return (own.length ? own : ['desktop']).map((device): Scenario => ({ id, device, title, main, units, status: 'pending', observed: '' }));
+    return (own.length ? own : ['desktop']).map((device): Scenario => ({ id, device, title, main, place, units, status: 'pending', observed: '' }));
   });
   const now = Date.now();
   return {

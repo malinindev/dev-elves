@@ -139,7 +139,6 @@ nodes:
             properties:
               id: { type: string }
               criterion: { type: string }
-              main: { type: boolean }
               title: { type: string }
               devices: { type: array, items: { type: string, enum: [desktop, mobile] } }
               units: { type: array, items: { type: string } }
@@ -162,7 +161,8 @@ nodes:
                     name: { type: string }
                     how: { type: string }
                   required: [name, how]
-            required: [id, criterion, main, title, devices, units, steps, files, to_make]
+            required: [id, criterion, title, devices, units, steps, files, to_make]
+        videos: { type: array, items: { type: string } }
         slices:
           type: array
           items:
@@ -176,7 +176,7 @@ nodes:
             required: [name, title, branch, units]
         requirements: { type: array, items: { type: string } }
         mcp: { type: array, items: { type: string } }
-      required: [units, scenarios, slices, requirements, mcp]
+      required: [units, scenarios, videos, slices, requirements, mcp]
 
   - id: result
     display: { label: "Result" }

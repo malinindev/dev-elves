@@ -90,10 +90,14 @@ requirements and its Key Decisions: treat every Key Decision as
        files, after you made sure that it has what the scenario needs (its pages, a form, a comment).
        When no file fits, say how to make one with what the repository and a machine offer: its name,
        what it must hold and the way to make it. The author makes it before QA;
-     - `main` when it shows the new behaviour on the way a user normally takes. Its video goes into the
-       pull request. A rare case, an error and an old behaviour that must stay are not main;
      - the units it exercises;
      - at most 15 minutes of a tester's work, the data included: split a longer one.
+
+     Then a line `Videos`: the scenarios recorded for the pull request, the most important first, three
+     at most and fewer when that shows the change. One video per action of the user, not per scenario:
+     take those that show the new behaviour on the way a user normally takes. A scenario on two devices
+     makes two videos. How sharp or aligned something is, a repeat of what another video shows, a rare
+     case, an error and an old behaviour that must stay get none: the tester checks them all the same.
 
      The testers go through the scenarios one after another on one document. So let as many as can
      start from the same file, and put those that change it for the others last.
@@ -123,7 +127,7 @@ requirements and its Key Decisions: treat every Key Decision as
      that only helps, such as library documentation, is not needed. The run waits for a needed
      server that does not answer, and goes on without any other.
    - The Verification Contract names the tests a unit adds or changes, the existing test files of the
-     files it changes, and the project's commit checks, which run once before a pull request's review
+     files it changes, and the project's commit checks, which run once after a pull request's review
      and after a later fix, never before each commit (empty: none):
      `$INPUTS.commit_checks`
      Never ask for a module's or a folder's existing tests as a whole: CI runs them.
