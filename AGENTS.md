@@ -1,9 +1,10 @@
 # Working on engineering-workflows
 
 An Archon 0.19 workflow pack (`workflows/`) plus four launch skills (`skills/`) that take a task
-to a reviewed pull request. The README (Russian) is a short introduction for a person who
-has never seen the pack; the details are in `docs/` (Russian). Keep both true when behaviour changes, in
-plain words, and put no history of versions or runs there.
+to a reviewed pull request. The README (Russian) is the pack's only documentation, one
+file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
+stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in
+plain words, and put no history of versions, no runs and no times there.
 
 ## Principles
 
@@ -32,7 +33,7 @@ plain words, and put no history of versions or runs there.
   and every limit, a pure function of the journal (`journal.ts`, `$ARTIFACTS_DIR/journal.json`),
   which scripts alone write. `pick` writes a step down before it runs and `record` applies its
   result, so a crash loses one step at most. A new circle gets its limit in `LIMITS` and a row in
-  the table of `docs/engineering.md`.
+  the table "Пределы" of the README.
 - A started run can move to a newer version: `skills/_shared/continue-run.ts` starts a run in the
   checkout of the earlier one, and `workflows/.shared/take-over.ts` brings its plan, code, reviews
   and results. So the files of a run are read by later versions: a new field of the journal gets
