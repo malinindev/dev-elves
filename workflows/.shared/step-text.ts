@@ -28,7 +28,7 @@ const stackLines = (journal: Journal, step: Step) =>
   journal.prs.filter(pr => step.before?.[pr.branch]).map((pr, i) => `${i + 1}. \`${pr.branch}\` at \`${step.before?.[pr.branch]}\`: ${pr.name}${journal.lite ? '' : `, units ${pr.units.map(u => u.id).join(', ')}`}`).join('\n');
 
 /** What the steps take from the run's settings: `before_review` runs once before a review, `after_fix` once after the review's fixes and once after a later fix, `advisory` once and blocks nothing. */
-export type Settings = { title_language: string; task_key: string; before_review: string; after_fix: string; advisory: string };
+export type Settings = { title_language: string; task_key: string; stack: string; before_review: string; after_fix: string; advisory: string };
 /** The project's checks as the author runs them: its shell has no `BASE_BRANCH`, which Archon gives to scripts alone. */
 const checks = (text: string, instead = '') =>
   (text.includes('BASE_BRANCH') ? `\`BASE_BRANCH\` is not set in your shell: set it to \`${process.env.BASE_BRANCH ?? ''}\` for this.\n\n${text.trim()}` : text.trim() || instead);
@@ -37,9 +37,25 @@ const checks = (text: string, instead = '') =>
 const judgePlan = () => `the units above, as \`${artifact('doc.md')}\` plans them, its requirements and what
   it puts out of scope, and \`${artifact('qa', 'decisions.md')}\` when it exists. Give the reviewers copies.`;
 const judgeLite = () => `the task word for word, \`${artifact('plan', 'approved-doc.md')}\`: the goal of every round is
-  whether the change does all of it, and nothing it does not ask for. Beside it \`${artifact('doc.md')}\`, the same
-  task with your decisions: they explain a choice and never make the task smaller, but for a line
+  whether the change, with the pull requests below it, does all of it that is not out of scope here, and nothing it
+  does not ask for. Beside it \`${artifact('doc.md')}\`, the same task with your plan and decisions: they explain a choice and never make the task smaller, but for a line
   \`(changed at implementation: …)\`, which was settled. Give the reviewers copies of both.`;
+
+/** Into how many pull requests the author of a lite run splits its task, by the setting `stack`. */
+const SPLIT: Record<string, string> = {
+  auto: 'One pull request when the change fits in one. When it will exceed about 750 changed lines of code (tests, translations and lockfiles not counted), several of about 300, each green and reviewable on its own.',
+  always: 'One pull request for each part that is green and reviewable on its own.',
+  never: 'One pull request, however large the change is: the project wants it so.',
+};
+/** What the author of a lite run is given: the whole task, or the next pull request of its own plan. */
+function partText(journal: Journal, at: number, doc: string): Record<string, string> {
+  if (!at) return { heading: 'Do the task', part: `\`${doc}\` is the task as it was given, and all of it is yours. This step makes its first pull request, and the only one when the task fits in it.` };
+  const later = journal.prs.slice(at + 1).map(pr => pr.name).join('; ');
+  return {
+    heading: `Do the next part of the task: ${journal.prs[at]?.name}`,
+    part: `It is ${nameOf(journal, at)}, as the section \`## Plan\` of \`${doc}\` has it. The ones below are done and reviewed. ${later ? `Named as still to come after it: ${later}.` : 'You named none after it.'}`,
+  };
+}
 
 /** The pull requests below this one that later work changed after their own review, each with the diff that shows it. */
 function changedBelow(journal: Journal, at: number, step: Step): string {
@@ -75,13 +91,14 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
   };
   switch (step.kind) {
     case 'unit': {
+      const doc = artifact('doc.md');
       const pr = journal.prs[at] as Pr;
       const unit = pr.units.find(u => u.id === step.unit);
       const first = !pr.units.some(u => u.done);
-      return { ...common, unit: step.unit ?? '', title: unit?.title ?? '', below: belowOf(journal, at), doc: artifact('doc.md'), first: first ? `${journal.lite ? 'The' : 'It is the first unit of this pull request: the'} branch \`${pr.branch}\` was just made and checked out, on top of ${at ? 'the pull request below' : 'the base'}.` : '' };
+      return { ...common, unit: step.unit ?? '', title: unit?.title ?? '', below: belowOf(journal, at), doc, ...partText(journal, at, doc), split: SPLIT[settings.stack] ?? SPLIT.auto ?? '', first: first ? `${journal.lite ? 'The' : 'It is the first unit of this pull request: the'} branch \`${pr.branch}\` was just made and checked out, on top of ${at ? 'the pull request below' : 'the base'}.` : '' };
     }
     case 'review': {
-      const later = journal.prs.slice(at + 1).flatMap(pr => pr.units.map(u => `${u.id} (${u.title})`)).join(', ');
+      const later = journal.prs.slice(at + 1).flatMap(pr => (journal.lite ? [`“${pr.name}”`] : pr.units.map(u => `${u.id} (${u.title})`))).join(', ');
       const below = belowOf(journal, at);
       return {
         ...common, below, units: journal.lite ? '' : `, units ${(journal.prs[at]?.units ?? []).map(u => `${u.id} (${u.title})`).join(', ')}`,
@@ -90,7 +107,7 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
         advisory: settings.advisory.trim() ? `Then once, with \`PR_BASE\` set to the commit \`${step.before?.[below] || below}\`, the project's advisory checks, which block nothing:\n\n${checks(settings.advisory)}\n\nFix what they are right about; what is wrong, or what the ${journal.lite ? 'task' : 'plan'} needs as it is, you leave. Do not run them again.` : '',
         task: reviewTask(at), tasks_dir: tasksDir(), config_dir: configDir(), changed_below: changedBelow(journal, at, step),
         above: journal.prs.slice(at + 1).some(pr => step.before?.[pr.branch]) ? `The branches above it exist already: check out \`${common.branch}\` for the checks and the review, and the top branch again at the end.` : '',
-        out_of_scope: later ? `Out of scope, to be written into every round: the units of the pull requests above this one, ${later}. Their absence here is no finding.` : '',
+        out_of_scope: later ? `Out of scope, to be written into every round: ${journal.lite ? `the pull requests still to come, as the section \`## Plan\` has them: ${later}` : `the units of the pull requests above this one, ${later}`}. Their absence here is no finding.` : '',
         made: made(journal, at),
       };
     }
@@ -101,7 +118,7 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
       const prs = journal.prs.slice(0, journal.publish_count);
       return {
         ...common,
-        prs: prs.map((pr, i) => `${i + 1}. \`${pr.branch}\` into \`${i ? prs[i - 1]?.branch : common.base_branch}\`${held.filter(d => d.at === i).map(d => `, as a draft (${d.why})`).join('')}${journal.lite ? '' : `: “${pr.title}”`}`).join('\n'),
+        prs: prs.map((pr, i) => `${i + 1}. \`${pr.branch}\` into \`${i ? prs[i - 1]?.branch : common.base_branch}\`${held.filter(d => d.at === i).map(d => `, as a draft (${d.why})`).join('')}${journal.lite && prs.length < 2 ? '' : `: “${pr.title}”`}`).join('\n'),
         title: journal.lite ? 'write one by the repository\'s rules, for what the change does' : 'the one in the list',
         branches: branchList(journal),
         remarks: remarkList(),
@@ -144,6 +161,7 @@ export function stepText(journal: Journal, step: Step, interrupted: boolean, set
 /** What the independent reviewer decides on: the stuck step as the author got it, and why it is stuck. */
 export function situation(journal: Journal, step: Step, settings: Settings): string {
   const stuck = step.stuck as Step;
-  const all = endsRun(journal, stuck) ? '\n\nThis run has no plan, and the step is the whole task: when you decide `stop`, the run ends with nothing published, whatever is said of `stop` below, and `guidance` is the reason a person reads in the report. Choose it for a task too large for one pull request, or one only a person can decide on.' : '';
+  const all = endsRun(journal, stuck) ? '\n\nNothing of the task is done before this step: when you decide `stop`, the run ends with nothing published, whatever is said of `stop` below, and `guidance` is the reason a person reads in the report. Choose it for what only a person can decide. The size of the task is no reason.'
+    : journal.lite && stuck.kind === 'unit' ? '\n\nThe pull requests below this one are done and reviewed: when you decide `stop`, they are published without this part of the task and those after it.' : '';
   return `${step.note}${all}\n\nThe author's step, as it was given:\n\n${stepText({ ...journal, new_author: false }, { ...stuck, note: '', decision: '' }, false, settings)}`;
 }

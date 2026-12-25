@@ -78,7 +78,7 @@ export type Step = {
 
 export type Journal = {
   base: string;
-  /** No plan, no QA and no requirements check: one author on a stronger model does the task as it was given. */
+  /** No planning step, no QA and no requirements check: one author on a stronger model plans the task briefly and does it. */
   lite: boolean;
   started: number;
   /** When the run asks whether to go on. */
@@ -121,7 +121,7 @@ export type Journal = {
   mcp_down: string[];
   /** Pull requests published, bottom first: all, or those ready when a person stopped the run. */
   publish_count: number;
-  /** failed: a lite run whose task was given up. */
+  /** failed: a lite run given up before its first pull request. */
   outcome: '' | 'published' | 'not-published' | 'stopped' | 'failed';
   reason: string;
 };

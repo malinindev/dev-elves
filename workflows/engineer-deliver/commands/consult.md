@@ -5,7 +5,7 @@ What is stuck:
 
 $pick.output.task
 
-The plan, or the task in a run without one: `$ARTIFACTS_DIR/doc.md`. The whole change so far: `git diff $pick.output.base HEAD` in the
+The plan, or in a lite run the task: `$ARTIFACTS_DIR/doc.md`. The whole change so far: `git diff $pick.output.base HEAD` in the
 checkout. Read it and the code involved, and check the author's account against them.
 
 Decide:

@@ -107,11 +107,33 @@ describe('a lite run', () => {
     expect(log.slice(-5)).toEqual(['publish', 'watch', 'fix-delivery', 'watch', 'finish']);
   });
   test('ends without a pull request when the task is given up, and a new run tries it again', () => {
-    const { log, j } = drive(lite(), { author: () => [said({ status: 'stuck', summary: 'It needs three pull requests.' }), facts()], decision: () => 'stop' });
+    const { log, j } = drive(lite(), { author: () => [said({ status: 'stuck', summary: 'Nobody says which price is right.' }), facts()], decision: () => 'stop' });
     expect(log).toEqual(['unit task', 'consult', 'finish']);
-    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/It needs three pull requests\. An independent reviewer decided to stop: g\. Run it with \/engineer.*b1/) });
+    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/Nobody says which price is right\. An independent reviewer decided to stop: g\. .*b1/) });
     goOn(j, 0);
     expect(nextStep(j, 0)).toMatchObject({ kind: 'unit', unit: 'task' });
+  });
+  /** The parts its author names after the pull request at this place. */
+  const parts = (name: string, ...later: string[]) => ({ parts: { name, later: later.map(each => ({ name: each, branch: `b-${each}` })) } });
+  test('is split by its author, who names after each pull request what is still to come', () => {
+    const after = [parts('comments', 'export', 'search'), parts('export', 'filters', 'search'), parts('filters', 'search'), parts('search')];
+    const { log, j } = drive(lite(), { author: step => [said(), facts(step.kind === 'unit' ? after[step.pr ?? 0] : {})] });
+    expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'review pr-2', 'unit task-3', 'review pr-3', 'unit task-4', 'review pr-4', 'publish', 'watch', 'finish']);
+    expect(j.prs.map(pr => `${pr.name} ${pr.branch}`)).toEqual(['comments b1', 'export b-export', 'filters b-filters', 'search b-search']);
+    expect(j).toMatchObject({ outcome: 'published', publish_count: 4 });
+  });
+  test('has no pull request for a part that turned out to be done already', () => {
+    const units = [parts('comments', 'export'), { ...parts('', 'search'), tips: ['t1', 't1'] }, parts('search')];
+    const { log, j, remarks } = drive(lite(), { author: step => [said({ summary: 'It is there.' }), facts(step.kind === 'unit' ? units.shift() : {})] });
+    expect(log.slice(0, 5)).toEqual(['unit task', 'review pr-1', 'unit task-2', 'unit task-2', 'review pr-2']);
+    expect(j.prs.map(pr => pr.name)).toEqual(['comments', 'search']);
+    expect(remarks).toEqual(['Nothing was changed for “export”, so it has no pull request: It is there.']);
+  });
+  test('publishes what is ready when a later part is given up', () => {
+    const { log, j, remarks } = drive(lite(), { author: step => (step.kind === 'unit' && step.pr ? [said({ status: 'stuck', summary: 'No access.' }), facts()] : [said(), facts(step.kind === 'unit' ? parts('comments', 'export', 'search') : {})]), decision: () => 'stop' });
+    expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'consult', 'publish', 'watch', 'finish']);
+    expect(j).toMatchObject({ outcome: 'published', publish_count: 1, prs: [{ name: 'comments' }] });
+    expect(remarks).toEqual([expect.stringMatching(/^A part of the task is not done: export, search\. Why: No access\..*b-export\.$/)]);
   });
   test('that changed nothing has nothing to review or publish', () => {
     const { log, j, remarks } = drive(lite(), { author: () => [said({ summary: 'The total is rounded already.' }), facts({ files: [], tips: ['base'] })] });

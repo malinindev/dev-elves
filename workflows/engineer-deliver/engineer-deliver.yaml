@@ -1,16 +1,15 @@
 name: engineer-deliver
 description: |
   Building block of Engineering; not for a standalone run. Takes a reviewed plan, or in a lite run the
-  task alone, to published pull
-  requests with one author: a single Claude Code session that writes every unit and every later
+  task alone, to published pull requests with one author: a single Claude Code session that writes every unit and every later
   fix. One loop takes one step at a time, chosen by a script from the run's journal
   (.shared/journal.ts, the rules in .shared/flow.ts): the units of a pull request, then its review,
   which the author asks revmux for ("fix until clean") and takes to its end; blind QA beside
   Codex's requirements check, up to three rounds of fixes for what they found with a recheck of what
   each may have touched; the push of the stack; a wait for CI and the review bots, with the report
   written meanwhile, and one fix of all they said, pushed at once. Limits end every circle; what
-  stays open becomes an open remark. A lite run has one unit, the whole task, an author on Opus, and
-  neither QA nor the requirements check. It asks a person only when a login has expired, and after 48
+  stays open becomes an open remark. The author of a lite run is on Opus and splits the task
+  into pull requests itself, one after another; there is neither QA nor a requirements check. It asks a person only when a login has expired, and after 48
   hours whether to go on.
 
 provider: claude
@@ -105,7 +104,7 @@ nodes:
           output_format:
             type: object
             additionalProperties: false
-            properties:
+            properties: &author-answer
               status: { type: string, enum: [done, stuck, failed] }
               summary: { type: string }
               sign_in: { type: string }
@@ -135,14 +134,23 @@ nodes:
               remarks: { type: array, items: { type: string } }
             required: [status, summary, sign_in, fixed, affected, unconfirmed, older, not_ours, rerun, settled, remarks]
 
-        # The author of a lite run, which has no plan to go by. A node of its own, for `model` takes no
-        # input: a run has one of the two, so there is still one author with one session.
+        # The author of a lite run, who gets the task alone and plans it. A node of its own, for `model`
+        # takes no input: a run has one of the two, so there is still one author with one session.
         - <<: *author
           id: author-lite
           display: { label: "Author (lite)" }
           when: "$pick.output.kind == 'author' && $pick.output.lite == 'true'"
           model: ['@ew-author-lite', opus]
           effort: high
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              <<: *author-answer
+              # Of the step that writes a pull request: what it does, and the ones still to come.
+              name: { type: string }
+              later: { type: array, items: { type: string } }
+            required: [status, summary, sign_in, fixed, affected, unconfirmed, older, not_ours, rerun, settled, remarks, name, later]
 
         - id: consult
           display: { label: "Independent decision (Codex)" }

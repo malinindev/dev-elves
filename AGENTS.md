@@ -30,8 +30,10 @@ plain words, and put no history of versions, no runs and no times there.
   and answers it; the pack reads the last report (`review.ts`) and never runs a round. Whoever judges the work (revmux, QA, Codex) never sees the
   author's session.
 - `/engineer-lite` is a mode of `engineer`, not a workflow of its own: `lite.ts` lays the task out where
-  the plan's files would be, and the journal's `lite` skips QA and the requirements check. Its author is
-  a second node, `author-lite`, because Archon puts no input into `model`; a run uses one of the two.
+  the plan's files would be, and the journal's `lite` skips QA and the requirements check. Its author
+  plans in a few lines in `doc.md` and after each pull request names those still to come (`partDone` in
+  `flow.ts`). It is a second node, `author-lite`, because Archon puts no input into `model`; a run uses
+  one of the two.
   What a step says of a plan or of QA has to be true in both modes.
 - What happens next is a rule, not an agent's choice: `workflows/.shared/flow.ts` is the whole order
   and every limit, a pure function of the journal (`journal.ts`, `$ARTIFACTS_DIR/journal.json`),

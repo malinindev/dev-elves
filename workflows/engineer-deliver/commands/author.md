@@ -10,9 +10,8 @@ $pick.output.task
 **Language.** Everything that gets to GitHub is in English: descriptions, remarks, your answers here.
 A comment is answered in the language it is written in.
 
-**What binds you.** `$ARTIFACTS_DIR/doc.md`: the plan and its requirements, or the task itself in a
-run without a plan. The repository's own
-rules: every `AGENTS.md` and `CLAUDE.md` on the way to the files you touch, and the rule documents
+**What binds you.** `$ARTIFACTS_DIR/doc.md`: the plan and its requirements, or in a lite run the task
+itself. The repository's own rules: every `AGENTS.md` and `CLAUDE.md` on the way to the files you touch, and the rule documents
 they name. The run started from commit `$INPUTS.base` of `$BASE_BRANCH`.
 
 **Code.** Look for what the design system, the installed packages and the code around already have

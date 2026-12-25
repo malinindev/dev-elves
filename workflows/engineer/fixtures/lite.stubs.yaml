@@ -1,8 +1,8 @@
-# A lite run: no plan, an author on Opus does the task and has it reviewed, nothing is checked in the
+# A lite run: no planning step, an author on Opus does the task and has it reviewed, nothing is checked in the
 # app or against requirements, and the pull request is open.
 start: { base: abc123, planned: true, has_spec: false, spec_approved: false, task_key: PPW-1 }
 init: { started: true, sign_in: '' }
-author-lite: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
+author-lite: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [], name: "Rounds the total", later: [] }
 watch: { red: [], comments: 0, unsure: [], remarks: [], sign_in: "" }
 report: { summary: "Published.", person: [], left_out: [] }
 deliver__settle: { published: true, qa: false, summary: "Published.", failed: [] }

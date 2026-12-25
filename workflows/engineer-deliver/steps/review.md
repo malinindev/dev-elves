@@ -29,6 +29,10 @@ its recommended choice wherever it would ask. What it does not know:
   search for its process by name.
 - After the fixes of a round, before their commit: the tests of what you changed, and the project's
   linter on the files you changed alone. No types and no lint of a whole package between rounds.
+- Once no critical or major finding is left, the skill would ask a person what to do with the minor
+  ones. The answer is: fix each confirmed one that a user would notice or that makes the code do the
+  wrong thing, five at most, when the fix is small and stays inside this pull request. No round
+  follows for that. The rest stay as they are.
 - A round that fails or loses a reviewer: run it again once. When that fails too, stop the review and
   return `done`: the pipeline sees it in the archive and goes on. When the cause is a login that no
   longer works (the round's log says so; `codex login status` cannot tell), return it in `sign_in`

@@ -40,7 +40,7 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   fakeTools(bin);
   fakeGitHub(bin, state, origin);
   const all = {
-    base: git('rev-parse', 'HEAD'), task_key: '', qa_devices: 'desktop', title_language: '', advisory_checks: '', commit_checks: '', final_checks: '',
+    base: git('rev-parse', 'HEAD'), stack: 'auto', task_key: '', qa_devices: 'desktop', title_language: '', advisory_checks: '', commit_checks: '', final_checks: '',
     qa_apps: '', qa_start_command: '', qa_ready_path: '/', qa_seed_command: '', qa_login_test: '', qa_users: '', review_bots: '', ...settings,
   };
   const env = { PATH: `${bin}:${process.env.PATH}`, BASE_BRANCH: 'main', CLAUDE_CONFIG_DIR: root, EW_POLL_MS: '100', EW_WAIT_MS: '500' };
@@ -293,6 +293,27 @@ describe('a lite run', () => {
     expect(readFileSync(join(w.artifacts, 'report.md'), 'utf8')).toContain('Nobody checked this change in the running app');
     expect(w.remarks()).toEqual([]);
   });
+  test('split by its author becomes a stack, each pull request reviewed for its own part', () => {
+    const w = lite();
+    // Somebody has the name the second branch would get.
+    w.git('push', '-q', 'origin', 'main:refs/heads/fix/pdf-7-total-2');
+    const { steps, tasks } = drive(w, picked => {
+      if (!picked.step.startsWith('unit')) return undefined;
+      w.commit(`${picked.step.slice(5)}.txt`);
+      return done(picked.step === 'unit task' ? { name: 'Round the total', later: ['Round the tip'], remarks: ['Rates are not rounded.'] } : { name: 'Round the tip', later: [] });
+    });
+    expect(steps).toEqual(['unit task', 'review Round the total', 'unit task-2', 'review Round the tip', 'publish', 'watch', 'finish']);
+    expect(w.pulls().map(pr => [pr.head, pr.base])).toEqual([['fix/pdf-7-total', 'main'], ['fix/pdf-7-total-3', 'fix/pdf-7-total']]);
+    const [, first, part, second, publish] = tasks as [string, string, string, string, string];
+    expect(first).toContain('Out of scope, to be written into every round: the pull requests still to come, as the section `## Plan` has them: “Round the tip”.');
+    expect(tasks[0]).toContain('about 750 changed lines');
+    expect(part).toContain('# Do the next part of the task: Round the tip');
+    expect(part).toContain('on top of the pull request below');
+    expect(second).not.toContain('Out of scope');
+    expect(publish).toContain('2. `fix/pdf-7-total-3` into `fix/pdf-7-total`: “Round the tip”');
+    expect(w.progress()[1]).toBe('The code of pull request 1 of 2 is written: Round the total.');
+    expect(w.remarks()).toEqual(['Round the total: Rates are not rounded.']);
+  }, 60_000);
   test('stays lite when it goes on in a new run', () => {
     const w = lite();
     w.record(w.pick(), { author_lite: done({ status: 'failed', summary: 'cut off' }) });

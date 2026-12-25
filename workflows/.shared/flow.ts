@@ -2,6 +2,7 @@
 // and publishing, with every limit in one place. It reads and writes the journal only: commands,
 // git and GitHub are the work of its callers (engineer-deliver's pick and record).
 import { type Journal, keyOf, type Look, type Pr, type Red, type Requirement, type Scenario, type Step, type Todo } from './journal.ts';
+import { unitAt } from './lite.ts';
 import { WHOLE } from './remarks.ts';
 
 export const LIMITS = {
@@ -37,6 +38,8 @@ export type Facts = {
   tips: string[];
   /** After `review`: what revmux's own files say of it. */
   review?: ReviewEnd;
+  /** After a unit of a lite run: the name of its pull request, and those its author still sees to come, bottom first. */
+  parts?: { name: string; later: { name: string; branch: string }[] };
 };
 /**
  * `problem`: why its last round is no verdict, or ''; `failures`: such rounds at its end, one after
@@ -65,6 +68,9 @@ export type AuthorResult = {
   settled: number[];
   /** Anything a person should know, each its own line. */
   remarks: string[];
+  /** The unit of a lite run: what its pull request does, and the pull requests still to come, in a few words each. */
+  name?: string;
+  later?: string[];
 };
 export type Decision = { decision: 'continue' | 'stop'; guidance: string; spec_amendment: string };
 export type Validation = {
@@ -276,13 +282,13 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
   const said = [...(landed ? [`The author's last step was pushed, but it stopped before its end: ${why}${comments}`] : []), ...remarks].map(text => ({ scope, text }));
   switch (current.kind) {
     case 'unit':
-      if (journal.lite && facts.tips[0] === journal.base) {
-        finish(journal, 'failed', `Nothing was changed, so there is no pull request. The author says: ${answer.summary}`);
-        return { remarks: [] };
+      if (journal.lite) {
+        const nothing = partDone(journal, current, answer.summary, facts);
+        // The names, and whether there are several pull requests, are known only now.
+        return { remarks: [...remarks.map(text => ({ scope: nothing ? WHOLE : scopeOf(journal, current.pr), text })), ...(nothing && journal.outcome !== 'failed' ? [whole(nothing)] : [])] };
       }
       unitDone(journal, current);
-      // A lite run that goes on after a given-up task may find it done by the commits that are there.
-      return { remarks: [...said, ...(facts.files.length || journal.lite ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${answer.summary}` }])] };
+      return { remarks: [...said, ...(facts.files.length ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${answer.summary}` }])] };
     case 'review':
       return { remarks: [...said, ...reviewEnded(journal, current, answer.fixed, facts).map(text => ({ scope, text }))] };
     case 'fix-validation':
@@ -318,6 +324,32 @@ function unitDone(journal: Journal, current: Step) {
   const pr = journal.prs[current.pr ?? 0] as Pr;
   for (const unit of pr.units.filter(u => u.id === current.unit)) unit.done = true;
   if (pr.units.every(u => u.done)) pr.status = 'review';
+}
+
+/**
+ * A lite run has no plan to split its task: after each pull request its author says which are still to
+ * come, and they replace those it named before. One in which nothing was changed is dropped; returns
+ * that, or ''.
+ */
+function partDone(journal: Journal, current: Step, summary: string, { tips, parts }: Facts): string {
+  const at = current.pr ?? 0;
+  const own = journal.prs[at] as Pr;
+  const empty = tips[at] === (at ? tips[at - 1] : journal.base);
+  if (!empty) {
+    unitDone(journal, current);
+    if (parts?.name) Object.assign(own, { name: parts.name, title: parts.name });
+  }
+  const made = journal.prs.slice(0, empty ? at : at + 1);
+  const later = (parts?.later ?? []).map(({ name, branch }, i): Pr => ({
+    name, title: name, branch, units: [{ id: unitAt(made.length + i), title: name, done: false, left: false }], status: 'building', reviewed: '', review: '',
+  }));
+  journal.prs = [...made, ...later];
+  if (journal.prs.length) journal.publish_count = journal.prs.length;
+  else {
+    journal.prs = [own];
+    finish(journal, 'failed', `Nothing was changed, so there is no pull request. The author says: ${summary}`);
+  }
+  return empty ? `Nothing was changed for “${own.name}”, so it has no pull request: ${summary}` : '';
 }
 
 /** Why a review step that says it is done is not: no round to speak of, though another could still give one. */
@@ -398,8 +430,8 @@ function deliveryFixed(journal: Journal, current: Step, result: Answer, facts: F
   }
 }
 
-/** Whether the run is over without this step: the unit of a lite run is the whole task, so nothing is left to publish. */
-export const endsRun = (journal: Journal, current: Step) => journal.lite && current.kind === 'unit';
+/** Whether the run is over without this step: before the first pull request of a lite run there is nothing to publish. */
+export const endsRun = (journal: Journal, current: Step) => journal.lite && current.kind === 'unit' && !current.pr;
 
 export function applyDecision(journal: Journal, current: Step, decision: Decision | null): Applied {
   const stuck = current.stuck as Step;
@@ -418,8 +450,14 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
   switch (current.kind) {
     case 'unit':
       if (endsRun(journal, current)) {
-        finish(journal, 'failed', `The task was not finished: ${why.replace(/[.\s]+$/, '')}. Run it with /engineer, which plans it first. What was committed is on the local branch ${journal.prs[current.pr ?? 0]?.branch}.`);
+        finish(journal, 'failed', `The task was not finished: ${why.replace(/[.\s]+$/, '')}. What was committed is on the local branch ${journal.prs[current.pr ?? 0]?.branch}.`);
         return { remarks: [], undo: 'uncommitted' };
+      }
+      if (journal.lite) {
+        // The pull requests below it are whole and reviewed: they are published without the rest of the task.
+        const rest = journal.prs.splice(current.pr ?? 0);
+        journal.publish_count = journal.prs.length;
+        return { remarks: [whole(`A part of the task is not done: ${rest.map(pr => pr.name).join(', ')}. Why: ${why.replace(/[.\s]+$/, '')}. What was committed of it is on the local branch ${rest[0]?.branch}.`)], undo: 'uncommitted' };
       }
       unitDone(journal, current);
       for (const unit of journal.prs[current.pr ?? 0]?.units ?? []) if (unit.id === current.unit) unit.left = true;

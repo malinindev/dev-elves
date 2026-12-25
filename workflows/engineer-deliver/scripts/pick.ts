@@ -62,7 +62,7 @@ if (step.kind === 'review' && step.pr === journal.prs.length - 1 && journal.scen
   startAhead({ apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: journal.base, login: input('qa_login_test'), users: input('qa_users') });
 }
 const settings = {
-  title_language: input('title_language'), task_key: input('task_key'), after_fix: input('commit_checks'),
+  title_language: input('title_language'), task_key: input('task_key'), stack: input('stack'), after_fix: input('commit_checks'),
   before_review: input('final_checks').trim() || input('commit_checks'), advisory: input('advisory_checks'),
 };
 const judge = judges(step);

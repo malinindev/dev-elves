@@ -11,9 +11,9 @@ export function reached(journal: Journal, urls: string[]): string[] {
   const which = (at: number) => (prs.length > 1 ? ` of pull request ${at + 1} of ${prs.length}` : '');
   const passed = scenarios.filter(s => s.status === 'pass').length;
   return [
-    lite ? 'The author works on the task, without a plan.' : `The plan is ready: ${prs.length} ${prs.length === 1 ? 'pull request' : 'pull requests'}, ${scenarios.length} QA scenarios.`,
+    lite ? 'The author plans the task in a few lines and does it.' : `The plan is ready: ${prs.length} ${prs.length === 1 ? 'pull request' : 'pull requests'}, ${scenarios.length} QA scenarios.`,
     ...prs.flatMap((pr, at) => [
-      ...(pr.status === 'building' ? [] : [`The code${which(at)} is written${lite ? '' : `: ${pr.title}`}.`]),
+      ...(pr.status === 'building' ? [] : [`The code${which(at)} is written${lite && prs.length < 2 ? '' : `: ${pr.title}`}.`]),
       ...(pr.status === 'done' ? [`The review${which(at)} is over${pr.review ? `: ${pr.review}` : ''}.`] : []),
     ]),
     ...(['publish', 'finished'].includes(journal.stage) && !journal.stopped && !lite ? [scenarios.length ? `QA is over: ${passed} of ${scenarios.length} scenarios pass.` : 'QA is over: the plan has no scenario for it.'] : []),

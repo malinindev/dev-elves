@@ -4,9 +4,11 @@
 import { appendFileSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { branchFor, localBranches, remoteBranches } from '../../.shared/branches.ts';
 import { applyAuthor, applyDecision, applyValidation, applyWatch, reviewReopened, type Applied, type AuthorResult, type Decision, type Facts, type Leave, type Validation, type Watched } from '../../.shared/flow.ts';
 import { changedFiles, cleanUp, commitOf, currentBranch, forkPoint, git, keepUndone, refsOf, restore, stackProblem } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
+import { nameOf } from '../../.shared/lite.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 import { latestOutput } from '../../.shared/outcomes.ts';
 import { appendProgress } from '../../.shared/progress.ts';
@@ -42,6 +44,20 @@ function answered(step: Step, seen: Facts): AuthorResult | null {
   if (!result || result.sign_in.trim()) return result;
   const failed = result.status !== 'done' || Boolean(seen.review?.problem) || (Boolean(seen.problem) && step.kind !== 'unit');
   return failed ? { ...result, sign_in: expiredLogin() } : result;
+}
+
+/** How the author of a lite run splits its task, with a free branch for each pull request to come: the first one's name with a number. */
+function partsOf(journal: Journal, { name = '', later = [] }: AuthorResult): Facts['parts'] {
+  const names = later.filter(each => each.trim()).map(nameOf);
+  const taken = new Set(names.length ? localBranches() : []);
+  try {
+    if (names.length) for (const branch of remoteBranches()) taken.add(branch);
+  } catch (error) {
+    // A name GitHub has already is refused at the push, and an expired login is asked for there.
+    console.error(`Warning, not an error: the branches on GitHub could not be listed: ${error}`);
+  }
+  const first = journal.prs[0]?.branch ?? '';
+  return { name: name.trim() && nameOf(name), later: names.map(each => ({ name: each, branch: branchFor({ name: each, branch: first }, input('task_key'), taken) })) };
 }
 
 /** Records a change of the plan an independent decision made, where every later step reads it. */
@@ -94,6 +110,7 @@ function apply(journal: Journal, step: Step): Leave[] {
     default: {
       const seen = facts(journal, step);
       const result = answered(step, seen);
+      if (journal.lite && step.kind === 'unit' && result) seen.parts = partsOf(journal, result);
       // By their numbers in the step's text, before new ones join the list.
       if (result?.settled.length) dropRemarks(remarks().filter((_, i) => result.settled.includes(i + 1)));
       return act(applyAuthor(journal, step, result, seen), step);
