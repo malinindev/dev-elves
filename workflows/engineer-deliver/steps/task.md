@@ -16,7 +16,8 @@ There is no plan: `{{doc}}` is the task as it was given, and all of it is yours,
    their own.
 6. **Write down your choices.** Append a section `## Decisions` to `{{doc}}`, ten lines at most: how you
    read what was unclear and why, and each flaw you left knowingly on a line of its own that starts with
-   `Known limitation:`. Nothing to say: no section. Change nothing above it.
+   `Known limitation:`; it goes into the pull request from there, so leave it out of `remarks`. Nothing to
+   say: no section. Change nothing above it.
 
 Return `stuck`, with the reason in `summary`, when the task is too large for one pull request a person
 can review, or needs a decision only a person can make. Find that out before you write the code. Nor is
