@@ -180,6 +180,7 @@ inputs:
     description: >-
       auto: a stack of pull requests when the plan cuts the work into slices, one pull request
       otherwise; always: every multi-unit plan ships as a stack; never: one pull request.
+      In /engineer-lite the author splits the task by it.
 
   review_bots:
     default: ""

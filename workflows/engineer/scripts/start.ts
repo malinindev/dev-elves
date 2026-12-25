@@ -3,12 +3,14 @@
 // as the document the plan is written into. A specification from a run that did not end well is not
 // used. An item keyed by a tracker issue (PDF-123) gives the task key that branch names and PR titles
 // carry. A run that goes on from an earlier one (`--adopt`, .shared/take-over.ts) gets that run's plan
-// and journal, and the commit it started on. The machine is not checked here: /setup-repo did it.
+// and journal, and the commit it started on. A lite run has no planning step: the task is laid out in its place
+// (.shared/lite.ts), and the author begins at once. The machine is not checked here: /setup-repo did it.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { earlierRun, isTooOld, TOO_OLD } from '../../.shared/earlier-run.ts';
+import { layOutTask } from '../../.shared/lite.ts';
 import { writeStepMcp } from '../../.shared/mcp.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 import { prepareReviewRules } from '../../.shared/review.ts';
@@ -39,14 +41,16 @@ else {
     // The plan is written into doc.md; its reviewers check it against the specification as it came.
     writeFileSync(join(artifacts, 'specification.md'), spec?.document ?? '');
   }
-  listFixtures();
+  const lite = input('lite') === 'true' && !taken.planned;
+  if (lite) layOutTask(artifacts, input('task'), usable ? (spec?.document ?? '') : '', input('branch').trim());
+  else listFixtures();
   prepareReviewRules(taken.base || base);
   const without = await writeStepMcp(`${input('task')}\n${text}`);
   if (without) console.error(`Warning, not an error: ${without}`);
   const key = item()?.item.key ?? '';
   emit({
     base: taken.base || base,
-    planned: taken.planned,
+    planned: taken.planned || lite,
     has_spec: usable,
     spec_approved: usable && spec?.approved === true,
     task_key: /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(key) ? key : '',

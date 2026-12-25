@@ -10,7 +10,7 @@ plan__on-plan-approved: { status: skipped }
 init: { started: true, sign_in: '' }
 author: { status: done, summary: "done", sign_in: "", fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [] }
 ask: { decision: stop, text: "" }
-deliver__settle: { published: false, summary: "Published.", failed: [] }
+deliver__settle: { published: false, qa: true, summary: "Published.", failed: [] }
 deliver__on-qa-completed: { status: skipped }
 deliver__result: { status: stopped, pr_urls: [], remarks: 0, reason: "A person stopped the run before a pull request was ready.", summary: "Stopped." }
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
@@ -21,9 +21,9 @@ fixture:
   expect: completed
   iteration-stubs:
     pick:
-      - { number: 1, kind: author, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
-      - { number: 2, kind: ask, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "48 hours are over: go on?", base: abc123 }
-      - { number: 3, kind: finish, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 1, kind: author, lite: false, step: "unit U1", task: "Build unit U1", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
+      - { number: 2, kind: ask, lite: false, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "48 hours are over: go on?", base: abc123 }
+      - { number: 3, kind: finish, lite: false, step: "", task: "", scenarios: "", qa: false, judge: false, requirements: "", report: false, question: "", base: abc123 }
     record:
       - { finished: false }
       - { finished: false }

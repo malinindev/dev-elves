@@ -6,7 +6,7 @@ import { keyOf } from '../workflows/.shared/journal.ts';
 const HOUR = 3_600_000;
 function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string, string[]][] = [['AE1', ['U1']], ['AE2', ['U3']]]): Journal {
   return {
-    base: 'base', started: 0, deadline: 48 * HOUR, stage: 'build',
+    base: 'base', lite: false, started: 0, deadline: 48 * HOUR, stage: 'build',
     prs: units.map((ids, i) => ({ name: `slice-${i + 1}`, title: '', branch: `b${i + 1}`, units: ids.map(id => ({ id, title: id, done: false, left: false })), status: 'building' as const, reviewed: '', review: '' })),
     todo: [], step: null, number: 0, applied: 0,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, main: true, units: of, status: 'pending' as const, observed: '' })),
@@ -59,7 +59,7 @@ function drive(j: Journal, over: Partial<World> = {}, most = 400) {
       log.push('new run');
       continue;
     }
-    if (step.kind === 'ask') answer(j, world.goOn, now);
+    if (step.kind === 'ask') remarks.push(...answer(j, world.goOn, now).map(l => l.text));
     else if (step.kind === 'consult') {
       const decision = world.decision(step);
       remarks.push(...applyDecision(j, step, decision && { decision, guidance: 'g', spec_amendment: '' }).remarks.map(l => l.text));
@@ -91,6 +91,69 @@ describe('the order of a run', () => {
     expect(log.filter(l => l.startsWith('review'))).toEqual(['review pr-1', 'review pr-2']);
     // Its last review is the one that read the change.
     expect(j.prs[0]?.reviewed).toBe('t1-changed');
+  });
+});
+
+describe('a lite run', () => {
+  const lite = (): Journal => ({ ...journal([['task']], []), lite: true, requirement_ids: [] });
+  test('goes from the task to its review and to GitHub, with nothing checked and no remark about it', () => {
+    const { log, j, remarks } = drive(lite());
+    expect(log).toEqual(['unit task', 'review pr-1', 'publish', 'watch', 'finish']);
+    expect(j.outcome).toBe('published');
+    expect([...remarks, ...leftovers(j)]).toEqual([]);
+  });
+  test('answers CI and the bots as any other', () => {
+    const { log } = drive(lite(), { watch: j => ({ red: j.pushes < 2 ? ['lint'] : [], comments: 0 }) });
+    expect(log.slice(-5)).toEqual(['publish', 'watch', 'fix-delivery', 'watch', 'finish']);
+  });
+  test('ends without a pull request when the task is given up, and a new run tries it again', () => {
+    const { log, j } = drive(lite(), { author: () => [said({ status: 'stuck', summary: 'Nobody says which price is right.' }), facts()], decision: () => 'stop' });
+    expect(log).toEqual(['unit task', 'consult', 'finish']);
+    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/Nobody says which price is right\. An independent reviewer decided to stop: g\. .*b1/) });
+    goOn(j, 0);
+    expect(nextStep(j, 0)).toMatchObject({ kind: 'unit', unit: 'task' });
+  });
+  /** The parts its author names after the pull request at this place. */
+  const parts = (name: string, ...later: string[]) => ({ parts: { name, later: later.map(each => ({ name: each, branch: `b-${each}` })) } });
+  test('is split by its author, who names after each pull request what is still to come', () => {
+    const after = [parts('comments', 'export', 'search'), parts('export', 'filters', 'search'), parts('filters', 'search'), parts('search')];
+    const { log, j } = drive(lite(), { author: step => [said(), facts(step.kind === 'unit' ? after[step.pr ?? 0] : {})] });
+    expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'review pr-2', 'unit task-3', 'review pr-3', 'unit task-4', 'review pr-4', 'publish', 'watch', 'finish']);
+    expect(j.prs.map(pr => `${pr.name} ${pr.branch}`)).toEqual(['comments b1', 'export b-export', 'filters b-filters', 'search b-search']);
+    expect(j).toMatchObject({ outcome: 'published', publish_count: 4 });
+  });
+  test('has no pull request for a part that turned out to be done already', () => {
+    const units = [parts('comments', 'export'), { ...parts('', 'search'), tips: ['t1', 't1'] }, parts('search')];
+    const { log, j, remarks } = drive(lite(), { author: step => [said({ summary: 'It is there.' }), facts(step.kind === 'unit' ? units.shift() : {})] });
+    expect(log.slice(0, 5)).toEqual(['unit task', 'review pr-1', 'unit task-2', 'unit task-2', 'review pr-2']);
+    expect(j.prs.map(pr => pr.name)).toEqual(['comments', 'search']);
+    expect(remarks).toEqual(['“export” has no pull request of its own: It is there.']);
+  });
+  test('publishes what is ready when a later part is given up', () => {
+    const { log, j, remarks } = drive(lite(), { author: step => (step.kind === 'unit' && step.pr ? [said({ status: 'stuck', summary: 'No access.' }), facts()] : [said(), facts(step.kind === 'unit' ? parts('comments', 'export', 'search') : {})]), decision: () => 'stop' });
+    expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'consult', 'publish', 'watch', 'finish']);
+    expect(j).toMatchObject({ outcome: 'published', publish_count: 1, prs: [{ name: 'comments' }] });
+    expect(remarks).toEqual([expect.stringMatching(/^A part of the task is not done: export, search\. Why: No access\..*refs\/ew\/undone\.$/)]);
+  });
+  test('has the top pull request reviewed again when the last part went into one below', () => {
+    let tip = 't1';
+    const { log, j } = drive(lite(), { author: step => {
+      if (step.unit === 'task-2') tip = 't1b';
+      return [said(), facts({ tips: [tip, tip], ...(step.unit === 'task' ? parts('comments', 'export') : {}) })];
+    } });
+    expect(log).toEqual(['unit task', 'review pr-1', 'unit task-2', 'review pr-1', 'publish', 'watch', 'finish']);
+    expect(j.prs.map(pr => pr.reviewed)).toEqual(['t1b']);
+  });
+  test('that changed nothing has nothing to review or publish', () => {
+    const { log, j, remarks } = drive(lite(), { author: () => [said({ summary: 'The total is rounded already.' }), facts({ files: [], tips: ['base'] })] });
+    expect(log).toEqual(['unit task', 'finish']);
+    expect(j).toMatchObject({ outcome: 'failed', reason: expect.stringContaining('The total is rounded already.') });
+    expect(remarks).toEqual([]);
+  });
+  test('stopped by a person once its review is over says nothing of checks it never has', () => {
+    const { j, remarks } = drive(lite(), { hoursPerStep: 17, goOn: false });
+    expect(j).toMatchObject({ outcome: 'published', stopped: true });
+    expect([...remarks, ...leftovers(j)].join()).not.toContain('QA');
   });
 });
 

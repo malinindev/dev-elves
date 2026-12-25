@@ -6,7 +6,8 @@ Task: $INPUTS.task
 
 What happened, in `$ARTIFACTS_DIR` (a file that is not there: nothing of it happened):
 
-- `doc.md`: the plan, with what it puts out of scope
+- `doc.md`: the plan, with what it puts out of scope; in a lite run (`lite` in the journal), the
+  task with the author's short plan and decisions
 - `journal.json`: the whole run. `outcome` and `reason` when it is over; `prs` with their units and how
   each review ended; `requirements` and `scenarios` with their status
 - `ship/prs.json`: the pull requests; `remarks.md`: what goes into them as open remarks

@@ -2,6 +2,7 @@
 // and publishing, with every limit in one place. It reads and writes the journal only: commands,
 // git and GitHub are the work of its callers (engineer-deliver's pick and record).
 import { type Journal, keyOf, type Look, type Pr, type Red, type Requirement, type Scenario, type Step, type Todo } from './journal.ts';
+import { unitAt } from './lite.ts';
 import { WHOLE } from './remarks.ts';
 
 export const LIMITS = {
@@ -37,6 +38,8 @@ export type Facts = {
   tips: string[];
   /** After `review`: what revmux's own files say of it. */
   review?: ReviewEnd;
+  /** After a unit of a lite run: the name of its pull request, and those its author still sees to come, bottom first. */
+  parts?: { name: string; later: { name: string; branch: string }[] };
 };
 /**
  * `problem`: why its last round is no verdict, or ''; `failures`: such rounds at its end, one after
@@ -65,6 +68,9 @@ export type AuthorResult = {
   settled: number[];
   /** Anything a person should know, each its own line. */
   remarks: string[];
+  /** The unit of a lite run: what its pull request does, and the pull requests still to come, in a few words each. */
+  name?: string;
+  later?: string[];
 };
 export type Decision = { decision: 'continue' | 'stop'; guidance: string; spec_amendment: string };
 export type Validation = {
@@ -132,7 +138,7 @@ export function nextStep(journal: Journal, now: number): Step {
     const found = buildStep(journal);
     if (found) return found;
     journal.stage = 'validate';
-    journal.todo = [{ kind: 'validate', scenarios: null, requirements: null }];
+    journal.todo = journal.lite ? [] : [{ kind: 'validate', scenarios: null, requirements: null }];
   }
   while (journal.stage !== 'finished') {
     const [todo] = journal.todo;
@@ -218,14 +224,15 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
   const left = journal.prs.slice(journal.publish_count).map(pr => pr.name);
   return [
     ...(left.length ? [whole(`A person stopped the run before these pull requests were ready, so they are not published: ${left.join(', ')}.`)] : []),
-    ...(checked ? [] : [whole('A person stopped the run before QA, the requirements check and their fixes were over.')]),
+    ...(checked || journal.lite ? [] : [whole('A person stopped the run before QA, the requirements check and their fixes were over.')]),
   ];
 }
 
 /**
  * A run that goes on from this journal (take-over.ts): its author has a session of its own and
  * knows nothing of the work yet, and the 48 hours count anew. What ended the earlier run without
- * its pull requests published, a push that did not go through or a person's word, is tried again.
+ * its pull requests published, a push that did not go through, a person's word or a
+ * lite task that was not finished, is tried again.
  */
 export function goOn(journal: Journal, now: number) {
   journal.new_author = true;
@@ -233,7 +240,7 @@ export function goOn(journal: Journal, now: number) {
   if (journal.step?.kind === 'ask') journal.step = journal.step.stuck ? signedIn(journal.step.stuck, journal.step.note) : null;
   if (journal.step?.kind === 'finish') journal.step = null;
   if (journal.outcome === 'not-published') Object.assign(journal, { stage: 'publish', todo: [{ kind: 'publish' }], outcome: '', reason: '' });
-  if (journal.outcome === 'stopped') Object.assign(journal, { stage: 'build', stopped: false, publish_count: journal.prs.length, outcome: '', reason: '' });
+  if (journal.outcome === 'stopped' || journal.outcome === 'failed') Object.assign(journal, { stage: 'build', stopped: false, publish_count: journal.prs.length, outcome: '', reason: '' });
 }
 
 // ---------------------------------------------------------------- the author
@@ -275,6 +282,11 @@ export function applyAuthor(journal: Journal, current: Step, result: AuthorResul
   const said = [...(landed ? [`The author's last step was pushed, but it stopped before its end: ${why}${comments}`] : []), ...remarks].map(text => ({ scope, text }));
   switch (current.kind) {
     case 'unit':
+      if (journal.lite) {
+        const nothing = partDone(journal, current, answer.summary, facts);
+        // The names, and whether there are several pull requests, are known only now.
+        return { remarks: [...remarks.map(text => ({ scope: nothing ? WHOLE : scopeOf(journal, current.pr), text })), ...(nothing && journal.outcome !== 'failed' ? [whole(nothing)] : [])] };
+      }
       unitDone(journal, current);
       return { remarks: [...said, ...(facts.files.length ? [] : [{ scope, text: `Unit ${current.unit} changed nothing: ${answer.summary}` }])] };
     case 'review':
@@ -312,6 +324,40 @@ function unitDone(journal: Journal, current: Step) {
   const pr = journal.prs[current.pr ?? 0] as Pr;
   for (const unit of pr.units.filter(u => u.id === current.unit)) unit.done = true;
   if (pr.units.every(u => u.done)) pr.status = 'review';
+}
+
+/**
+ * A lite run has no plan to split its task: after each pull request its author says which are still to
+ * come, and they replace those it named before. One in which nothing was changed is dropped; returns
+ * that, or ''.
+ */
+function partDone(journal: Journal, current: Step, summary: string, { tips, parts }: Facts): string {
+  const at = current.pr ?? 0;
+  const own = journal.prs[at] as Pr;
+  const empty = tips[at] === (at ? tips[at - 1] : journal.base);
+  if (!empty) {
+    unitDone(journal, current);
+    if (parts?.name) Object.assign(own, { name: parts.name, title: parts.name });
+  }
+  const made = journal.prs.slice(0, empty ? at : at + 1);
+  const later = (parts?.later ?? []).map(({ name, branch }, i): Pr => ({
+    name, title: name, branch, units: [{ id: unitAt(made.length + i), title: name, done: false, left: false }], status: 'building', reviewed: '', review: '',
+  }));
+  journal.prs = [...made, ...later];
+  if (journal.prs.length) {
+    journal.publish_count = journal.prs.length;
+    if (empty && !later.length) reviewAgain(journal, tips);
+  } else {
+    journal.prs = [own];
+    finish(journal, 'failed', `Nothing was changed, so there is no pull request. The author says: ${summary}`);
+  }
+  return empty ? `“${own.name}” has no pull request of its own: ${summary}` : '';
+}
+
+/** The last part has no pull request whose review would read what it changed in those below: the top one is reviewed again for that. */
+function reviewAgain(journal: Journal, tips: (string | undefined)[]) {
+  const top = journal.prs.at(-1);
+  if (top && journal.prs.some((pr, i) => pr.reviewed && tips[i] && tips[i] !== pr.reviewed)) top.status = 'review';
 }
 
 /** Why a review step that says it is done is not: no round to speak of, though another could still give one. */
@@ -392,10 +438,13 @@ function deliveryFixed(journal: Journal, current: Step, result: Answer, facts: F
   }
 }
 
+/** Whether the run is over without this step: before the first pull request of a lite run there is nothing to publish. */
+export const endsRun = (journal: Journal, current: Step) => journal.lite && current.kind === 'unit' && !current.pr;
+
 export function applyDecision(journal: Journal, current: Step, decision: Decision | null): Applied {
   const stuck = current.stuck as Step;
   if (decision?.decision !== 'continue') {
-    return giveUp(journal, stuck, decision ? `${current.note} An independent reviewer decided to go on without it: ${decision.guidance}` : `${current.note} No independent decision came.`);
+    return giveUp(journal, stuck, decision ? `${current.note} An independent reviewer decided ${endsRun(journal, stuck) ? 'to stop' : 'to go on without it'}: ${decision.guidance}` : `${current.note} No independent decision came.`);
   }
   journal.step = { ...stuck, attempt: 1, consulted: true, decision: decision.guidance, note: '' };
   return { remarks: [], amend: decision.spec_amendment };
@@ -408,6 +457,17 @@ function giveUp(journal: Journal, current: Step, why: string): Applied {
   const leave = (text: string): Leave[] => [{ scope, text }];
   switch (current.kind) {
     case 'unit':
+      if (endsRun(journal, current)) {
+        finish(journal, 'failed', `The task was not finished: ${why.replace(/[.\s]+$/, '')}. What was committed is on the local branch ${journal.prs[current.pr ?? 0]?.branch}.`);
+        return { remarks: [], undo: 'uncommitted' };
+      }
+      if (journal.lite) {
+        // The pull requests below it are published without the rest of the task, as they were before this part.
+        const rest = journal.prs.splice(current.pr ?? 0);
+        journal.publish_count = journal.prs.length;
+        reviewAgain(journal, journal.prs.map(pr => current.before?.[pr.branch]));
+        return { remarks: [whole(`A part of the task is not done: ${rest.map(pr => pr.name).join(', ')}. Why: ${why.replace(/[.\s]+$/, '')}. What was made of it is kept in the repository of the run, under refs/ew/undone.`)], undo: 'all' };
+      }
       unitDone(journal, current);
       for (const unit of journal.prs[current.pr ?? 0]?.units ?? []) if (unit.id === current.unit) unit.left = true;
       return { remarks: leave(`Unit ${current.unit} was left before it was done: ${why}`), undo: 'uncommitted' };
@@ -523,7 +583,7 @@ export function leftovers(journal: Journal): Leave[] {
     ...journal.ci_unsure,
     ...(journal.comments_left ? [`${journal.comments_left} review comments were left unanswered: they came after the last push the run answers comments for.`] : []),
     ...(journal.unreviewed.length ? [`Pushed for red CI after the bots' last review, so no bot looked at it: ${journal.unreviewed.join(' ')}`] : []),
-    ...(published && !journal.stopped && !journal.requirements_checked ? ['The requirements check (Codex) did not report, so no requirement was checked against the code.'] : []),
+    ...(published && !journal.lite && !journal.stopped && !journal.requirements_checked ? ['The requirements check (Codex) did not report, so no requirement was checked against the code.'] : []),
   ].map(whole).concat(
     published ? draftReasons(journal, true).map(({ at, why }) => ({ scope: scopeOf(journal, at), text: `This pull request is left a draft: ${why}.` })) : [],
     journal.scenarios.filter(s => said[s.status]).map(s => ({ scope: scopeOf(journal, prOfScenario(journal, s)), text: `QA: scenario ${s.id} (${s.device}), “${s.title}”, ${said[s.status]}${s.observed ? `: ${s.observed}` : '.'}` })),

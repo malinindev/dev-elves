@@ -78,6 +78,8 @@ export type Step = {
 
 export type Journal = {
   base: string;
+  /** No planning step, no QA and no requirements check: one author on a stronger model plans the task briefly and does it. */
+  lite: boolean;
   started: number;
   /** When the run asks whether to go on. */
   deadline: number;
@@ -119,13 +121,14 @@ export type Journal = {
   mcp_down: string[];
   /** Pull requests published, bottom first: all, or those ready when a person stopped the run. */
   publish_count: number;
-  outcome: '' | 'published' | 'not-published' | 'stopped';
+  /** failed: a lite run given up before its first pull request. */
+  outcome: '' | 'published' | 'not-published' | 'stopped' | 'failed';
   reason: string;
 };
 
 /** Counters and lists before the first step; an older journal that lacks one gets it from here. */
 export const START = {
-  stage: 'build', todo: [], step: null, number: 0, applied: 0, looks: [],
+  lite: false, stage: 'build', todo: [], step: null, number: 0, applied: 0, looks: [],
   requirements: {}, requirements_checked: false, fix_rounds: 0,
   pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0, red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unreviewed: [],
   stopped: false, new_author: false, mcp_down: [], outcome: '', reason: '',

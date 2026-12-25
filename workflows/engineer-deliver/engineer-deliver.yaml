@@ -1,14 +1,15 @@
 name: engineer-deliver
 description: |
-  Building block of Engineering; not for a standalone run. Takes a reviewed plan to published pull
-  requests with one author: a single Claude Code session that writes every unit and every later
+  Building block of Engineering; not for a standalone run. Takes a reviewed plan, or in a lite run the
+  task alone, to published pull requests with one author: a single Claude Code session that writes every unit and every later
   fix. One loop takes one step at a time, chosen by a script from the run's journal
   (.shared/journal.ts, the rules in .shared/flow.ts): the units of a pull request, then its review,
   which the author asks revmux for ("fix until clean") and takes to its end; blind QA beside
   Codex's requirements check, up to three rounds of fixes for what they found with a recheck of what
   each may have touched; the push of the stack; a wait for CI and the review bots, with the report
   written meanwhile, and one fix of all they said, pushed at once. Limits end every circle; what
-  stays open becomes an open remark. It asks a person only when a login has expired, and after 48
+  stays open becomes an open remark. The author of a lite run is on Opus and splits the task
+  into pull requests itself, one after another; there is neither QA nor a requirements check. It asks a person only when a login has expired, and after 48
   hours whether to go on.
 
 provider: claude
@@ -72,6 +73,7 @@ nodes:
             properties:
               number: { type: number }
               kind: { type: string, enum: [author, consult, validate, watch, ask, finish] }
+              lite: { type: boolean }
               step: { type: string }
               task: { type: string }
               scenarios: { type: string }
@@ -81,14 +83,15 @@ nodes:
               report: { type: boolean }
               question: { type: string }
               base: { type: string }
-            required: [number, kind, step, task, scenarios, qa, judge, requirements, report, question, base]
+            required: [number, kind, lite, step, task, scenarios, qa, judge, requirements, report, question, base]
 
         # The one author: `same` goes on with its own session in every round, after the pause and
         # after a crash. The other agents have sessions of their own and never see this one.
-        - id: author
+        - &author
+          id: author
           display: { label: "Author" }
           depends_on: [pick]
-          when: "$pick.output.kind == 'author'"
+          when: "$pick.output.kind == 'author' && $pick.output.lite != 'true'"
           context: same
           command: author
           mcp: { path: .ew-mcp.json, optional: true }
@@ -101,7 +104,7 @@ nodes:
           output_format:
             type: object
             additionalProperties: false
-            properties:
+            properties: &author-answer
               status: { type: string, enum: [done, stuck, failed] }
               summary: { type: string }
               sign_in: { type: string }
@@ -130,6 +133,24 @@ nodes:
               settled: { type: array, items: { type: number } }
               remarks: { type: array, items: { type: string } }
             required: [status, summary, sign_in, fixed, affected, unconfirmed, older, not_ours, rerun, settled, remarks]
+
+        # The author of a lite run, who gets the task alone and plans it. A node of its own, for `model`
+        # takes no input: a run has one of the two, so there is still one author with one session.
+        - <<: *author
+          id: author-lite
+          display: { label: "Author (lite)" }
+          when: "$pick.output.kind == 'author' && $pick.output.lite == 'true'"
+          model: ['@ew-author-lite', opus]
+          effort: high
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              <<: *author-answer
+              # Of the step that writes a pull request: what it does, and the ones still to come.
+              name: { type: string }
+              later: { type: array, items: { type: string } }
+            required: [status, summary, sign_in, fixed, affected, unconfirmed, older, not_ours, rerun, settled, remarks, name, later]
 
         - id: consult
           display: { label: "Independent decision (Codex)" }
@@ -235,7 +256,7 @@ nodes:
 
         - id: record
           display: { label: "Record the step" }
-          depends_on: [pick, author, consult, qa, requirements, watch, report]
+          depends_on: [pick, author, author-lite, consult, qa, requirements, watch, report]
           # After a report that failed too. A binding to any other step that failed fails this one.
           trigger_rule: all_done
           script: record
@@ -243,6 +264,7 @@ nodes:
           with:
             number: $pick.output.number
             author: { from: $author.output, if_skipped: null }
+            author_lite: { from: $author-lite.output, if_skipped: null }
             decided: { from: $consult.output, if_skipped: null }
             qa: { from: $qa.output, if_skipped: null }
             requirements: { from: $requirements.output, if_skipped: null }
@@ -276,13 +298,15 @@ nodes:
       additionalProperties: false
       properties:
         published: { type: boolean }
+        qa: { type: boolean }
         summary: { type: string }
         failed: { type: array, items: { type: string } }
-      required: [published, summary, failed]
+      required: [published, qa, summary, failed]
 
   - id: on-qa-completed
     display: { label: "Hook: QA completed" }
     depends_on: [settle]
+    when: "$settle.output.qa == 'true'"
     script: hook
     runtime: bun
     with:

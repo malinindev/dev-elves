@@ -5,11 +5,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Journal } from '../workflows/.shared/journal.ts';
+import { layOutTask } from '../workflows/.shared/lite.ts';
 import { reviewTask } from '../workflows/.shared/review.ts';
 import { CONTINUE, FAKE_ARCHON, fakeGitHub, fakePlaywright, fakeTools, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 type Pull = { url: string; number: number; title: string; head: string; base: string; draft: boolean; body: string; report?: string; checks?: object[]; mergeable?: string; comments?: object[]; threads?: object[]; silent?: boolean };
-type Picked = { number: number; kind: string; step: string; task: string; prs: string; scenarios: string; qa: boolean; judge: boolean; requirements: string; report: boolean; question: string; base: string };
+type Picked = { number: number; kind: string; lite: boolean; step: string; task: string; prs: string; scenarios: string; qa: boolean; judge: boolean; requirements: string; report: boolean; question: string; base: string };
 type Found = { id: string; severity: string; title: string; file?: string };
 /** A run whose plan has these pull requests, each with its units. */
 function world(slices: Record<string, string[]>, settings: Record<string, string> = {}, scenarios: object[] = []) {
@@ -39,7 +40,7 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   fakeTools(bin);
   fakeGitHub(bin, state, origin);
   const all = {
-    base: git('rev-parse', 'HEAD'), task_key: '', qa_devices: 'desktop', title_language: '', advisory_checks: '', commit_checks: '', final_checks: '',
+    base: git('rev-parse', 'HEAD'), stack: 'auto', task_key: '', qa_devices: 'desktop', title_language: '', advisory_checks: '', commit_checks: '', final_checks: '',
     qa_apps: '', qa_start_command: '', qa_ready_path: '/', qa_seed_command: '', qa_login_test: '', qa_users: '', review_bots: '', ...settings,
   };
   const env = { PATH: `${bin}:${process.env.PATH}`, BASE_BRANCH: 'main', CLAUDE_CONFIG_DIR: root, EW_POLL_MS: '100', EW_WAIT_MS: '500' };
@@ -50,7 +51,7 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   };
   const pick = (answered = '') => script('pick', { answered }) as unknown as Picked;
   const record = (picked: Picked, found: Record<string, unknown> = {}) => {
-    const none = { author: null, decided: null, qa: null, requirements: null, watched: null };
+    const none = { author: null, author_lite: null, decided: null, qa: null, requirements: null, watched: null };
     const { report, ...steps } = found;
     const given = Object.fromEntries(Object.entries({ ...none, ...steps }).map(([name, value]) => [name, JSON.stringify(value)]));
     // A report asked for and not given is one that failed.
@@ -125,7 +126,7 @@ function drive(w: World, author: (picked: Picked) => object | undefined = () => 
       if (!said && picked.step.startsWith('unit')) w.commit(`${picked.step.slice(5)}.txt`);
       if (!said && picked.step.startsWith('review')) w.reviewed(w.journal().step?.pr ?? 0, []);
       if (!said && picked.step === 'publish') w.publish();
-      found.author = said ?? done();
+      found[picked.lite ? 'author_lite' : 'author'] = said ?? done();
     } else if (picked.kind === 'validate') found.requirements = met;
     else if (picked.kind === 'watch') found.watched = w.script('watch');
     else if (picked.kind === 'consult') found.decided = { decision: 'stop', guidance: 'leave it', spec_amendment: '' };
@@ -177,7 +178,7 @@ describe('a run from the plan to its pull requests', () => {
       'Open on GitHub: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2. CI and the review bots are next.',
     ]);
     const settled = w.script('settle');
-    expect(settled).toEqual({ published: true, summary: 'Bills are split.\n\nLeft out on purpose:\n- Tips are not split: the task names bills alone.', failed: [] });
+    expect(settled).toEqual({ published: true, qa: true, summary: 'Bills are split.\n\nLeft out on purpose:\n- Tips are not split: the task names bills alone.', failed: [] });
     expect(w.pulls()[0]?.report).toBe('# Report\n\nPublished: https://github.com/o/r/pull/1, https://github.com/o/r/pull/2; no CI check is red.\n\nBills are split.\n\n## For a person to do\n\n- Turn the flag on.\n\n## Left out on purpose\n\n- Tips are not split: the task names bills alone.\n');
     const listing = outcomes(w.artifacts, [{ node_id: 'settle', state: 'completed', output: settled }]);
     expect(w.script('result', {}, { NODE_OUTCOMES_FILE: listing })).toEqual({ status: 'pr-ready', pr_urls: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'], remarks: 0, reason: '', summary: settled.summary });
@@ -265,6 +266,87 @@ describe('a run from the plan to its pull requests', () => {
     expect(readFileSync(log(), 'utf8')).toContain('started: app at http://localhost:');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts: w.artifacts, cwd: w.dir });
   }, 30_000);
+});
+
+describe('a lite run', () => {
+  /** A run `layOutTask` prepared, as `start` does in a lite one. */
+  const lite = () => {
+    const w = world({}, { task_key: 'PDF-7' });
+    layOutTask(w.artifacts, 'Round the total\n\nIt shows 36.6666.', '', 'fix/pdf-7-total');
+    rmSync(join(w.artifacts, 'journal.json'));
+    w.script('init');
+    return w;
+  };
+  test('goes from the task to its pull request, reviewed against the task, and the report says nobody looked at the app', () => {
+    const w = lite();
+    expect(w.pick()).toMatchObject({ kind: 'author', lite: true });
+    const { steps, tasks } = drive(w);
+    expect(steps).toEqual(['unit task', 'review Round the total', 'publish', 'watch', 'finish']);
+    expect(w.pulls().map(pr => pr.head)).toEqual(['fix/pdf-7-total']);
+    const [task, review, publish] = tasks as [string, string, string];
+    expect(task).toContain(`\`${join(w.artifacts, 'doc.md')}\` is the task`);
+    expect(review).toContain(join(w.artifacts, 'plan', 'approved-doc.md'));
+    expect(publish).toContain("write one by the repository's rules");
+    expect([review, publish].join()).not.toMatch(/units|QA checks/);
+    expect(w.progress().join('\n')).not.toMatch(/plan is ready|QA/);
+    expect(w.script('settle')).toMatchObject({ published: true, qa: false });
+    expect(readFileSync(join(w.artifacts, 'report.md'), 'utf8')).toContain('Nobody checked this change in the running app');
+    expect(w.remarks()).toEqual([]);
+  });
+  test('split by its author becomes a stack, each pull request reviewed for its own part', () => {
+    const w = lite();
+    // Somebody has the name the second branch would get.
+    w.git('push', '-q', 'origin', 'main:refs/heads/fix/pdf-7-total-2');
+    const { steps, tasks } = drive(w, picked => {
+      if (!picked.step.startsWith('unit')) return undefined;
+      w.commit(`${picked.step.slice(5)}.txt`);
+      return done(picked.step === 'unit task' ? { name: 'Round the total', later: ['Round the tip'], remarks: ['Rates are not rounded.'] } : { name: 'Round the tip', later: [] });
+    });
+    expect(steps).toEqual(['unit task', 'review Round the total', 'unit task-2', 'review Round the tip', 'publish', 'watch', 'finish']);
+    expect(w.pulls().map(pr => [pr.head, pr.base])).toEqual([['fix/pdf-7-total', 'main'], ['fix/pdf-7-total-3', 'fix/pdf-7-total']]);
+    const [, first, part, second, publish] = tasks as [string, string, string, string, string];
+    expect(first).toContain('Out of scope, to be written into every round: the pull requests still to come, as the section `## Plan` has them: “Round the tip”.');
+    expect(tasks[0]).toContain('about 750 changed lines');
+    expect(part).toContain('# Do the next part of the task: Round the tip');
+    expect(part).toContain('on top of the pull request below');
+    expect(second).not.toContain('Out of scope');
+    expect(publish).toContain('2. `fix/pdf-7-total-3` into `fix/pdf-7-total`: “Round the tip”');
+    expect(w.progress()[1]).toBe('The code of pull request 1 of 2 is written: Round the total.');
+    expect(w.remarks()).toEqual(['Round the total: Rates are not rounded.']);
+  }, 60_000);
+  test('takes back what a part that is given up changed in the pull requests below it', () => {
+    const w = lite();
+    let reviewed = '';
+    const { steps } = drive(w, picked => {
+      if (picked.step === 'unit task-2') {
+        reviewed ||= w.git('rev-parse', 'fix/pdf-7-total');
+        w.commit('part.txt');
+        w.git('branch', '-f', 'fix/pdf-7-total', 'HEAD');
+        return done({ status: 'stuck', summary: 'No access.' });
+      }
+      if (picked.step !== 'unit task') return undefined;
+      w.commit('task.txt');
+      return done({ name: 'Round the total', later: ['Round the tip'] });
+    });
+    expect(steps).toEqual(['unit task', 'review Round the total', 'unit task-2', 'consult', 'publish', 'watch', 'finish']);
+    expect(w.git('rev-parse', 'fix/pdf-7-total')).toBe(reviewed);
+    expect(w.pulls().map(pr => pr.head)).toEqual(['fix/pdf-7-total']);
+    expect(w.remarks()[0]).toContain('A part of the task is not done: Round the tip. Why: No access.');
+  }, 60_000);
+  test('stays lite when it goes on in a new run', () => {
+    const w = lite();
+    w.record(w.pick(), { author_lite: done({ status: 'failed', summary: 'cut off' }) });
+    expect(w.journal().step?.note).toContain('cut off');
+    w.goOn();
+    expect(w.journal().lite).toBe(true);
+    expect(w.pick()).toMatchObject({ lite: true, step: 'unit task', task: expect.stringContaining('read the task') });
+  });
+  test('that gives the task up publishes nothing and says why', () => {
+    const w = lite();
+    expect(drive(w, () => done({ status: 'stuck', summary: 'Too large.' })).steps).toEqual(['unit task', 'consult']);
+    w.script('settle');
+    expect(w.script('result', {}, { NODE_OUTCOMES_FILE: outcomes(w.artifacts, []) })).toMatchObject({ status: 'failed', pr_urls: [], reason: expect.stringContaining('Too large.') });
+  });
 });
 
 describe('a login that expired', () => {

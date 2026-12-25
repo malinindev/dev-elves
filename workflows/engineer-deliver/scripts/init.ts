@@ -4,44 +4,27 @@
 // what an older version of the pack did not write in it gets its first value. Branches get their real
 // names now, as the plan gave them: a name git cannot take, that lacks the task key or that exists
 // already gets one of the pack's own.
-import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
+import { branchFor, localBranches, remoteBranches } from '../../.shared/branches.ts';
 import { LIMITS } from '../../.shared/flow.ts';
+import { LITE } from '../../.shared/lite.ts';
 import { current, exists, type Journal, read, type Scenario, START, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 
 export type Slice = { name: string; title: string; branch: string; units: { id: string; title: string }[] };
 type Planned = { id: string; title: string; main: boolean; place?: number; devices: string[]; units: string[] };
 
-/** The branch of a slice: the plan's when git can take it, it carries the key and nobody has it. */
-export function branchFor(slice: Slice, key: string, taken: Set<string>): string {
-  const valid = spawnSync('git', ['check-ref-format', '--branch', slice.branch]).status === 0;
-  const words = slice.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'change';
-  const wanted = valid && slice.branch.toLowerCase().includes(key.toLowerCase()) ? slice.branch : `feature/${[key.toLowerCase(), words].filter(Boolean).join('-')}`;
-  // A branch `a` and a branch `a/b` cannot both exist: a number at the end helps the first, not the second.
-  const free = [...taken].some(other => wanted.startsWith(`${other}/`)) ? wanted.replaceAll('/', '-') : wanted;
-  const clashes = (name: string) => [...taken].some(other => other === name || other.startsWith(`${name}/`));
-  let name = free;
-  for (let n = 2; clashes(name); n += 1) name = `${free}-${n}`;
-  taken.add(name);
-  return name;
-}
-
 /** Every branch of the repository, here and on GitHub; what to sign in to when GitHub refuses. */
 function takenBranches(): Set<string> | { sign_in: string } {
-  const local = execFileSync('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { encoding: 'utf8' }).split('\n');
-  let listed = '';
   try {
-    listed = execFileSync('git', ['ls-remote', '--heads', 'origin'], { encoding: 'utf8', timeout: 60_000 });
+    return new Set([...localBranches(), ...remoteBranches()]);
   } catch (error) {
     const signIn = expiredLogin();
     if (!signIn) throw error;
     return { sign_in: signIn };
   }
-  const remote = listed.split('\n').map(line => line.split('refs/heads/')[1] ?? '');
-  return new Set([...local, ...remote].filter(Boolean));
 }
 
 function load<T>(file: string, fallback: T): T {
@@ -58,7 +41,7 @@ function first(taken: Set<string>): Journal {
   });
   const now = Date.now();
   return {
-    ...START,
+    ...START, lite: existsSync(join(process.env.ARTIFACTS_DIR ?? '', LITE)),
     base: input('base'), started: now, deadline: now + LIMITS.hours * 3_600_000,
     prs: slices.map(slice => ({
       name: slice.name, title: slice.title, branch: branchFor(slice, input('task_key'), taken),

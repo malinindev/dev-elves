@@ -10,8 +10,8 @@ $pick.output.task
 **Language.** Everything that gets to GitHub is in English: descriptions, remarks, your answers here.
 A comment is answered in the language it is written in.
 
-**What binds you.** The plan and its requirements: `$ARTIFACTS_DIR/doc.md`. The repository's own
-rules: every `AGENTS.md` and `CLAUDE.md` on the way to the files you touch, and the rule documents
+**What binds you.** `$ARTIFACTS_DIR/doc.md`: the plan and its requirements, or in a lite run the task
+itself. The repository's own rules: every `AGENTS.md` and `CLAUDE.md` on the way to the files you touch, and the rule documents
 they name. The run started from commit `$INPUTS.base` of `$BASE_BRANCH`.
 
 **Code.** Look for what the design system, the installed packages and the code around already have
@@ -30,7 +30,7 @@ loosen a test to make it pass.
   change, also when the plan names them. A test that failed in CI, or that the step tells you to run,
   you do run, alone.
 
-Do not open the app to check your work: blind QA does that.
+Do not open the app to check your work: blind QA does that, in a run that has it.
 
 **A failure you did not expect.** Find the cause before you change anything; for a hard one use
 `compound-engineering:ce-debug`. A test that fails the same way on `$INPUTS.base`, and that this
