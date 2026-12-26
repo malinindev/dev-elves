@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { emit } from 'archon:script';
 import { drafts, leftovers } from '../../.shared/flow.ts';
 import { type Journal, read, type Scenario } from '../../.shared/journal.ts';
-import { stopApp } from '../../.shared/qa-app.ts';
+import { MISSING_FILES, stopApp } from '../../.shared/qa-app.ts';
 import { gh, published, type Published, readReport, setDrafts, type Told } from '../../.shared/pull-requests.ts';
 import { videoOf } from '../../.shared/qa-video.ts';
 import { addRemarks, type Remark, remarks, WHOLE } from '../../.shared/remarks.ts';
@@ -83,13 +83,23 @@ export function outcomeLine(journal: Journal, prs: Published[]): string {
   return `Published: ${prs.map(pr => pr.url).join(', ')}; ${ci}.${held ? ` ${held === 1 ? 'One is a draft' : `${held} are drafts`}: the open remarks say why.` : ''}`;
 }
 
-/** The whole report: short, the result first. */
-export function reportText(journal: Journal, prs: Published[], told: Told | null, all: Remark[]): string {
+/** The files QA did not have, each with the scenarios nobody checked for want of it; `missing` is by scenario ID. */
+function withoutFiles(journal: Journal, missing: Record<string, string[]>): string {
+  const files = new Map<string, Set<string>>();
+  for (const s of journal.scenarios.filter(each => each.status === 'blocked')) {
+    for (const name of missing[s.id] ?? []) files.set(name, (files.get(name) ?? new Set()).add(`“${s.title}”`));
+  }
+  return files.size ? `**QA did not have these files, so nobody checked the scenarios that need them:**\n\n${[...files].map(([name, titles]) => `- \`${name}\`: ${[...titles].join(', ')}`).join('\n')}` : '';
+}
+
+/** The whole report: short, the result first, and with it what QA could not check for want of a file. */
+export function reportText(journal: Journal, prs: Published[], told: Told | null, all: Remark[], missing: Record<string, string[]>): string {
   const state: Record<Scenario['status'], string> = { pass: 'passes', fail: 'does not work', unproven: 'failed, not checked again', blocked: 'not checked', pending: 'not checked', unconfirmed: 'failed, bug not confirmed' };
   const row = (s: Scenario) => `| ${s.title.replaceAll('|', '\\|')} | ${s.device} | ${state[s.status]} |`;
   return [
     '# Report',
     outcomeLine(journal, prs),
+    withoutFiles(journal, missing),
     told?.summary.trim() ?? '',
     journal.lite && journal.outcome === 'published' ? 'Nobody checked this change in the running app: it was made by /elf-engineer-lite, which has no QA.' : '',
     ...(told?.person.length ? ['## For a person to do', told.person.map(line => `- ${line}`).join('\n')] : []),
@@ -112,7 +122,8 @@ if (import.meta.main) {
   for (const line of failed) console.error(`The open remarks could not be written into ${line}`);
   const told = readReport();
   const report = join(artifacts, 'report.md');
-  writeFileSync(report, reportText(journal, prs, told, remarks()));
+  const noted = join(artifacts, MISSING_FILES);
+  writeFileSync(report, reportText(journal, prs, told, remarks(), existsSync(noted) ? JSON.parse(readFileSync(noted, 'utf8')) : {}));
   if (prs[0]) {
     const posted = gh('pr', 'comment', prs[0].url, '--body-file', report);
     if (!posted.ok) console.error(`The report could not be posted on ${prs[0].url}: ${posted.error}`);

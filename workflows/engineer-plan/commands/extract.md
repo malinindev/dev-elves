@@ -12,6 +12,12 @@ in English, whatever the language of the plan: words the app shows stay as the a
   no host, port, command or file of the code, and say nothing about how the change is built.
   When the plan names a picture of the original for a window the scenario shows, the steps end with
   that file name and what must differ. Empty when no scenario is marked `browser`. Keep the plan's order.
+  - `needs`: every file the steps have the tester add, as the steps name it: a test file of the project
+    by its path, any other by its plain name, those of `files` and `to_make` included. Not a picture of
+    the original, nor what the app itself gives to download. Empty when the tester adds no file.
+    Files that came with the task are in `$ARTIFACTS_DIR/qa/made/`, from where the testers get them: name
+    them in the steps and here by their plain name, also where the plan gives a path, and never as a
+    file of `qa/files/`, which every start of QA empties. They are not in `files` or `to_make`.
   - `files`: the text files the steps have the tester add whose whole contents the plan gives or
     the scenario settles (a CSV with the lines it names, a file with a bad line), each as a plain
     file name such as `bad-line.csv` and its exact contents; the steps choose it by that name.

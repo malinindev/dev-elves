@@ -164,7 +164,7 @@ inputs:
     description: >-
       Folders of the repository, comma-separated, with the files the tester may add to the app, such as
       the test PDFs of the e2e suite. The plan names the file each scenario uses. Empty: it adds no
-      files but those the plan writes or has made.
+      files but those that come with the task and those the plan writes or has made.
   qa_seed_command:
     default: ""
     section: QA

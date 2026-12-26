@@ -21,7 +21,9 @@ and never see or type a password. The accounts: $start.output.users (none for a 
 addresses are above. A second user has a browser of their own: the tools of `second_user`. What
 those do, the first user sees in `playwright`, as two people would.
 
-Files you may add, one path per line (empty: none). One under `scenarios/<ID>/` is that scenario's:
+Files you may add, one path per line (empty: none). One under `scenarios/<ID>/` is that scenario's. A line
+`(missing: …)` names a file QA could not get: a scenario that cannot do without it is `blocked` by
+`no-such-file`, and the others go on:
 
 $start.output.fixtures
 

@@ -143,6 +143,7 @@ nodes:
               devices: { type: array, items: { type: string, enum: [desktop, mobile] } }
               units: { type: array, items: { type: string } }
               steps: { type: string }
+              needs: { type: array, items: { type: string } }
               files:
                 type: array
                 items:
@@ -161,7 +162,7 @@ nodes:
                     name: { type: string }
                     how: { type: string }
                   required: [name, how]
-            required: [id, criterion, title, devices, units, steps, files, to_make]
+            required: [id, criterion, title, devices, units, steps, needs, files, to_make]
         videos: { type: array, items: { type: string } }
         slices:
           type: array
