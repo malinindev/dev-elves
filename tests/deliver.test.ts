@@ -562,6 +562,21 @@ describe("what QA's steps report", () => {
     w.script('settle');
     expect(w.remarks()).toContain('whole change: QA saw in scenario AE1@desktop: The title jumps. It was so before this change: the base does it too');
   }, 30_000);
+  test('a file QA did not have is at the top of the report, with the scenarios nobody checked for it', () => {
+    const w = world({ a: ['U1'] }, {}, [scenario('AE1'), scenario('AE2', { devices: ['desktop', 'mobile'] }), scenario('AE3')]);
+    const status: Record<string, string> = { AE1: 'pass', AE2: 'blocked', AE3: 'blocked' };
+    const report = () => {
+      writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'finished', outcome: 'published', step: null, scenarios: w.journal().scenarios.map(s => ({ ...s, status: status[s.id] })) });
+      w.script('settle');
+      return readFileSync(join(w.artifacts, 'report.md'), 'utf8');
+    };
+    // A run an earlier version began has no such file.
+    expect(report()).not.toContain('QA did not have');
+    writeJson(join(w.artifacts, 'qa', 'missing-files.json'), { AE1: ['form 1.pdf'], AE2: ['form 1.pdf', 'form 2.pdf'], AE3: [] });
+    const [title, outcome, ...rest] = report().split('\n\n');
+    expect([title, outcome?.slice(0, 13)]).toEqual(['# Report', 'Not published']);
+    expect(rest.slice(0, 2)).toEqual(['**QA did not have these files, so nobody checked the scenarios that need them:**', '- `form 1.pdf`: “shows AE2”\n- `form 2.pdf`: “shows AE2”']);
+  }, 30_000);
 });
 
 describe('the start of the journal', () => {

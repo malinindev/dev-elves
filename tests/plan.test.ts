@@ -9,13 +9,18 @@ describe('plan result', () => {
   const scenario = (over: object = {}) => ({ id: 'AE1', criterion: 'R1', title: 'shows two decimals', devices: ['desktop'], units: ['U1'], steps: 'Enter 100, 10, 3. See 36.67.', ...over });
   const slice = (name: string, units: string[], over: object = {}) => ({ name, title: `Adds ${name}`, branch: `feature/${name}`, units, ...over });
   const plan = (slices: unknown[] = [], units = twoUnits, scenarios: unknown[] = [scenario()]) => ({ units, scenarios, videos: ['AE1'], slices, requirements: ['R1', 'R2', 'R1'], mcp: ['figma', 'figma'] });
-  function run(stack: string, extracted: unknown = plan(), planned: object = {}, wrote: 'completed' | 'failed' = 'completed') {
+  function run(stack: string, extracted: unknown = plan(), planned: object = {}, wrote: 'completed' | 'failed' = 'completed', brought: string[] = []) {
     const root = scratch();
     const artifacts = join(root, 'artifacts');
     const listing = outcomes(root, [{ node_id: 'plan__review.ask-review', state: wrote, output: wrote === 'completed' ? { sign_in: '', fixed: [], summary: '' } : undefined }]);
     writeFileSync(join(artifacts, 'doc.md'), '# plan');
-    const inputs = { planned: JSON.stringify({ status: 'planned', reason: '', sign_in: '', ...planned }), extracted: JSON.stringify(extracted), stack };
-    const { output } = runScript('engineer-plan/scripts/result.ts', inputs, { artifacts, env: { NODE_OUTCOMES_FILE: listing } });
+    mkdirSync(join(root, 'test', 'fixtures'), { recursive: true });
+    writeFileSync(join(root, 'test', 'fixtures', 'bill.csv'), 'item,amount');
+    // The files of the task, where the planner puts them.
+    mkdirSync(join(artifacts, 'qa', 'made'), { recursive: true });
+    for (const name of brought) writeFileSync(join(artifacts, 'qa', 'made', name), name);
+    const inputs = { task: 'Open the forms.\nThey are in /home/me/forms.', qa_fixtures: 'test/fixtures', planned: JSON.stringify({ status: 'planned', reason: '', sign_in: '', ...planned }), extracted: JSON.stringify(extracted), stack };
+    const { output } = runScript('engineer-plan/scripts/result.ts', inputs, { artifacts, cwd: root, env: { NODE_OUTCOMES_FILE: listing } });
     const read = (file: string) => readFileSync(join(artifacts, file), 'utf8');
     return { output, artifacts, read, prs: () => JSON.parse(read('plan/slices.json')).map((s: { units: Unit[] }) => s.units.map(u => u.id)) };
   }
@@ -34,7 +39,7 @@ describe('plan result', () => {
   test('a scenario keeps the criterion it proves, the devices it makes sense on, the units it exercises and its files', () => {
     const files = [{ name: 'bad-line.csv', content: 'item,amount\nPizza;24\n' }];
     const { read } = run('auto', plan([], twoUnits, [scenario({ devices: ['desktop', 'mobile'], files })]));
-    expect(JSON.parse(read('qa/scenarios.json'))).toEqual([{ id: 'AE1', criterion: 'R1', main: true, place: 1, title: 'shows two decimals', devices: ['desktop', 'mobile'], units: ['U1'] }]);
+    expect(JSON.parse(read('qa/scenarios.json'))).toEqual([{ id: 'AE1', criterion: 'R1', main: true, place: 1, title: 'shows two decimals', devices: ['desktop', 'mobile'], units: ['U1'], needs: [] }]);
     expect(JSON.parse(read('qa/scenario-files.json'))).toEqual([{ scenario: 'AE1', ...files[0] }]);
   });
   test('three scenarios at most are recorded, in the order the plan gives', () => {
@@ -47,6 +52,24 @@ describe('plan result', () => {
     const file = { name: 'two-pages.pdf', how: 'Join the first pages of a.pdf and b.pdf' };
     const { read } = run('auto', plan([], twoUnits, [scenario({ to_make: [file] }), scenario({ id: 'AE2', to_make: [file] })]));
     expect(read('qa/to-make.md')).toBe('- `two-pages.pdf`: Join the first pages of a.pdf and b.pdf');
+  });
+  test('a file a scenario needs and nobody has is seen right after the plan: the author gets its name and the task to find it by', () => {
+    const files = [{ name: 'bad-line.csv', content: 'item' }];
+    const to_make = [{ name: 'two-pages.pdf', how: 'Join a.pdf and b.pdf' }];
+    const scenarios = [
+      scenario({ needs: ['test/fixtures/bill.csv', 'form 1.pdf', 'bad-line.csv'], files }),
+      scenario({ id: 'AE2', needs: ['form 1.pdf', 'form 2.pdf', 'two-pages.pdf'], to_make }),
+      // Its own files are nobody else's, and a file of the repository outside qa_fixtures reaches no tester.
+      scenario({ id: 'AE3', needs: ['form 2.pdf', 'bad-line.csv', 'base.csv'] }),
+    ];
+    const { read } = run('auto', plan([], twoUnits, scenarios), {}, 'completed', ['form 1.pdf']);
+    const line = (name: string, ids: string) => `- \`${name}\`: ${ids} of \`qa/scenarios.md\` needs it, and it is nowhere. Find it by the task below, or make what the scenario needs.\n`;
+    expect(read('qa/to-make.md')).toBe(`- \`two-pages.pdf\`: Join a.pdf and b.pdf\n${line('form 2.pdf', 'AE2, AE3')}${line('bad-line.csv', 'AE3')}${line('base.csv', 'AE3')}\nThe task, word for word:\n\n> Open the forms.\n> They are in /home/me/forms.`);
+    expect(JSON.parse(read('qa/scenarios.json')).map((s: { needs: string[] }) => s.needs)).toEqual([['test/fixtures/bill.csv', 'form 1.pdf', 'bad-line.csv'], ['form 1.pdf', 'form 2.pdf', 'two-pages.pdf'], ['form 2.pdf', 'bad-line.csv', 'base.csv']]);
+  });
+  test('when every file is there, the author has none to make', () => {
+    const { artifacts } = run('auto', plan([], twoUnits, [scenario({ needs: ['test/fixtures/bill.csv', 'form 1.pdf'] })]), {}, 'completed', ['form 1.pdf']);
+    expect(existsSync(join(artifacts, 'qa', 'to-make.md'))).toBe(false);
   });
   test('stack=always gives every unit a pull request, stack=never one to all', () => {
     expect(run('always').prs()).toEqual([['U1'], ['U2']]);

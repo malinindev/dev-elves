@@ -76,11 +76,11 @@ const branchList = (journal: Journal) => journal.prs.slice(0, journal.publish_co
 const affected = (journal: Journal, common: Record<string, string>) => (journal.lite ? 'this run has no QA, so return an empty `affected`.' : fill('affected', common));
 /** How a fix reaches the pull requests that are open already. */
 const pushText = (journal: Journal, common: Record<string, string>) => fill('push', { ...common, branches: branchList(journal), refused: fill('refused', common) });
-/** What the last pull request's author makes for QA before its review: files no fixture gives. */
+/** What the last pull request's author makes or finds for QA before its review: files the testers would not get. */
 function made(journal: Journal, at: number): string {
   const file = artifact('qa', 'to-make.md');
   if (at < journal.prs.length - 1 || !existsSync(file)) return '';
-  return `QA starts right after this step, and its scenarios need files the project does not have. Make each now with what the repository and this machine offer, under exactly this name in \`${artifact('qa', 'made')}\`, whatever folder a line below names, and open or read it to see that it is what is asked for. They are never committed.\n\n${readFileSync(file, 'utf8').trim()}`;
+  return `QA starts right after this step, and its scenarios need files the project does not have. Make each now with what the repository and this machine offer, under exactly this name in \`${artifact('qa', 'made')}\`, whatever folder a line below names, and open or read it to see that it is what is asked for. One you can neither find nor make as asked you leave out: QA goes on without it, and the report names it. They are never committed.\n\n${readFileSync(file, 'utf8').trim()}`;
 }
 
 function values(journal: Journal, step: Step, settings: Settings): Record<string, string> {

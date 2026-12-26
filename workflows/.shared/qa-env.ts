@@ -1,7 +1,8 @@
-// The files blind QA may add (qa_fixtures). Shared by the QA start step, the plan's start and the
-// check of the machine (check-machine).
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+// The files blind QA may add: those of qa_fixtures, the scenarios' own and those in `qa/made`. Shared
+// by the QA start step, the plan's start and result, and the check of the machine (check-machine).
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { MADE_DIR } from './qa-app.ts';
 
 /**
  * Empties the folder of the tester's files, `files/` of QA's folder `project`, and returns it. The
@@ -24,6 +25,20 @@ export function stageFixtures(fixtures: string[], files: string): string[] {
     return copy;
   });
 }
+
+/** The folder of the text files a scenario adds, inside the one of the tester's files. */
+export const ownFolder = (scenario: string) => join('scenarios', scenario.replace(/[^\w.-]/g, '_'));
+
+/** The names of the files in `qa/made`, which every start of QA copies for the testers. */
+export const madeFiles = (): string[] =>
+  existsSync(MADE_DIR()) ? readdirSync(MADE_DIR(), { withFileTypes: true }).filter(entry => entry.isFile() && !entry.name.startsWith('.')).map(entry => entry.name) : [];
+
+/**
+ * The files a scenario needs and its tester does not get. `given`: what the testers get, as paths
+ * inside the folder of their files, whether they are there already or will be.
+ */
+export const missingFiles = (scenario: string, needs: string[], given: string[]): string[] =>
+  needs.filter(name => ![join('repo', normalize(name)), join(ownFolder(scenario), name), join('made', basename(name))].some(path => given.includes(path)));
 
 const MAX_FIXTURES = 200;
 

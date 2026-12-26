@@ -87,11 +87,17 @@ requirements and its Key Decisions: treat every Key Decision as
        version;
      - the data it starts from (a folder, a file, another user), which the tester makes in the app
        before the scenario itself, or `none`. A file is named exactly: its path in the list of test
-       files, after you made sure that it has what the scenario needs (its pages, a form, a comment).
-       When no file fits, say how to make one with what the repository and a machine offer: its name,
-       what it must hold and the way to make it. The author makes it before QA;
+       files, or the plain name of one that came with the task, after you made sure that it has what
+       the scenario needs (its pages, a form, a comment). When no file fits, say how to make one with
+       what the repository and a machine offer: its name, what it must hold and the way to make it. The
+       author makes it before QA;
      - the units it exercises;
      - at most 15 minutes of a tester's work, the data included: split a longer one.
+
+     Files that come with the task, attached or given by a path: copy each one a scenario uses into
+     `$ARTIFACTS_DIR/qa/made/`, straight into it, with no folders inside, and call it by its plain name
+     in the scenarios. The testers get what is there at every start of QA. Never put a file into
+     `$ARTIFACTS_DIR/qa/files/`: every start empties that folder.
 
      Then a line `Videos`: the scenarios recorded for the pull request, the most important first, three
      at most and fewer when that shows the change. One video per action of the user, not per scenario:

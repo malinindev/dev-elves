@@ -6,10 +6,11 @@ description: |
   tester's answer is the result: a scenario that fails is not tried again. On the way the testers
   look at the windows they pass, and they record the plan's main scenarios for the pull request.
   qa_login_test signs in once, without a model, so no secret reaches a tester; it adds only the
-  files of qa_fixtures and those made for the scenarios. Up to three testers work at once, one per
-  line of qa_users, each session on up to three scenarios, 15 minutes each. A block counts only when
-  the tester's own tool proves it, and gets one more session. When no scenario could be carried out,
-  the environment failed, not the change. A round cut off by a crash goes on with what it has.
+  files of qa_fixtures, those that came with the task and those made for the scenarios. Up to three
+  testers work at once, one per line of qa_users, each session on up to three scenarios, 15 minutes
+  each. A block counts only when the tester's own tool proves it, and gets one more session. When no
+  scenario could be carried out, the environment failed, not the change. A round cut off by a crash
+  goes on with what it has.
 
 provider: claude
 

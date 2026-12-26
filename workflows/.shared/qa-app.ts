@@ -29,7 +29,12 @@ export const mcpFile = (lane: number) => `.ew-qa-mcp-${lane}.json`;
 export const QA_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa');
 /** The text files the scenarios add, `[{ scenario, name, content }]`, as the plan gives them. */
 export const SCENARIO_FILES = 'qa/scenario-files.json';
-/** The files the plan has the author make for the scenarios, as the author left them, in `qa/`. */
+/**
+ * The files the scenarios need and QA did not have, by scenario ID, as the last start that was to
+ * check the scenario found it. A run of a version before 0.22.0 has none.
+ */
+export const MISSING_FILES = 'qa/missing-files.json';
+/** The files that came with the task, from the planner, and those the author made for the scenarios, in `qa/`. */
 export const MADE_DIR = () => join(QA_DIR(), 'made');
 /** What QA runs on rather than reports: the apps' logs and ports, the seed's log. */
 export const RUNTIME_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime');

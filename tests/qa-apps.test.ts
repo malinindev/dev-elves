@@ -298,6 +298,32 @@ describe('blind QA start', () => {
     expect(staged.map(file => readFileSync(file, 'utf8'))).toEqual(contents);
     result.stop();
   });
+  test('a file that came with the task reaches the tester at every start; one still missing is named, and stops no other scenario', () => {
+    const first = start({ checks: 'AE1@desktop,AE2@desktop' });
+    const qa = join(first.artifacts, 'qa');
+    const missing = () => JSON.parse(readFileSync(join(qa, 'missing-files.json'), 'utf8'));
+    // What an earlier version of the pack wrote names no files.
+    expect(missing()).toEqual({ AE1: [], AE2: [] });
+    writeJson(join(qa, 'scenarios.json'), [{ id: 'AE1', main: false, needs: ['form 1.pdf'] }, { id: 'AE2', main: false, needs: ['form 1.pdf', 'form 2.pdf'] }]);
+    mkdirSync(join(qa, 'made'));
+    writeFileSync(join(qa, 'made', 'form 1.pdf'), 'one');
+    const again = (checks = first.inputs.checks) => runScript('engineer-qa/scripts/start.ts', { ...first.inputs, checks: String(checks) }, { artifacts: first.artifacts, cwd: first.dir, env: { PATH: first.path } }).output;
+    const copy = join(qa, 'files', 'made', 'form 1.pdf');
+    for (const _ of ['second start', 'third start']) {
+      expect(again()).toMatchObject({ problem: '', fixtures: `${copy}\n(missing: "form 2.pdf" of AE2)` });
+      expect(readFileSync(copy, 'utf8')).toBe('one');
+      // The tester's copy is its own.
+      writeFileSync(copy, 'changed by the app');
+    }
+    expect(missing()).toEqual({ AE1: [], AE2: ['form 2.pdf'] });
+    // A start that does not check AE2 leaves what was said of it.
+    writeFileSync(join(qa, 'made', 'form 2.pdf'), 'two');
+    again('AE1@desktop');
+    expect(missing()).toEqual({ AE1: [], AE2: ['form 2.pdf'] });
+    again();
+    expect(missing()).toEqual({ AE1: [], AE2: [] });
+    first.stop();
+  }, 60_000);
   test('no scenario, or no Playwright on this machine, is said and starts nothing', () => {
     const none = start({}, { scenarios: '' });
     expect(none.output).toMatchObject({ problem: 'no-scenarios' });
