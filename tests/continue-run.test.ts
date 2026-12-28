@@ -62,7 +62,7 @@ describe('the run it goes on from', () => {
     for (const id of ['a', 'refused', 'cut', 'c', 'last']) expect(go(id).adopted).toBe('c');
   });
   test('gives its inputs unless a later one, refused before it began, was started with others', () => {
-    const more = { metadata: { inputs: { task: 'x', final_checks: 'npm test', stack: 'auto' }, dispatch: { supplied_inputs: ['task', 'final_checks'] } } };
+    const more = { metadata: { inputs: { task: 'x', final_checks: 'npm test', stack: 'auto', review_rounds: '8' }, dispatch: { supplied_inputs: ['task', 'final_checks', 'review_rounds'] } } };
     const go = runsOf({ a: {}, refused: { from: 'a', files: [], more } });
     expect(go('refused').flags).toContain('--item PDF-7 --adopt a --input task=x --input final_checks=npm test --detach');
     expect(go('refused', '--input', 'final_checks=y').flags).toContain('--adopt a --input task=x --input final_checks=y --detach');

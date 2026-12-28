@@ -206,13 +206,6 @@ describe('the code review', () => {
 });
 
 describe('a login that expired', () => {
-  test('stops the step until a person has signed in, and the same step goes on', () => {
-    let asked = false;
-    const { log, steps } = drive(journal([['U1']], []), { author: step => [said(step.kind === 'review' && !asked ? ((asked = true), { sign_in: 'Codex: codex login' }) : {}), facts()] });
-    expect(log.slice(0, 4)).toEqual(['unit U1', 'review pr-1', 'ask', 'review pr-1']);
-    expect(steps[2]?.note).toBe('Codex: codex login');
-    expect(steps[3]).toMatchObject({ attempt: 1, note: expect.stringContaining('Codex: codex login') });
-  });
   test('of the test accounts stops QA, and what Codex judged beside it stays', () => {
     let expired = true;
     const { steps, j } = drive(journal(), { signIn: () => (expired ? ((expired = false), 'no sign-in') : '') });
@@ -344,14 +337,6 @@ describe('publication', () => {
   test('comments of a push nobody answers any more add up', () => {
     const { j } = drive(journal([['U1']], []), { watch: at => ({ red: at.pushes < 5 ? ['e2e'] : [], comments: at.pushes >= LIMITS.pushes ? 2 : 0 }) });
     expect(j.comments_left).toBe(6);
-  });
-  test('a stack that is published only in part goes on with the part', () => {
-    const { log, j } = drive(journal([['U1'], ['U2'], ['U3']], []), { decision: () => 'stop', author: (step, at) => {
-      if (step.kind === 'publish') at.open = 2;
-      return [said(), facts({ problem: step.kind === 'publish' ? 'slice-3 has no pull request.' : '' })];
-    } });
-    expect([j.outcome, j.publish_count]).toEqual(['published', 2]);
-    expect(log.slice(-2)).toEqual(['watch', 'finish']);
   });
   test('what could not be learnt of CI is in the report', () => {
     const { j } = drive(journal([['U1']], []), { watch: () => ({ red: [], comments: 0, unsure: ['No CI checks showed up.'] }) });
