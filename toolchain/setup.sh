@@ -115,6 +115,9 @@ install_claude_plugins() {
       claude plugin update "$plugin@dev-elves" >/dev/null
     else
       claude plugin install "$plugin@dev-elves" --scope user >/dev/null
+      # Its thirty commands stay out of the user's own sessions: Archon turns a plugin on for the steps
+      # that name it. revmux stays on, /elf-pr uses it in the user's chat. An update keeps the user's choice.
+      [ "$plugin" != compound-engineering ] || claude plugin disable "$plugin@dev-elves" >/dev/null
     fi
   done
 }

@@ -90,8 +90,9 @@ export async function machineProblems(): Promise<string[]> {
   }
   if (!codex.ok) problems.push(`Codex is not logged in: \`codex login status\` says: ${tail(codex.out) || 'nothing'}. Run \`codex login\`.`);
   if (!revmux.ok) problems.push(`revmux is missing or broken: \`revmux --version\` says: ${tail(revmux.out) || 'nothing'}. Run toolchain/setup.sh.`);
-  const enabled = json<{ id: string; enabled?: boolean }[]>(plugins.stdout, []).filter(p => p.enabled !== false).map(p => p.id);
-  const missing = PLUGINS.filter(p => !enabled.includes(p));
+  // Installed is enough: Archon turns a plugin on for the steps that name it, also one the user has off.
+  const installed = json<{ id: string }[]>(plugins.stdout, []).map(p => p.id);
+  const missing = PLUGINS.filter(p => !installed.includes(p));
   if (missing.length) problems.push(`Claude Code plugins missing: ${missing.join(', ')}. Run toolchain/setup.sh.`);
   return problems;
 }
