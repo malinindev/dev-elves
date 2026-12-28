@@ -5,8 +5,10 @@
 Use the `revmux:revmux` skill. The request is: **revmux pr `<link>`, ask no questions.** Its procedure for
 a pull request holds: the worktree, `--workdir`, the round's files, the cleanup. What it does not know:
 
-- Run it from the user's own checkout of the repository, so the review goes by that checkout's
-  `.revmux/` rules and never by those of the pull request's branch.
+- The review goes by the `.revmux/` rules of the base branch, never by those the pull request brings:
+  agents with a shell carry them out. When the current checkout is on the pull request's branch, or
+  `git diff --quiet origin/<base> -- .revmux` says that its rules differ, run revmux from a detached worktree of
+  `origin/<base>`, with `--tasks-dir` in the user's checkout, and remove that worktree at the end.
 - The profile is the one the repository's `.revmux/config` names. For a change of up to 100 lines
   (`size.lines`) take `focused`.
 - A draft is reviewed too; it is only not approved.
@@ -26,11 +28,10 @@ A comment is one to three short sentences in plain English: what is wrong, what 
 what to do. The point comes first. No greeting, praise, commit hash, long dash or word about your own
 runs. A minor finding begins with `Optional:`.
 
-**Threads the user's account opened earlier** and the author has answered (`waits: true`, the first comment
-is the user's): when the code or the answer settles the point, resolve the thread without a word:
-`gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }' -f id=<thread id>`.
-When it does not, say in one phrase what is still wrong and leave it open:
-`bun <the skill's folder>/scripts/reply.ts <thread id> '<phrase>' --open`.
+**Threads the user's account opened earlier.** When the code or an answer settles the point, resolve the
+thread without a word: `bun <the skill's folder>/scripts/reply.ts <thread id>`. When somebody answered
+(`waits: true`) and the point stands, say in one phrase what is still wrong and leave it open:
+`bun <the skill's folder>/scripts/reply.ts <thread id> '<phrase>' --open`. One nobody has answered you leave alone.
 
 ## 3. Approve or not
 
@@ -42,7 +43,7 @@ Approve, unless one of these is true:
 - it is a draft.
 
 Open comments of other people or bots never hold the approval back. When threads are open that the user
-did not open, or a reviewer asked for changes, approve and say in the body of the review:
+did not open, or `asked_for_changes` names somebody else, approve and say in the body of the review:
 `Please fix the open comments before merging`.
 
 Without an approval the review is a `COMMENT`, never `REQUEST_CHANGES`. With nothing to post and no approval to
@@ -50,9 +51,10 @@ give, post nothing.
 
 ## 4. Post it
 
-Run `pr-state.ts` again just before. Closed or merged meanwhile: post nothing and say so. A new
-`commit`: read what came (`git diff <old> <new>`). When it changes little and touches none of your findings,
-go on with the new commit; otherwise review again, once.
+Run `pr-state.ts` again just before, for minutes have passed. Closed or merged meanwhile: post nothing and say
+so. A new `commit`: read what came (`git diff <old> <new>`). When it changes little and touches none of your
+findings, go on with the new commit; otherwise review again, once. Then decide step 3 by this last look: a
+check may have turned red since the first.
 
 One review, all in one call. Write the file first, in a command of its own:
 
@@ -73,7 +75,8 @@ gh api repos/<owner>/<repo>/pulls/<number>/reviews -X POST --input <file>
 ```
 
 GitHub takes lines of the diff only, and one line outside it refuses the whole review (422). Move such a
-comment to the nearest changed line of the file and begin it with the real place: `On line 87: …`. After
+comment to the nearest changed line of the file and begin it with the real place: `On line 87: …`. When the
+pull request does not change that file at all, the comment goes into `body`, with its path and line. After
 a lost connection look whether the review is there before you post again.
 
 ## 5. Tell the user

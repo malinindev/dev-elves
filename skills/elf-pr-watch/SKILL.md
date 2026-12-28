@@ -17,7 +17,8 @@ Say in one line that you are watching and that it lasts as long as this session.
 bun <this skill's folder>/scripts/pr-state.ts <link> --watch
 ```
 
-Without a link leave it out: it takes the pull request of the current branch. It looks at once and then
+Run it from a checkout of the pull request's repository. Without a link leave it out the first time: it takes
+the pull request of the current branch, and its `url` is the link of every later look and pass. It looks at once and then
 every 20 minutes, without a model, and ends when there is something to do or to say, or after two hours.
 Start it in the background with the longest time limit the tool has, and end your turn: its end wakes
 you. Where nothing wakes you, as in Codex, keep waiting for the command itself.
@@ -38,7 +39,7 @@ A command that failed says why: tell the user and stop.
 **3. In every pass of this watch:**
 
 - The bots are asked for a review again once in the whole watch, in the first pass that pushes. In later ones skip
-  `ask_again.bots`. People are asked in each pass that settled something of theirs.
+  `ask_again.bots`. People are asked in every pass that has any on its list.
 - When it left something for the user to decide, say what and stop watching.
 - Its report to the user is one or two lines: what came in and what became of it.
 

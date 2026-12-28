@@ -27,6 +27,8 @@ describe('an answer', () => {
       ['Fixed in 8456a87', 'commit hash'],
       ['Fixed in https://github.com/o/r/pull/3', 'a link'],
       ['Fixed in #42', 'a link'],
+      ['Fixed in `8456a87`', 'commit hash'],
+      ['Fixed, see `https://github.com/o/r`', 'a link'],
       ['Addressed: the lookup checks for null now', 'a colon'],
       ['Kept, it is on purpose. The page decides that', 'one sentence'],
       ['Kept, it is on purpose; the page decides that', 'one sentence'],
@@ -44,15 +46,22 @@ describe('sending', () => {
   function send(args: string[], status = 0) {
     const bin = scratch();
     const log = join(bin, 'calls');
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ ${status} = 0 ] || echo 'connection lost' >&2\nexit ${status}\n`, { mode: 0o755 });
-    const done = spawnSync('bun', [join(PACK, '.shared', 'reply.ts'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-    return { status: done.status, said: done.stdout + done.stderr, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+    const answered = JSON.stringify({ data: { answer: { comment: { id: 'C1', pullRequest: { url: 'https://github.com/o/r/pull/1' } } } } });
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ ${status} = 0 ] && echo '${answered}' || echo 'connection lost' >&2\nexit ${status}\n`, { mode: 0o755 });
+    const done = spawnSync('bun', [join(PACK, '.shared', 'reply.ts'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: bin } });
+    const settled = join(bin, 'dev-elves', 'o-r-1.json');
+    return { status: done.status, said: done.stdout + done.stderr, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [], settled: existsSync(settled) ? JSON.parse(readFileSync(settled, 'utf8')) : [] };
   }
   test('answers in the thread and resolves it in one call, or leaves it open', () => {
     const settled = send(['T1', 'Fixed, renamed to a.']);
-    expect(settled).toMatchObject({ status: 0, said: 'Sent, resolved: Fixed, renamed to a\n' });
+    expect(settled).toMatchObject({ status: 0, said: 'Sent: Fixed, renamed to a, resolved\n', settled: [] });
     expect(settled.calls).toEqual([expect.stringMatching(/addPullRequestReviewThreadReply.*resolveReviewThread.*id=T1 -f body=Fixed, renamed to a$/)]);
-    expect(send(['T1', 'Needs a decision, two ways fit', '--open']).calls).toEqual([expect.not.stringContaining('resolveReviewThread')]);
+    // An answer that was left open is noted, so that no later look takes the thread for one that waits.
+    expect(send(['T1', 'Needs a decision, two ways fit', '--open'])).toMatchObject({ status: 0, calls: [expect.not.stringContaining('resolveReviewThread')], settled: ['C1'] });
+  });
+  test('a thread that asks for nothing is resolved without a word', () => {
+    expect(send(['T1'])).toMatchObject({ status: 0, said: 'Resolved\n', calls: [expect.not.stringContaining('addPullRequestReviewThreadReply')] });
+    for (const args of [['T1', '--open'], ['https://github.com/o/r/pull/1']]) expect(send(args)).toMatchObject({ status: 2, calls: [] });
   });
   test('a pull request itself gets a comment', () => {
     expect(send(['https://github.com/o/r/pull/1', 'Fixed']).calls).toEqual(['pr comment https://github.com/o/r/pull/1 --body Fixed']);

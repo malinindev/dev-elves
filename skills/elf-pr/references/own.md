@@ -1,6 +1,6 @@
 # The user's own pull request: settle what waits
 
-When nothing waits (no open thread, no note, no red check, no conflict) go straight to step 5.
+Unless `status` is `work`, or the user has decided about a thread that was left open, go straight to step 5.
 
 ## 1. A place to work
 
@@ -12,18 +12,24 @@ You need the pull request's `branch` at its `commit`. Take the first that fits:
    beside the checkout, never in `/tmp`. Install the dependencies with a frozen lockfile.
    Push from it with `git push origin HEAD:<branch>` and remove it at the end.
 
+With a `fork`, the branch lives there: `gh pr checkout <link>` in that place sets the remote up, and you push to
+it, never to `origin`.
+
 Changes in the checkout that are not yours are never committed, stashed or thrown away. The repository's own
 rules hold: its `AGENTS.md` and `CLAUDE.md`, and the documents they name for the files you touch.
 
 ## 2. Settle it
 
 **Comments.** Judge and answer each by `references/comments.md`; `<reply.ts>` is `scripts/reply.ts` of this
-skill. Read it now.
+skill. Read it now. In a thread where the user had the last word, do what they ask there; what they answered to
+a reviewer themselves stays open, for that reviewer.
 
 **A red check.** Read its log (`gh run view <run> --log-failed`), then see whether the same check fails on
 the base branch (`gh run list --branch <base> --workflow <file>`). It does: it is not this change's, leave it.
 It does not: this change broke it, fix the cause and never weaken the check. When the log points to
 chance, such as a timeout or a lost runner, run it again once with `gh run rerun <run> --failed`.
+
+**Behind the base branch**, when `why` says so: `gh pr update-branch <link>`.
 
 **A conflict.** Merge the base branch into the branch (`git fetch origin <base>`, `git merge origin/<base>`),
 keeping what both sides do. In a stack (`stands_on`, or open pull requests on top of this one) move the
@@ -41,14 +47,16 @@ force; no `--no-verify` or another way around a hook. After a rebase of a stack,
 When other open pull requests stand on this branch, move them onto the new commit (`gh stack sync`, or
 `git rebase --update-refs`) and push them too, with `--force-with-lease`.
 
-Then answer the comments.
+Then answer the comments. A note you have dealt with, answered or not, you note as settled at once (step 6),
+so that a pass that is cut off is not made twice.
 
 ## 4. Ask for a review again
 
-Only when you pushed, and once in a pass, with the lists from the first look:
+Once in a pass, with the lists from the first look:
 
-- each of `ask_again.people`: `gh pr edit <link> --add-reviewer <login>`;
-- each command of `ask_again.bots`, as it stands.
+- each of `ask_again.people`, whether you fixed their points or refused them:
+  `gh pr edit <link> --add-reviewer <login>`;
+- each command of `ask_again.bots`, as it stands, only when you pushed.
 
 Who has approved is on neither list, so leave them alone.
 
@@ -66,8 +74,9 @@ request only, so look there before you call it green.
 
 ## 6. Close the pass
 
-Note as settled what you are done with and GitHub has no mark for: every note you dealt with, and the
-red checks and the conflict you left as they are, each by its `id` (`conflict` is one itself):
+Note as settled what you are done with and GitHub has no mark for: every note, the red checks and the
+conflict you left as they are (`conflict` is an id itself), and in a thread you leave open without an answer of
+yours the id of its last comment. An answer sent with `--open` notes itself.
 
 ```bash
 bun <the skill's folder>/scripts/pr-state.ts <link> --settled '<id>' '<id>'

@@ -88,7 +88,10 @@ async function watch(journal: Journal) {
       const got = gh('pr', 'view', pr.url, '--json', 'headRefOid,mergeable,statusCheckRollup');
       return got.ok ? (JSON.parse(got.out) as View) : null;
     });
-    found = prs.map(pr => said(pr.url));
+    found = prs.map(pr => {
+      const got = said(pr.url);
+      return typeof got === 'string' ? null : got;
+    });
     me ||= gh('api', 'user', '--jq', '.login').out.trim();
     // Every question of the hour would fail the same way.
     if (views.some(view => !view) || !me) signIn = expiredLogin();

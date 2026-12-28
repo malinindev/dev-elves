@@ -63,7 +63,8 @@ plain words, and put no history of versions, no runs and no times there.
   `/elf-pr` when something waits, look again in 20 minutes.
 - How a comment is judged and answered is written once, in `workflows/.shared/comments.md`, for
   `/elf-pr` and the author's step `fix-delivery` alike; `reply.ts` beside it refuses a long answer. What GitHub shows of
-  a pull request is read in one place too, `pull-request-view.ts`.
+  a pull request is read in one place too, `pull-request-view.ts`. What a pass is done with and GitHub has no
+  mark for goes into `settled.ts`, or the watch would take it up again for ever.
 - A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing
   checks. A change that adds a model call or a loop says what it costs.
 

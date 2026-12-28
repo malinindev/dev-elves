@@ -8,7 +8,7 @@ import { PACK, scratch, writeJson } from './helpers.ts';
 
 const SCRIPT = resolve(PACK, '..', 'skills', 'elf-pr', 'scripts', 'pr-state.ts');
 const LINK = 'https://github.com/o/r/pull/7';
-type State = { status: string; why: string[]; threads: { id: string; waits: boolean }[]; notes: { id: string; body: string }[]; red: { id: string }[]; conflict: string; ask_again?: { people: string[]; bots: string[] } };
+type State = { status: string; why: string[]; fork: string; asked_for_changes: string[]; threads: { id: string; waits: boolean }[]; notes: { id: string; body: string }[]; red: { id: string; settled: boolean }[]; conflict: string; ask_again?: { people: string[]; bots: string[] } };
 
 let at = 0;
 const by = (login: string, id: string, body: string, more: object = {}) => ({ id, author: { login, __typename: /bot|codex|cursor/.test(login) ? 'Bot' : 'User' }, createdAt: new Date(Date.UTC(2026, 0, 1, 0, at++)).toISOString(), body, url: `https://c/${id}`, ...more });
@@ -16,12 +16,13 @@ const thread = (id: string, ...comments: object[]) => ({ id, isResolved: false, 
 const check = (name: string, conclusion: string, status = 'COMPLETED') => ({ __typename: 'CheckRun', name, status, conclusion, detailsUrl: `https://ci/${name}` });
 
 /** A pull request of the user `me`, approved, green and mergeable but for what `view` and `said` change. */
-function pull(view: object = {}, said: { threads?: object[]; reviews?: object[]; comments?: object[]; below?: number } = {}) {
+function pull(view: object = {}, said: { threads?: object[]; reviews?: object[]; comments?: object[]; below?: number; base?: string } = {}) {
   const root = scratch();
   const [bin, file, dir] = [join(root, 'bin'), join(root, 'github.json'), join(root, 'checkout')];
   const put = (change: object = {}, talk: typeof said = said) => writeJson(file, {
-    view: { url: LINK, number: 7, title: 'T', state: 'OPEN', isDraft: false, author: { login: 'me' }, headRefName: 'f', headRefOid: 'abcdef1234567', baseRefName: 'main', isCrossRepository: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', statusCheckRollup: [check('test', 'SUCCESS')], autoMergeRequest: null, additions: 3, deletions: 2, changedFiles: 1, ...view, ...change },
-    talk: { reviewThreads: { nodes: talk.threads ?? [] }, reviews: { nodes: talk.reviews ?? [] }, comments: { nodes: talk.comments ?? [] }, reviewRequests: { nodes: [] }, baseRef: { associatedPullRequests: { nodes: talk.below ? [{ number: talk.below }] : [] } } },
+    view: { url: LINK, number: 7, title: 'T', state: 'OPEN', isDraft: false, author: { login: 'me' }, updatedAt: '2026-01-01T00:00:00Z', headRefName: 'f', headRefOid: 'abcdef1234567', baseRefName: 'main', isCrossRepository: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', statusCheckRollup: [check('test', 'SUCCESS')], autoMergeRequest: null, additions: 3, deletions: 2, changedFiles: 1, ...view, ...change },
+    talk: { reviewThreads: talk.threads ?? [], reviews: talk.reviews ?? [], comments: talk.comments ?? [] },
+    rest: { reviewRequests: { nodes: [] }, baseRefName: talk.base ?? 'feature/below', baseRef: { associatedPullRequests: { nodes: talk.below ? [{ number: talk.below }] : [] } } },
   });
   put();
   mkdirSync(bin);
@@ -37,7 +38,14 @@ if (existsSync('${file}.down')) { console.error('no route to host'); process.exi
 const looks = existsSync('${file}.looks') ? readFileSync('${file}.looks', 'utf8').length : 0;
 const later = existsSync('${file}.later') ? JSON.parse(readFileSync('${file}.later', 'utf8')) : undefined;
 if (args[0] === 'pr') { appendFileSync('${file}.looks', '.'); console.log(args.includes('.url') ? '${LINK}' : JSON.stringify(later && looks >= later.at ? { ...github.view, ...later.view } : github.view)); }
-else if (args[1] === 'graphql') console.log(JSON.stringify({ data: { repository: { pullRequest: github.talk } } }));
+else if (args[1] === 'graphql') {
+  // Two to a page, as \`--paginate --slurp\` gives them; a name that is a number has to stay a text.
+  if (!args.includes('--paginate') || !args.includes('--slurp') || args[args.indexOf('repo=r') - 1] !== '-f') process.exit(1);
+  const part = Object.keys(github.talk).find(name => args.find(arg => arg.startsWith('query=')).includes(name + '(first: 100'));
+  const all = github.talk[part];
+  const pages = Array.from({ length: Math.max(1, Math.ceil(all.length / 2)) }, (_, i) => all.slice(2 * i, 2 * i + 2));
+  console.log(JSON.stringify(pages.map(nodes => ({ data: { repository: { defaultBranchRef: { name: 'main' }, pullRequest: { ...github.rest, [part]: { nodes } } } } }))));
+}
 else console.log('me');
 `, { mode: 0o755 });
   const run = (...args: string[]) => spawnSync('bun', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: join(root, 'state'), EW_POLL_MS: '1', EW_WAIT_MS: '400' } });
@@ -70,11 +78,15 @@ describe('what it needs', () => {
   test('a pass, for what waits in threads, outside them, in CI and with the base branch', () => {
     const { status, why } = pull({ mergeable: 'CONFLICTING', statusCheckRollup: [check('lint', 'FAILURE'), check('test', '', 'IN_PROGRESS')] }, { threads: [thread('T1', by('ann', '1', 'Why?'))], comments: [by('ann', '2', 'And this?')] }).state();
     expect(status).toBe('work');
-    expect(why).toEqual(['1 open threads wait for an answer', '1 comments outside threads are not dealt with', 'lint is red', 'it conflicts with main']);
+    expect(why).toEqual(['open threads that wait: 1', 'comments outside threads that wait: 1', 'lint is red', 'it conflicts with main']);
+    expect(statusOf({ mergeStateStatus: 'BEHIND' })).toEqual(['work', expect.stringContaining('it is behind main')]);
   });
   test('others to act, while checks run or nobody has approved', () => {
     expect(statusOf({ statusCheckRollup: [check('test', '', 'IN_PROGRESS')] })).toEqual(['wait', 'checks still run: test']);
-    expect(statusOf({ reviewDecision: 'REVIEW_REQUIRED' })).toEqual(['wait', 'nobody has approved it yet']);
+    expect(statusOf({ statusCheckRollup: [], updatedAt: new Date().toISOString(), mergeStateStatus: 'BLOCKED' })).toEqual(['wait', expect.stringContaining('no check has started yet')]);
+    expect(statusOf({ statusCheckRollup: [] })).toEqual(['ready', '']);
+    for (const unknown of [{ mergeable: 'UNKNOWN' }, { mergeStateStatus: 'UNKNOWN' }]) expect(statusOf(unknown)).toEqual(['wait', expect.stringContaining('does not say yet')]);
+    expect(statusOf({ reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BEHIND' })).toEqual(['wait', 'nobody has approved it yet']);
     expect(statusOf({ reviewDecision: 'CHANGES_REQUESTED' })).toEqual(['wait', expect.stringContaining('has not looked again')]);
   });
   test('its author, when it is a draft or a rule holds it', () => {
@@ -86,27 +98,39 @@ describe('what it needs', () => {
     expect(statusOf({ reviewDecision: '' }, { below: 6 })).toEqual(['wait', 'nobody has approved it yet']);
     expect(statusOf({ reviewDecision: '' }, { below: 6, reviews: [approval, by('ann', '2', '', { state: 'COMMENTED' })] })).toEqual(['ready', 'it stands on #6, which goes first']);
     expect(statusOf({ reviewDecision: '' }, { below: 6, reviews: [approval, by('ann', '2', '', { state: 'DISMISSED' })] })[0]).toBe('wait');
+    // A release from a branch that stays makes no stack of what goes into it.
+    for (const base of ['main', 'develop', 'release/2.0']) expect(statusOf({ reviewDecision: '' }, { below: 6, base })).toEqual(['ready', '']);
   });
 });
 
 describe('what waits', () => {
-  test('a thread whose last word is not the user’s, or that they began themselves', () => {
-    const { threads } = pull({}, { threads: [thread('theirs', by('ann', '1', 'Why?')), thread('answered', by('ann', '2', 'Why?'), by('me', '3', 'Needs a decision')), thread('again', by('ann', '4', 'Why?'), by('me', '5', 'Kept'), by('ann', '6', 'No')), thread('own', by('me', '7', 'Drop this log'))] }).state();
-    expect(threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['answered', false], ['again', true], ['own', true]]);
+  const threads = [thread('theirs', by('ann', '1', 'Why?')), thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision')), thread('told', by('ann', '4', 'Which?'), by('me', '5', 'Take the second')), thread('own', by('me', '6', 'Drop this log'))];
+  test('every open thread but one that was left open for a decision, until somebody writes in it', () => {
+    const p = pull({}, { threads });
+    p.run(LINK, '--settled', '3');
+    expect(p.state().threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['open', false], ['told', true], ['own', true]]);
+    p.put({}, { threads: [thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision'))] });
+    expect(p.state()).toMatchObject({ status: 'blocked', why: ['threads left open for a decision: 1'] });
+    p.put({}, { threads: [thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision'), by('ann', '7', 'The first'))] });
+    expect(p.state()).toMatchObject({ status: 'work', why: ['open threads that wait: 1'] });
+  });
+  test('in somebody else’s pull request, the threads whose last word is not the user’s', () => {
+    expect(pull({ author: { login: 'ann' } }, { threads }).state().threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['open', false], ['told', false], ['own', false]]);
   });
   test('of the comments outside threads those of people and review bots that ask for something', () => {
     const { notes } = pull({}, {
-      reviews: [by('ann', 'r1', 'Rename it, then fine', { state: 'APPROVED' }), by('codex', 'r2', 'A summary', { state: 'COMMENTED', comments: { totalCount: 2 } }), by('chatgpt-codex-connector', 'r3', '### Two suggestions', { state: 'COMMENTED', comments: { totalCount: 2 } }), by('chatgpt-codex-connector', 'r4', '<!-- mark -->A bug outside the diff', { state: 'COMMENTED', comments: { totalCount: 0 } })],
+      reviews: [by('ann', 'r1', 'Rename it, then fine', { state: 'APPROVED' }), by('codex', 'r2', 'A summary', { state: 'COMMENTED', comments: { totalCount: 2 } }), by('chatgpt-codex-connector', 'r3', '### 💡 Codex Review\n\nHere are some automated review suggestions', { state: 'COMMENTED', comments: { totalCount: 2 } }), by('chatgpt-codex-connector', 'r5', '### 💡 Codex Review\n\nA leak in b.ts, outside the diff', { state: 'COMMENTED', comments: { totalCount: 1 } }), by('chatgpt-codex-connector', 'r4', '<!-- mark -->A bug outside the diff', { state: 'COMMENTED', comments: { totalCount: 0 } })],
       comments: [by('deploy-bot', 'c1', 'Preview ready'), by('chatgpt-codex-connector', 'c2', "Codex Review: Didn't find any major issues."), by('me', 'c3', '@codex review'), by('ann', 'c4', 'One more thing')],
     }).state();
-    expect(notes.map(n => [n.id, n.body])).toEqual([['r1', 'Rename it, then fine'], ['r4', 'A bug outside the diff'], ['c4', 'One more thing']]);
+    expect(notes.map(n => n.id)).toEqual(['r1', 'r5', 'r4', 'c4']);
+    expect(notes[2]?.body).toBe('A bug outside the diff');
   });
   test('nothing a pass has settled; a check and a conflict come back with a new commit', () => {
     const red = { mergeable: 'CONFLICTING', statusCheckRollup: [check('lint (a, 1/2)', 'FAILURE')] };
     const p = pull(red, { comments: [by('ann', 'c1', 'Why?')] });
     const { notes, red: [lint], conflict } = p.state();
     p.run(LINK, '--settled', String(notes[0]?.id), String(lint?.id));
-    expect(p.state()).toMatchObject({ status: 'work', why: ['it conflicts with main'], notes: [] });
+    expect(p.state()).toMatchObject({ status: 'work', why: ['it conflicts with main'], notes: [], red: [{ settled: true }] });
     p.run(LINK, '--settled', conflict);
     expect(p.state()).toMatchObject({ status: 'blocked', why: ['it conflicts with main, and a pass left it so'] });
     p.put({ mergeable: 'MERGEABLE' });
@@ -123,6 +147,7 @@ describe('who is asked for a review again', () => {
   };
   test('whose words wait and who asked for changes; not who approved, nor who has nothing open', () => {
     expect(pull({}, talk).state().ask_again).toEqual({ people: ['ann', 'eve'], bots: ["GH_REPO=o/r gh pr comment 7 --body 'bugbot run'"] });
+    expect(pull({ author: { login: 'ann' }, isCrossRepository: true, headRepository: { nameWithOwner: 'ann/r' } }, talk).state()).toMatchObject({ asked_for_changes: ['eve'], fork: 'ann/r' });
     expect(pull({ author: { login: 'ann' } }, talk).state().ask_again).toBeUndefined();
   });
   test('a bot is asked the way the project’s settings say', () => {

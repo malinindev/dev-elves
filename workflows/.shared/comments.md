@@ -45,7 +45,9 @@ breaks these rules; then make it shorter, and never send it another way.
 ```bash
 bun <reply.ts> <thread id> '<answer>'            # answer and resolve
 bun <reply.ts> <thread id> '<answer>' --open     # only a person can decide: leave it open
+bun <reply.ts> <thread id>                       # it asks for nothing: resolve it without a word
 bun <reply.ts> <pull request link> '<answer>'    # a comment that is in no thread
 ```
 
-Answer once the push with the fix has gone through. What asks for nothing gets no answer.
+Answer once the push with the fix has gone through. A comment in no thread that asks for nothing gets no
+answer.

@@ -41,30 +41,44 @@ export function checksOf(rollup: Check[]): { name: string; over: boolean; red: b
   });
 }
 
-const QUERY = `query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
-  reviewThreads(last: 100) { nodes { id isResolved path line comments(first: 50) { nodes { id author { login __typename } createdAt body url commit { oid } } } } }
-  reviews(last: 50) { nodes { id state author { login __typename } createdAt body url commit { oid } comments { totalCount } } }
-  comments(last: 50) { nodes { id author { login __typename } createdAt body url } }
-  reviewRequests(last: 50) { nodes { requestedReviewer { ... on Bot { login } ... on User { login } } } }
-  baseRef { associatedPullRequests(states: OPEN, first: 1) { nodes { number } } } } } }`;
+const AUTHOR = 'author { login __typename }';
+/** Each read page by page: every answer in a thread is a review of its own, so there are many. */
+const PARTS = {
+  reviewThreads: `isResolved id path line comments(last: 100) { nodes { id ${AUTHOR} createdAt body url commit { oid } } }`,
+  reviews: `id state ${AUTHOR} createdAt body url commit { oid } comments { totalCount }`,
+  comments: `id ${AUTHOR} createdAt body url`,
+};
+const REST = 'reviewRequests(last: 50) { nodes { requestedReviewer { ... on Bot { login } ... on User { login } } } } baseRefName baseRef { associatedPullRequests(states: OPEN, first: 1) { nodes { number } } }';
+const queryOf = (part: keyof typeof PARTS) => `query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } pullRequest(number: $number) { ${part === 'comments' ? REST : ''}
+  ${part}(first: 100, after: $endCursor) { nodes { ${PARTS[part]} } pageInfo { hasNextPage endCursor } } } } }`;
 type Raw = { id: string; author: { login: string; __typename: string } | null; createdAt: string; body: string; url: string; commit?: { oid: string } | null; state?: string; comments?: { totalCount: number } };
+type RawThread = { id: string; isResolved: boolean; path: string; line: number | null; comments: { nodes: Raw[] } };
+type Page = { data: { repository: { defaultBranchRef?: { name: string } | null; pullRequest: {
+  reviewThreads?: { nodes: RawThread[] }; reviews?: { nodes: Raw[] }; comments?: { nodes: Raw[] }; reviewRequests?: { nodes: { requestedReviewer: { login?: string } | null }[] };
+  baseRefName?: string; baseRef?: { associatedPullRequests: { nodes: { number: number }[] } } | null;
+} } } };
 const note = (raw: Raw): Note => ({ id: raw.id, author: raw.author?.login ?? 'ghost', human: raw.author?.__typename === 'User', at: Date.parse(raw.createdAt), body: raw.body, url: raw.url, commit: raw.commit?.oid, state: raw.state, inline: raw.comments?.totalCount });
 
-/** What was said about the pull request at this address, or null when GitHub does not answer. */
-export function said(url: string): Said | null {
+/** A branch that outlives its pull requests: an open one from it, such as a release, makes no stack. */
+const LONG_LIVED = /^(?:main|master|trunk|dev|develop|development|next|stag(?:e|ing)|prod|production|release(?:[/-].*)?)$/;
+
+/** What was said about the pull request at this address, or why GitHub does not tell. */
+export function said(url: string): Said | string {
   const [, owner, repo, number] = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url) ?? [];
-  const asked = gh('api', 'graphql', '-f', `query=${QUERY}`, '-F', `owner=${owner}`, '-F', `repo=${repo}`, '-F', `number=${number}`);
-  if (!asked.ok) return null;
-  const found = JSON.parse(asked.out).data.repository.pullRequest as {
-    reviewThreads: { nodes: { id: string; isResolved: boolean; path: string; line: number | null; comments: { nodes: Raw[] } }[] };
-    reviews: { nodes: Raw[] }; comments: { nodes: Raw[] }; reviewRequests: { nodes: { requestedReviewer: { login?: string } | null }[] };
-    baseRef?: { associatedPullRequests: { nodes: { number: number }[] } } | null;
-  };
+  const pages: Record<string, Page[]> = {};
+  for (const part of ['reviewThreads', 'reviews', 'comments'] as const) {
+    const asked = gh('api', 'graphql', '--paginate', '--slurp', '-f', `query=${queryOf(part)}`, '-f', `owner=${owner}`, '-f', `repo=${repo}`, '-F', `number=${number}`);
+    if (!asked.ok) return asked.error || 'GitHub did not give the comments of the pull request.';
+    pages[part] = JSON.parse(asked.out) as Page[];
+  }
+  const found = (part: string) => (pages[part] ?? []).map(page => page.data.repository.pullRequest);
+  const first = pages.comments?.[0]?.data.repository;
+  const base = first?.pullRequest.baseRefName ?? '';
   return {
-    threads: found.reviewThreads.nodes.filter(t => !t.isResolved).map(t => ({ id: t.id, path: t.path, line: t.line, comments: t.comments.nodes.map(note) })),
-    notes: [...found.reviews.nodes, ...found.comments.nodes].map(note),
-    requested: found.reviewRequests.nodes.map(n => n.requestedReviewer?.login ?? '').filter(Boolean),
-    below: found.baseRef?.associatedPullRequests.nodes[0]?.number ?? null,
+    threads: found('reviewThreads').flatMap(pr => pr.reviewThreads?.nodes ?? []).filter(t => !t.isResolved).map(t => ({ id: t.id, path: t.path, line: t.line, comments: t.comments.nodes.map(note) })),
+    notes: [...found('reviews').flatMap(pr => pr.reviews?.nodes ?? []), ...found('comments').flatMap(pr => pr.comments?.nodes ?? [])].map(note),
+    requested: (first?.pullRequest.reviewRequests?.nodes ?? []).map(n => n.requestedReviewer?.login ?? '').filter(Boolean),
+    below: base === first?.defaultBranchRef?.name || LONG_LIVED.test(base) ? null : (first?.pullRequest.baseRef?.associatedPullRequests.nodes[0]?.number ?? null),
   };
 }
 
@@ -82,7 +96,12 @@ const NOTHING_TO_ANSWER = [
   /^### 🟢 Approval recommended/,
 ];
 const BOT_MARK = /^<!-- (?:codex-review-receipt:v\d+|BUGBOT_REVIEW|ccr-overview-v\d+) -->\s*/;
-const asksNothing = (n: Note) => !n.human && NOTHING_TO_ANSWER.some(text => text.test(n.body.trim().replace(BOT_MARK, '')));
+const bare = (n: Note) => n.body.trim().replace(BOT_MARK, '');
+const asksNothing = (n: Note) => !n.human && NOTHING_TO_ANSWER.some(text => text.test(bare(n)));
+
+const SUMMARY = [/^### 💡 Codex Review\s+Here are some automated review suggestions/, /^Cursor Bugbot has reviewed your changes/];
+/** Whether this is a known bot's covering note over the threads it began, which say it all. */
+export const sumsUpThreads = (n: Note) => !n.human && Boolean(n.inline) && SUMMARY.some(text => text.test(bare(n)));
 
 /** The reviews and comments outside threads that wait for an answer: a person's or a review bot's, not `seen` yet, that ask for something. */
 export const openNotes = (notes: Note[], seen: Set<string>, me: string, bots: Bot[]) =>

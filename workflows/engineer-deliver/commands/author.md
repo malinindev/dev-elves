@@ -65,7 +65,8 @@ agrees. No other hook gets this.
 without it. Return what is not signed in and the command or page that signs in, in `sign_in`: a person
 does it, and you get this step again from where you are.
 
-**Disputes.** When a finding, a comment or a requirement looks wrong to you, do not decide alone:
+**Disputes.** When a finding or a requirement looks wrong to you, do not decide alone (a comment in a pull
+request has rules of its own, in the step that answers them):
 `codex exec --sandbox read-only "<the point, your evidence, the files>" </dev/null`, and
 follow the answer. Without `</dev/null` it waits for input forever.
 
