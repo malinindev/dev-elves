@@ -111,6 +111,22 @@ describe.skipIf(lacks.length > 0)("the tester's browser", () => {
     expect(signIns).toEqual(['ann', 'ann']);
   }, 90_000);
 
+  test('a session kept in IndexedDB, as Firebase keeps it, reaches the tester too', async () => {
+    const { qa } = inRun();
+    const { url } = serve(`<p id="who">nobody</p><script>
+      const opened = indexedDB.open('auth', 1);
+      opened.onupgradeneeded = () => opened.result.createObjectStore('users', { keyPath: 'key' });
+      const users = mode => opened.result.transaction('users', mode).objectStore('users');
+      const show = () => { const got = users('readonly').get('me'); got.onsuccess = () => { if (got.result) who.textContent = 'IndexedDB has ' + got.result.name; }; };
+      opened.onsuccess = show;
+      const signIn = name => { users('readwrite').put({ key: 'me', name }).onsuccess = show; };
+    </script><button onclick="signIn('ann')">Sign in</button>`);
+    const login = "await page.goto('/');\nawait page.getByRole('button', { name: 'Sign in' }).click();\nawait expect(page.getByText('IndexedDB has ann')).toBeVisible();";
+    const tool = await browser(url, qa, { login });
+    await tool('browser_navigate', { url });
+    await tool('browser_wait_for', { text: 'IndexedDB has ann', time: 5 });
+  }, 60_000);
+
   test('an account that cannot sign in is told, without the secrets, and the tester learns no more than that', async () => {
     const { qa } = inRun();
     const { url } = serve();
