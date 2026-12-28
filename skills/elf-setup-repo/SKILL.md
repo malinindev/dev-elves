@@ -30,36 +30,27 @@ Two files hold the setup:
 
 ## 2. Already set up?
 
-The pack was called engineering-workflows before 0.21. When git tracks
-`.archon/packs/malinindev.engineering-workflows.yaml` and there is no settings file under the new
-name, the settings only need the new name: do it as in 5b, with `git mv` in the temporary checkout and
-the new path wherever `.archon/config.yaml` names the old one, and tell the user that runs take no
-settings until it is merged.
-
 When the settings file exists, show its `settings:` and the `worktree:` part of
 `.archon/config.yaml`, then check it against step 3 and offer what is missing or out of date, one
-line each; an existing setting keeps working as it is until the user takes the offer, except a
-key 0.12.0 retired whose replacement is empty, which leaves the run without that check:
+line each; an existing setting keeps working as it is until the user takes the offer:
 
+- `publish_gates`, `approve_plan`, `check_rounds`, `review_rounds`, `plan_review_rounds`,
+  `verify_command`, `integration_command` or `qa_login`: gone since 0.25.0, and Archon starts no run
+  while the file has a key the pack does not know. Remove the line. What `verify_command`,
+  `integration_command` and `qa_login` said belongs in `commit_checks`, `final_checks` and
+  `qa_login_test`, as in step 3.
 - `doc_language` or `title_language` missing: ask for them as in step 4.
-- `verify_command` or `integration_command`: since 0.12.0 they do nothing. Offer `commit_checks`
-  and `final_checks` in their place, as in step 3.
 - `commit_checks` or `final_checks` runs a test suite, or a check over the whole repository that
   the tool could scope to the change: offer the targeted version.
 - `commit_checks` reads only uncommitted files or the last commit: since 0.19.0 it runs once, after
   all the fixes of a review are committed. Offer the version scoped to the branch.
 - A check command whose tool exits 0 on findings (see "Checks fail on what they find"): offer
   the wrapped version.
-- A gate on the push that `publish_gates` does not name, names without `=<check>` (before
-  0.12.8), or whose check `final_checks` does not run over the whole branch (see "Gates on the
-  push"): offer the check in `final_checks` and the entry.
-- `qa_login`: since 0.12.0 it does nothing. Offer `qa_login_test` in its place (see "What blind
-  QA needs").
+- A gate on the push whose check `final_checks` does not run over the whole branch (see "Gates on
+  the push"): offer it there.
 - A web UI whose QA settings lack `qa_login_test`, `qa_fixtures` or `qa_seed_command` though the
   project's e2e suite has accounts, files or seed data: offer them (see "What blind QA needs").
 - `review_bots` missing: find the bots as in step 3 and offer the line.
-- `approve_plan` (since 0.10.0), `check_rounds` (since 0.13.0), `review_rounds` and
-  `plan_review_rounds` (since 0.18.0) do nothing; remove the line.
 - Tasks that need an MCP server or a sign-in nothing checks (see `required_mcp` and `start_checks`
   in step 3): offer the lines.
 
@@ -126,16 +117,7 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   `.claude/settings.json`, `.claude/settings.local.json` and `.codex/hooks.json`. A gate the run
   first meets at the push refuses it after hours of work, so put each gate's check into
   `final_checks`, scoped to the whole branch as the gate scopes it (wrapped as above when its tool
-  exits 0 on findings), and also into `commit_checks` when it is quick. Name every hook in `publish_gates`,
-  comma-separated, each as `<id>=<words of the final_checks command that runs its check>`, such as
-  `claude-pretooluse:1a2b3c4d=pnpm check-rules`, or `<id>=none` for one whose script turned out to
-  stop nothing. A gate whose check the owner put into `advisory_checks` names its words there. The ids: `git-pre-commit`, `git-pre-push`, and for each hook
-  command of Claude Code or Codex `claude-pretooluse:<id>` or `codex-pretooluse:<id>`, where the
-  id is the first 8 characters of the SHA-256 of the command string as the JSON holds it
-  (`printf %s "$command" | sha256sum | cut -c1-8`, with `command` read by `jq -r`); for a hook with
-  no command (an HTTP or prompt hook), of the hook's object compacted by `jq -c`. The check
-  of the machine names a hook this list does not have, or has with words
-  neither `final_checks` nor `advisory_checks` holds, and gives its id.
+  exits 0 on findings), and also into `commit_checks` when it is quick.
   Tell the user every hook you found and what its script checks.
 - How blind QA starts the app, only for a project with a web UI. A command listens on `$PORT`:
   pass the port the way that server takes it (`--port $PORT`, `-p $PORT`, or nothing when it
@@ -296,8 +278,7 @@ archon workflow wait <runId> --json --timeout 3600
 ```
 
 It works in a checkout of its own and calls no model but for `required_mcp`. In about 10 minutes it
-goes through the tools and logins, lint and types on the base branch, the gates on the push, and
-blind QA: the apps start, the test users sign in, a page takes a file and is recorded. When it fails,
+goes through the tools and logins, lint and types on the base branch, and blind QA: the apps start, the test users sign in, a page takes a file and is recorded. When it fails,
 its message lists what to fix (`archon workflow get <runId> --json`): fix what is in the settings,
 tell the user what is theirs (a login, a variable), and run it again.
 

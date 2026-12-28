@@ -1,4 +1,4 @@
-// Time, tokens and cost of every step of this run, from Archon's run log: one row per step (a step
+// Time, tokens and cost of every step of this run, as Archon counted them: one row per step (a step
 // that ran in a loop sums its runs, failed ones too), written to timing.md, added to the report and
 // posted on the bottom pull request when the run has them. Loop groups are left out: their steps
 // are counted. Tokens are what the agents' providers report: input (cache reads included) and
@@ -9,57 +9,39 @@
 // completion hook) take seconds and are not in it.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { emit, runId } from 'archon:script';
 import { EARLIER_RUNS } from '../earlier-run.ts';
 
-type Spend = { source: string; value?: number; reason?: string };
-type Tokens = { source: string; value?: { input?: number; output?: number; cacheRead?: number } };
-type Entry = {
-  type?: string;
-  ts?: string;
-  duration_ms?: number | null;
-  execution?: { path?: string; node?: { kind?: string }; attempt?: { startedAt?: string }; spend?: { costUsd?: Spend; tokens?: Tokens } };
+type Spend<T> = { source: string; value?: T; reason?: string };
+type StepEvent = {
+  event_type: string;
+  step_name: string;
+  data: { node: { kind: string }; timing?: { durationMs?: number }; spend?: { costUsd?: Spend<number>; tokens?: Spend<{ input?: number; output?: number; cacheRead?: number }> } };
 };
 type Row = { step: string; runs: number; failed: number; ms: number; cost: number; priced: boolean; unpriced: boolean; tokens: number; cached: number };
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-// A run's artifacts are `<workspace>/artifacts/runs/<run>`; its log is `<workspace>/logs/<run>.jsonl`.
-const logOf = (run: string) => join(dirname(dirname(dirname(artifacts))), 'logs', `${run}.jsonl`);
 
-export function timingRows(text: string): Row[] {
+/** A row per step of a run; null when Archon does not have it. Its summary of a step in a loop has the last round alone, so the events are summed. */
+function timingRows(run: string): Row[] | null {
+  const got = spawnSync('archon', ['workflow', 'get', run, '--verbose', '--json', '--events'], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 });
+  if (got.status !== 0) return null;
   const rows = new Map<string, Row>();
-  for (const line of text.split('\n')) {
-    if (!line.includes('"node_complete"') && !line.includes('"node_error"')) continue;
-    let entry: Entry;
-    try {
-      entry = JSON.parse(line) as Entry;
-    } catch {
-      // A line cut short by a crash costs its step's row, not the table.
-      continue;
-    }
-    const execution = entry.execution;
-    if ((entry.type !== 'node_complete' && entry.type !== 'node_error') || !execution?.path || execution.node?.kind === 'loop_group') continue;
-    const row = rows.get(execution.path) ?? { step: execution.path, runs: 0, failed: 0, ms: 0, cost: 0, priced: false, unpriced: false, tokens: 0, cached: 0 };
+  for (const { event_type, step_name: step, data } of (JSON.parse(got.stdout) as { events: StepEvent[] }).events) {
+    if (!['node_completed', 'node_failed'].includes(event_type) || data.node.kind === 'loop_group') continue;
+    const row = rows.get(step) ?? { step, runs: 0, failed: 0, ms: 0, cost: 0, priced: false, unpriced: false, tokens: 0, cached: 0 };
+    const { costUsd: cost, tokens } = data.spend ?? {};
     row.runs += 1;
-    // A failed step's event has no duration: it is the time from its attempt's start.
-    const started = Date.parse(execution.attempt?.startedAt ?? '');
-    const ended = Date.parse(entry.ts ?? '');
-    row.ms += entry.duration_ms ?? (Number.isFinite(started) && Number.isFinite(ended) ? Math.max(ended - started, 0) : 0);
-    if (entry.type === 'node_error') row.failed += 1;
-    const cost = execution.spend?.costUsd;
-    if (cost?.source === 'provider' && typeof cost.value === 'number') {
+    row.ms += data.timing?.durationMs ?? 0;
+    if (event_type === 'node_failed') row.failed += 1;
+    if (cost?.value !== undefined) {
       row.cost += cost.value;
       row.priced = true;
-    } else if (cost?.reason !== 'not_applicable') {
-      row.unpriced = true;
-    }
-    const tokens = execution.spend?.tokens;
-    if (tokens?.source === 'provider' && tokens.value) {
-      row.tokens += (tokens.value.input ?? 0) + (tokens.value.output ?? 0);
-      row.cached += tokens.value.cacheRead ?? 0;
-    }
-    rows.set(execution.path, row);
+    } else if (cost?.reason !== 'not_applicable') row.unpriced = true;
+    row.tokens += (tokens?.value?.input ?? 0) + (tokens?.value?.output ?? 0);
+    row.cached += tokens?.value?.cacheRead ?? 0;
+    rows.set(step, row);
   }
   return [...rows.values()];
 }
@@ -79,9 +61,9 @@ const sum = (rows: Row[]) =>
   );
 
 /** The run's total in one line, for its summary. */
-export const timingTotal = (rows: Row[]) => `${minutes(sum(rows).ms)} over ${rows.reduce((n, r) => n + r.runs, 0)} steps, ${tokens(sum(rows))} tokens, ${price(sum(rows))}`;
+const timingTotal = (rows: Row[]) => `${minutes(sum(rows).ms)} over ${rows.reduce((n, r) => n + r.runs, 0)} steps, ${tokens(sum(rows))} tokens, ${price(sum(rows))}`;
 
-export function timingTable(rows: Row[]): string {
+function timingTable(rows: Row[]): string {
   const total = sum(rows);
   const lines = rows.map(r => `| ${r.step} | ${r.runs}${r.failed ? ` (${r.failed} failed)` : ''} | ${minutes(r.ms)} | ${tokens(r)} | ${price(r)} |`);
   return [
@@ -98,13 +80,16 @@ export function timingTable(rows: Row[]): string {
 }
 
 /** What the runs this one goes on from took, a line each; '' when it began by itself. */
-export function earlierTotals(runs: { id: string; log: string }[]): string {
-  const lines = runs.map(({ id, log }) => `- ${id}: ${log ? timingTotal(timingRows(log)) : "Archon's log of it is gone"}`);
+function earlierTotals(runs: string[]): string {
+  const lines = runs.map(id => {
+    const rows = timingRows(id);
+    return `- ${id}: ${rows ? timingTotal(rows) : 'Archon no longer has it'}`;
+  });
   return lines.length ? ['### Before this run', '', 'It goes on from the work of these runs, which the table above leaves out:', '', ...lines, ''].join('\n') : '';
 }
 
 /** The rounds of each revmux loop, a retried one counted twice, with their time and tokens; no table without any. */
-export function reviewsTable(tasks: string): string {
+function reviewsTable(tasks: string): string {
   const folders = (dir: string) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort() : []);
   const lines = folders(tasks).flatMap(task => {
     const rounds = folders(join(tasks, task)).map(round => join(tasks, task, round, 'manifest.json')).filter(existsSync).flatMap(file => {
@@ -122,21 +107,17 @@ export function reviewsTable(tasks: string): string {
   return ['### Review rounds (revmux)', '', '| Review | Rounds | Time | Tokens |', '| --- | --- | --- | --- |', ...lines, '', 'The time is part of the steps above; the tokens are not: revmux reports them itself, without a cost.', ''].join('\n');
 }
 
-if (import.meta.main) {
-  const log = logOf(runId());
-  const rows = existsSync(log) ? timingRows(readFileSync(log, 'utf8')) : null;
-  const from = join(artifacts, EARLIER_RUNS);
-  const earlier = existsSync(from) ? (JSON.parse(readFileSync(from, 'utf8')) as string[]) : [];
-  const before = earlierTotals(earlier.map(id => ({ id, log: existsSync(logOf(id)) ? readFileSync(logOf(id), 'utf8') : '' })));
-  const table = [rows ? timingTable(rows) : `## Time, tokens and cost by step\n\nArchon's run log was not found at ${log}.\n`, before, reviewsTable(join(artifacts, 'revmux', 'tasks'))].filter(Boolean).join('\n');
-  writeFileSync(join(artifacts, 'timing.md'), table);
-  if (existsSync(join(artifacts, 'report.md'))) appendFileSync(join(artifacts, 'report.md'), `\n${table}`);
-  const prs = join(artifacts, 'ship', 'prs.json');
-  const bottom = existsSync(prs) ? (JSON.parse(readFileSync(prs, 'utf8')) as { url: string }[])[0]?.url : undefined;
-  // One retry, then a note: the table stays in timing.md and the report either way.
-  const post = () => spawnSync('gh', ['pr', 'comment', bottom ?? '', '--body-file', join(artifacts, 'timing.md')], { encoding: 'utf8' });
-  let posted = bottom ? post() : null;
-  if (posted && posted.status !== 0) posted = post();
-  if (posted && posted.status !== 0) console.error(`The time table could not be posted on ${bottom}: ${posted.stderr.trim()}`);
-  emit({ total: rows ? timingTotal(rows) : '', file: join(artifacts, 'timing.md') });
-}
+const rows = timingRows(runId());
+const from = join(artifacts, EARLIER_RUNS);
+const before = earlierTotals(existsSync(from) ? (JSON.parse(readFileSync(from, 'utf8')) as string[]) : []);
+const table = [rows ? timingTable(rows) : '## Time, tokens and cost by step\n\nArchon did not give the steps of this run.\n', before, reviewsTable(join(artifacts, 'revmux', 'tasks'))].filter(Boolean).join('\n');
+writeFileSync(join(artifacts, 'timing.md'), table);
+if (existsSync(join(artifacts, 'report.md'))) appendFileSync(join(artifacts, 'report.md'), `\n${table}`);
+const prs = join(artifacts, 'ship', 'prs.json');
+const bottom = existsSync(prs) ? (JSON.parse(readFileSync(prs, 'utf8')) as { url: string }[])[0]?.url : undefined;
+// One retry, then a note: the table stays in timing.md and the report either way.
+const post = () => spawnSync('gh', ['pr', 'comment', bottom ?? '', '--body-file', join(artifacts, 'timing.md')], { encoding: 'utf8' });
+let posted = bottom ? post() : null;
+if (posted && posted.status !== 0) posted = post();
+if (posted && posted.status !== 0) console.error(`The time table could not be posted on ${bottom}: ${posted.stderr.trim()}`);
+emit({ total: rows ? timingTotal(rows) : '', file: join(artifacts, 'timing.md') });

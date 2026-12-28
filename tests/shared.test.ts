@@ -165,76 +165,61 @@ describe('completion events read the stage result, not a step of the same name',
   });
 });
 
-describe('approval message', () => {
-  const message = (question: string, notes: string, changes = '') =>
-    String(runScript('.shared/scripts/review-message.ts', { ready: 'The brief is ready.', changes, summary: 'A sidebar.', question, notes }, { artifacts: join(scratch(), 'artifacts') }).output?.text);
-  test('leaves out an empty question and empty notes', () => {
-    expect(message('', '')).toBe('The brief is ready.\n\nA sidebar.');
-  });
-  test('on a revision, what changed comes before the summary', () => {
-    expect(message('', '', 'Changed since the version you saw: R2.')).toBe('The brief is ready.\n\nChanged since the version you saw: R2.\n\nA sidebar.');
-  });
-  test('shows the question and the notes when there are any', () => {
-    expect(message('Which app?', 'The prototype did not open.')).toBe(
-      'The brief is ready.\n\nA sidebar.\n\nQuestion for you: Which app?\n\nNotes from the writer: The prototype did not open.',
-    );
-  });
+test('the message of an approval says what is ready, what changed, the summary, the question and the notes, and leaves out what is empty', () => {
+  const message = (changes: string, question: string, notes: string) =>
+    runScript('.shared/scripts/review-message.ts', { ready: 'The brief is ready.', changes, summary: 'A sidebar.', question, notes }, { artifacts: join(scratch(), 'artifacts') }).output?.text;
+  expect(message('Changed: R2.', 'Which app?', 'The prototype did not open.')).toBe('The brief is ready.\n\nChanged: R2.\n\nA sidebar.\n\nQuestion for you: Which app?\n\nNotes from the writer: The prototype did not open.');
+  expect(message('', '', '')).toBe('The brief is ready.\n\nA sidebar.');
 });
 
 describe('time and cost of a run', () => {
-  test('one row per step from the run log, a loop step summed over its runs, its tokens added up, unpriced steps named', () => {
-    const workspace = scratch();
-    const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');
-    mkdirSync(join(workspace, 'logs'), { recursive: true });
-    mkdirSync(artifacts, { recursive: true });
+  const provider = (value: unknown) => ({ source: 'provider', value });
+  const none = (reason: string) => ({ source: 'unavailable', reason });
+  /** What Archon has of a step's run; `ms` negative for one that failed. */
+  const step = (name: string, ms: number, costUsd: object, tokens: object, kind = 'agent') =>
+    ({ event_type: ms < 0 ? 'node_failed' : 'node_completed', step_name: name, data: { node: { kind }, timing: { durationMs: Math.abs(ms) }, spend: { costUsd, tokens } } });
+  /** The step `timing` of a run, with a stand-in for Archon that knows these runs. */
+  function timing(runs: Record<string, object[]>, artifacts: string) {
+    const bin = scratch();
+    for (const [id, events] of Object.entries(runs)) writeJson(join(bin, `${id}.json`), { events });
+    writeFileSync(join(bin, 'archon'), `#!/bin/sh\n[ "$1 $2 $4 $5 $6" = "workflow get --verbose --json --events" ] && cat "${bin}/$3.json"\n`, { mode: 0o755 });
+    const { output } = runScript('.shared/scripts/timing.ts', {}, { artifacts, env: { PATH: `${bin}:${process.env.PATH}` } });
+    return { total: output?.total, table: readFileSync(join(artifacts, 'timing.md'), 'utf8') };
+  }
+  test('one row per step, a loop step summed over its runs, its tokens added up, unpriced steps named', () => {
+    const artifacts = join(scratch(), 'artifacts');
     writeFileSync(join(artifacts, 'report.md'), '# Report\n');
-    const provider = (value: Record<string, number>) => ({ source: 'provider', value });
-    const done = (path: string, ms: number, kind: string, costUsd: unknown, tokens?: unknown) => JSON.stringify({ type: 'node_complete', duration_ms: ms, execution: { path, node: { kind }, spend: { costUsd, tokens } } });
-    writeFileSync(join(workspace, 'logs', 'run-1.jsonl'), [
-      JSON.stringify({ type: 'node_start', execution: { path: 'plan__plan-large' } }),
-      done('plan__plan-large', 600_000, 'agent', { source: 'provider', value: 1.5 }, provider({ input: 900_000, output: 100_000, cacheRead: 600_000 })),
-      done('deliver__work.check', 120_000, 'agent', { source: 'provider', value: 0.5 }, provider({ input: 2000, output: 500 })),
-      done('deliver__work.check', 180_000, 'agent', { source: 'provider', value: 0.25 }, provider({ input: 1000, output: 500, cacheRead: 1500 })),
-      done('deliver__work.review', 900_000, 'exec', { source: 'unavailable', reason: 'not_applicable' }),
-      done('deliver__work.requirements', 30_000, 'agent', { source: 'unavailable', reason: 'unsupported' }, { source: 'unavailable', reason: 'unsupported' }),
-      done('deliver__work', 2_000_000, 'loop_group', { source: 'provider', value: 9 }, provider({ input: 5_000_000, output: 0 })),
-      JSON.stringify({ type: 'node_error', duration_ms: null, ts: '2026-12-19T10:01:00.000Z', execution: { path: 'deliver__work.author', node: { kind: 'agent' }, attempt: { startedAt: '2026-12-19T10:00:00.000Z' }, spend: { costUsd: { source: 'provider', value: 0.1 }, tokens: provider({ input: 300, output: 200 }) } } }),
-      '{"type":"node_complete", cut short',
-    ].join('\n'));
     for (const [round, tokens] of [['01', 600_000], ['02', 300_000]] as const) writeJson(join(artifacts, 'revmux', 'tasks', 'pr-1', round, 'manifest.json'), { duration_ms: 240_000, tokens });
-    const output = runScript('.shared/scripts/timing.ts', {}, { artifacts, env: { PATH: `${join(workspace, 'none')}:${process.env.PATH}` } }).output;
-    expect(output).toMatchObject({ total: '32 min over 6 steps, 1.0M (602k cached) tokens, $2.35 + not reported' });
-    const table = readFileSync(join(artifacts, 'timing.md'), 'utf8');
-    expect(table).toContain('| plan__plan-large | 1 | 10 min | 1.0M (600k cached) | $1.50 |');
-    expect(table).toContain('| deliver__work.check | 2 | 5 min | 4k (2k cached) | $0.75 |');
-    expect(table).toContain('| deliver__work.review | 1 | 15 min | — | — |');
-    expect(table).toContain('| deliver__work.requirements | 1 | 30 s | — | not reported |');
-    expect(table).not.toContain('| deliver__work |');
-    expect(table).toContain('| deliver__work.author | 1 (1 failed) | 1 min | 500 | $0.10 |');
-    expect(table).toContain('| **Total** | 6 | 32 min | 1.0M (602k cached) | $2.35 + not reported |');
-    expect(table).toContain('| pr-1 | 2 | 8 min | 900k |');
+    const { total, table } = timing({ 'run-1': [
+      { event_type: 'node_started', step_name: 'plan__plan', data: { node: { kind: 'agent' } } },
+      step('plan__plan', 600_000, provider(1.5), provider({ input: 900_000, output: 100_000, cacheRead: 600_000 })),
+      step('deliver__work.pick', 900_000, none('not_applicable'), none('not_applicable'), 'exec'),
+      step('deliver__work.author', 120_000, provider(0.5), provider({ input: 2000, output: 500 })),
+      step('deliver__work.author', 180_000, provider(0.25), provider({ input: 1000, output: 500, cacheRead: 1500 })),
+      step('deliver__work.report', -60_000, provider(0.1), provider({ input: 300, output: 200 })),
+      step('deliver__work.requirements', 30_000, none('unsupported'), none('unsupported')),
+      step('deliver__work', 2_000_000, provider(9), provider({ input: 5_000_000, output: 0 }), 'loop_group'),
+    ] }, artifacts);
+    expect(total).toBe('32 min over 6 steps, 1.0M (602k cached) tokens, $2.35 + not reported');
+    expect(table.split('\n').filter(line => line.startsWith('| '))).toEqual([
+      '| Step | Runs | Time | Tokens | Cost |', '| --- | --- | --- | --- | --- |',
+      '| plan__plan | 1 | 10 min | 1.0M (600k cached) | $1.50 |',
+      '| deliver__work.pick | 1 | 15 min | — | — |',
+      '| deliver__work.author | 2 | 5 min | 4k (2k cached) | $0.75 |',
+      '| deliver__work.report | 1 (1 failed) | 1 min | 500 | $0.10 |',
+      '| deliver__work.requirements | 1 | 30 s | — | not reported |',
+      '| **Total** | 6 | 32 min | 1.0M (602k cached) | $2.35 + not reported |',
+      '| Review | Rounds | Time | Tokens |', '| --- | --- | --- | --- |', '| pr-1 | 2 | 8 min | 900k |',
+    ]);
     expect(readFileSync(join(artifacts, 'report.md'), 'utf8')).toContain('## Time, tokens and cost by step');
   });
-  test('a run that goes on from earlier ones names what each of them took', () => {
-    const workspace = scratch();
-    const artifacts = join(workspace, 'artifacts', 'runs', 'run-3');
-    mkdirSync(artifacts, { recursive: true });
-    mkdirSync(join(workspace, 'logs'));
-    const step = (ms: number) => JSON.stringify({ type: 'node_complete', duration_ms: ms, execution: { path: 'plan__draft', node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 1 }, tokens: { source: 'provider', value: { input: 1000, output: 0 } } } } });
-    writeFileSync(join(workspace, 'logs', 'run-1.jsonl'), step(600_000));
-    writeFileSync(join(workspace, 'logs', 'run-3.jsonl'), step(60_000));
-    writeJson(join(artifacts, 'earlier-runs.json'), ['run-1', 'run-2']);
-    expect(runScript('.shared/scripts/timing.ts', {}, { artifacts, env: { WORKFLOW_ID: 'run-3' } }).output).toMatchObject({ total: '1 min over 1 steps, 1k tokens, $1.00' });
-    const table = readFileSync(join(artifacts, 'timing.md'), 'utf8');
-    expect(table).toContain('- run-1: 10 min over 1 steps, 1k tokens, $1.00');
-    expect(table).toContain("- run-2: Archon's log of it is gone");
-  });
-  test('a run with no log says so instead of a table', () => {
-    const workspace = scratch();
-    const artifacts = join(workspace, 'artifacts', 'runs', 'run-1');
-    mkdirSync(artifacts, { recursive: true });
-    expect(runScript('.shared/scripts/timing.ts', {}, { artifacts }).output).toMatchObject({ total: '' });
-    expect(readFileSync(join(artifacts, 'timing.md'), 'utf8')).toContain("Archon's run log was not found");
+  test('a run that goes on from earlier ones names what each of them took; one Archon does not have is said so', () => {
+    const artifacts = join(scratch(), 'artifacts');
+    writeJson(join(artifacts, 'earlier-runs.json'), ['run-0', 'run-gone']);
+    const plan = [step('plan__plan', 600_000, provider(1), provider({ input: 1000, output: 0 }))];
+    const { table } = timing({ 'run-0': plan, 'run-1': plan }, artifacts);
+    expect(table).toContain('- run-0: 10 min over 1 steps, 1k tokens, $1.00\n- run-gone: Archon no longer has it');
+    expect(timing({}, artifacts)).toMatchObject({ total: '', table: expect.stringContaining('Archon did not give the steps of this run.') });
   });
 });
 

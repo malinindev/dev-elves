@@ -183,12 +183,21 @@ connect_project() {
   say "Connected $repo"
 }
 
+# A chain keeps the names of the settings it passes on as they were when it was registered.
+refresh_projects() {
+  local chains repo
+  chains="$(find "${ARCHON_HOME:-$HOME/.archon}/triggers" -type f -name "$PACK_KEY-*.json" 2>/dev/null || true)"
+  [ -n "$chains" ] || return 0
+  while read -r repo; do
+    "$0" project "$repo" </dev/null || warn "the chain of $repo could not be registered again: run '$0 project $repo'"
+  done < <(tr '\n' '\0' <<<"$chains" | xargs -0 jq -r '.binding.launch.cwd // empty' | sort -u)
+}
+
 case "${1:-}" in
   project) connect_project "${2:-}" ;;
   check) report ;;
   "")
     check_prerequisites
-    "$ROOT/toolchain/leave-old-name.sh" check
     install_archon
     install_bun
     install_revmux
@@ -197,8 +206,7 @@ case "${1:-}" in
     install_claude_plugins
     install_pack
     link_skills
-    say "Moving from engineering-workflows, the old name, where it is installed"
-    "$ROOT/toolchain/leave-old-name.sh" move "$ROOT/toolchain/setup.sh"
+    refresh_projects
     say "Done"
     report
     printf "\nNext: in a product repository, run /elf-setup-repo in Claude Code (in Codex, \$elf-setup-repo).\n"

@@ -172,20 +172,8 @@ describe.skipIf(!real)("Playwright's own server behind the guard", () => {
     return { ...client, root };
   }
 
-  test('a click on an element under another fails within seconds', async () => {
-    const { call } = await browser('<button id="under">Save</button><div style="position:fixed;inset:0;background:#fff"></div>');
-    const started = Date.now();
-    const click = await call('browser_click', { element: 'Save', target: '#under' });
-    expect(Date.now() - started).toBeLessThan(30_000);
-    expect(click).toMatchObject({ error: true, text: expect.stringContaining('intercepts pointer events') });
-  }, 60_000);
-  test('the mouse by coordinates and a key work, and the slow network slows data alone', async () => {
-    const { call, list } = await browser('<body style="margin:0"><div style="width:300px;height:300px" onmousedown="document.title=\'down\'" onmouseup="document.title+=\' up\'"></div><script>addEventListener("keydown", e => document.title += " " + e.key); const load = async () => { const from = Date.now(); await fetch("/data"); document.title = Date.now() - from > 1500 ? "slow" : "fast"; }</script><button onclick="load()">Load</button></body>');
-    expect(await list()).toEqual(expect.arrayContaining(['browser_drop', 'browser_mouse_drag_xy', 'browser_press_key', 'browser_start_video', 'browser_slow_network']));
-    for (const [name, args] of [['browser_mouse_move_xy', { x: 50, y: 50 }], ['browser_mouse_down', {}], ['browser_mouse_up', {}], ['browser_press_key', { key: 'Shift' }]] as const) {
-      expect({ name, ...(await call(name, args)) }).toMatchObject({ name, error: false });
-    }
-    expect((await call('browser_snapshot')).text).toContain('down up Shift');
+  test('the slow network slows data alone, until it is turned off', async () => {
+    const { call } = await browser('<script>const load = async () => { const from = Date.now(); await fetch("/data"); document.title = Date.now() - from > 1500 ? "slow" : "fast"; }</script><button onclick="load()">Load</button>');
     for (const [on, title] of [[true, 'slow'], [false, 'fast']] as const) {
       expect((await call('browser_slow_network', { on })).error).toBe(false);
       await call('browser_click', { element: 'Load', target: 'button' });

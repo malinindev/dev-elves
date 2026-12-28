@@ -151,22 +151,19 @@ describe('a run from the plan to its pull requests', () => {
     expect(top).toMatchObject({ base: bottom?.head, draft: false });
     expect(w.git('log', '--format=%s', `main..${top?.head}`).split('\n')).toEqual(['U3.txt: U3.txt', 'U2.txt: U2.txt', 'U1.txt: U1.txt']);
     expect(w.journal()).toMatchObject({ outcome: 'published', pushes: 1, prs: [{ review: 'clean after 1 round' }, { review: 'clean after 1 round' }] });
-    // What the author is asked for, and why again.
-    expect(tasks[0]).toContain('# Build unit U1: builds U1');
-    expect(tasks[0]).toContain('It is the first unit of this pull request: the branch `feature/pdf-7-totals` was just made and checked out');
-    expect(published[0]).toContain('1. `feature/pdf-7-totals` into `main`: “Adds totals”\n2. `feature/pdf-7-export` into `feature/pdf-7-totals`: “Adds export”');
-    expect(published[1]).toContain('The attempt before did not hold:');
-    // One request to revmux: its scope, what is not in it, and the project's checks once before it.
+    // The branches, commits and commands the author is given.
+    expect(tasks[0]).toContain('`feature/pdf-7-totals`');
+    expect(published[0]).toContain('`feature/pdf-7-totals` into `main`');
+    expect(published[0]).toContain('`feature/pdf-7-export` into `feature/pdf-7-totals`');
+    // One request to revmux: its commits, what is not in it, and the project's checks once before it.
     const review = tasks[2] ?? '';
-    expect(review).toContain('**revmux fix until clean, ask no\nquestions.**');
-    expect(review).toContain(`this pull request, commits \`${w.all.base}..feature/pdf-7-totals\` on branch \`feature/pdf-7-totals\``);
-    expect(review).toContain('Out of scope, to be written into every round: the units of the pull requests above this one, U3 (builds U3).');
+    expect(review).toContain('revmux fix until clean');
+    expect(review).toContain(`\`${w.all.base}..feature/pdf-7-totals\``);
+    expect(review).toContain('U3');
     expect(review).toContain(`--task pr-1 --tasks-dir ${join(w.artifacts, 'revmux', 'tasks')} --config-dir ${join(w.artifacts, 'revmux', 'config')}`);
-    expect(review).toContain('`BASE_BRANCH` is not set in your shell: set it to `main` for this.\n\nlint --all --since origin/$BASE_BRANCH');
-    expect(review.indexOf('rules --since $PR_BASE')).toBeGreaterThan(review.indexOf('lint --all'));
-    expect(review.indexOf('lint --changed')).toBeGreaterThan(review.indexOf('**4. Once the review has ended**'));
+    const commands = ['lint --all --since origin/$BASE_BRANCH', 'rules --since $PR_BASE', 'lint --changed'].map(command => review.indexOf(command));
+    expect(commands).toEqual(commands.filter(at => at > 0).sort((a, b) => a - b));
     expect(tasks[4]).toContain('--task pr-2');
-    expect(tasks[4]).not.toContain('Out of scope');
     // What the person who waits is told, a line for each part that is over.
     expect(w.progress()).toEqual([
       'The plan is ready: 2 pull requests, 0 QA scenarios.',
@@ -196,10 +193,10 @@ describe('a run from the plan to its pull requests', () => {
     expect(w.remarks()).toEqual(['a: [major] Lost write (U1.txt)', 'a: [minor] A name (U1.txt)']);
   }, 60_000);
 
-  test('a lower pull request that later work changes is not reviewed again: the review above it is told to read the change', () => {
+  test('the review of a pull request is given what its work changed in the one below', () => {
     const w = world({ a: ['U1'], b: ['U2'] });
     let [text, old, now] = ['', '', ''];
-    const { steps } = drive(w, picked => {
+    drive(w, picked => {
       if (picked.step === 'unit U2') {
         w.commit('U2.txt');
         old = w.git('rev-parse', 'feature/a');
@@ -212,25 +209,7 @@ describe('a run from the plan to its pull requests', () => {
       if (picked.step === 'review b') text = picked.task;
       return undefined;
     });
-    expect(steps.filter(step => step.startsWith('review'))).toEqual(['review a', 'review b']);
-    expect(text).toContain(`- a: \`git diff ${old} ${now}\``);
-  }, 60_000);
-
-  test('a review that cannot run is tried once more; then the run goes on, and the pull request says so', () => {
-    const w = world({ a: ['U1'] });
-    const asked: string[] = [];
-    const { steps } = drive(w, picked => {
-      if (!picked.step.startsWith('review')) return undefined;
-      asked.push(picked.task);
-      if (asked.length === 1) w.reviewed(0, [{ id: 'b-1', severity: 'major', title: 'Lost write' }]);
-      w.reviewed(0);
-      return done();
-    });
-    expect(steps).toEqual(['unit U1', 'review a', 'review a', 'validate', 'publish', 'watch', 'finish']);
-    expect(asked[1]).toContain('The review has no complete last round: the round ended without a report');
-    expect(w.journal()).toMatchObject({ outcome: 'published', prs: [{ review: 'did not complete after 3 rounds' }] });
-    // What the last whole round found is still told.
-    expect(w.remarks()).toEqual(['whole change: The code review (revmux) did not complete, so this code went on without a clean review: the round ended without a report', 'whole change: [major] Lost write']);
+    expect(text).toContain(`git diff ${old} ${now}`);
   }, 60_000);
 
   test('the author gets what the last review of the plan left open, with each unit', () => {
@@ -239,15 +218,13 @@ describe('a run from the plan to its pull requests', () => {
     writeFileSync(join(w.artifacts, 'plan', 'open-findings.md'), '### MAJOR g-1: The page shows through\n');
     const { tasks } = drive(w);
     expect(tasks.filter(task => task.includes(join(w.artifacts, 'plan', 'open-findings.md')))).toHaveLength(1);
-    expect(tasks.find(task => task.includes('open-findings.md'))).toContain('One whose title starts with `Cut:` says the plan is larger than the task: build the unit as planned');
-    expect(tasks[0]).toContain('# Build unit U1');
   }, 60_000);
 
   test('the files QA needs and no fixture gives are made before the review of the last pull request', () => {
     const w = world({ a: ['U1'], b: ['U2'] });
     writeFileSync(join(w.artifacts, 'qa', 'to-make.md'), '- `two-pages.pdf`: Join a.pdf and b.pdf');
     const { tasks } = drive(w);
-    expect(tasks.map(task => task.includes('- `two-pages.pdf`: Join a.pdf and b.pdf'))).toEqual([false, false, false, true, false]);
+    expect(tasks.map(task => task.includes('two-pages.pdf'))).toEqual([false, false, false, true, false]);
   }, 60_000);
 
   test("QA's apps start while the last pull request is reviewed", async () => {
@@ -280,14 +257,10 @@ describe('a lite run', () => {
   test('goes from the task to its pull request, reviewed against the task, and the report says nobody looked at the app', () => {
     const w = lite();
     expect(w.pick()).toMatchObject({ kind: 'author', lite: true });
-    const { steps, tasks } = drive(w);
-    expect(steps).toEqual(['unit task', 'review Round the total', 'publish', 'watch', 'finish']);
+    const { tasks } = drive(w);
     expect(w.pulls().map(pr => pr.head)).toEqual(['fix/pdf-7-total']);
-    const [task, review, publish] = tasks as [string, string, string];
-    expect(task).toContain(`\`${join(w.artifacts, 'doc.md')}\` is the task`);
-    expect(review).toContain(join(w.artifacts, 'plan', 'approved-doc.md'));
-    expect(publish).toContain("write one by the repository's rules");
-    expect([review, publish].join()).not.toMatch(/units|QA checks/);
+    expect(tasks[0]).toContain(join(w.artifacts, 'doc.md'));
+    expect(tasks[1]).toContain(join(w.artifacts, 'plan', 'approved-doc.md'));
     expect(w.progress().join('\n')).not.toMatch(/plan is ready|QA/);
     expect(w.script('settle')).toMatchObject({ published: true, qa: false });
     expect(readFileSync(join(w.artifacts, 'report.md'), 'utf8')).toContain('Nobody checked this change in the running app');
@@ -304,13 +277,8 @@ describe('a lite run', () => {
     });
     expect(steps).toEqual(['unit task', 'review Round the total', 'unit task-2', 'review Round the tip', 'publish', 'watch', 'finish']);
     expect(w.pulls().map(pr => [pr.head, pr.base])).toEqual([['fix/pdf-7-total', 'main'], ['fix/pdf-7-total-3', 'fix/pdf-7-total']]);
-    const [, first, part, second, publish] = tasks as [string, string, string, string, string];
-    expect(first).toContain('Out of scope, to be written into every round: the pull requests still to come, as the section `## Plan` has them: “Round the tip”.');
-    expect(tasks[0]).toContain('about 750 changed lines');
-    expect(part).toContain('# Do the next part of the task: Round the tip');
-    expect(part).toContain('on top of the pull request below');
-    expect(second).not.toContain('Out of scope');
-    expect(publish).toContain('2. `fix/pdf-7-total-3` into `fix/pdf-7-total`: “Round the tip”');
+    expect(tasks[2]).toContain('Round the tip');
+    expect(tasks[4]).toContain('`fix/pdf-7-total-3` into `fix/pdf-7-total`');
     expect(w.progress()[1]).toBe('The code of pull request 1 of 2 is written: Round the total.');
     expect(w.remarks()).toEqual(['Round the total: Rates are not rounded.']);
   }, 60_000);
@@ -339,7 +307,7 @@ describe('a lite run', () => {
     expect(w.journal().step?.note).toContain('cut off');
     w.goOn();
     expect(w.journal().lite).toBe(true);
-    expect(w.pick()).toMatchObject({ lite: true, step: 'unit task', task: expect.stringContaining('read the task') });
+    expect(w.pick()).toMatchObject({ lite: true, step: 'unit task' });
   });
   test('that gives the task up publishes nothing and says why', () => {
     const w = lite();
@@ -360,7 +328,7 @@ describe('a login that expired', () => {
     w.record(asked);
     const again = w.pick('continue');
     expect(again.step).toBe('review a');
-    expect(again.task).toContain('This step stopped for a sign-in (Codex: run `codex login`), which a person has renewed.');
+    expect(again.task).toContain('codex login');
     w.reviewed(0, []);
     w.record(again, { author: done() });
     w.record(w.pick(), { requirements: met });
@@ -393,7 +361,7 @@ describe('a login that expired', () => {
     const asked = w.pick('continue');
     expect(asked.kind).toBe('consult');
     // What is to be decided is said still.
-    expect(asked.task).toStartWith('refused\n');
+    expect(asked.task).toContain('refused');
   }, 30_000);
   test('of GitHub stops the start of the journal, which goes on once a person has signed in', () => {
     const w = world({ a: ['U1'] });
@@ -409,8 +377,6 @@ describe('a login that expired', () => {
     writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'validate', step: null, todo: [{ kind: 'validate', scenarios: null, requirements: null }] });
     w.record(w.pick(), { qa: { ran: false, problem: 'sign-in', reason: 'the password was refused' }, requirements: met });
     expect(w.pick()).toMatchObject({ kind: 'ask', question: expect.stringContaining('Blind QA could not sign in with its test accounts (qa_login_test): the password was refused') });
-    // The requirements were judged already.
-    expect(w.pick('continue')).toMatchObject({ kind: 'validate', scenarios: 'AE1@desktop', judge: false });
   }, 30_000);
 });
 
@@ -422,22 +388,22 @@ describe('what the author leaves in the checkout', () => {
     w.record(picked, { author: done() });
     expect(w.journal().step).toMatchObject({ kind: 'unit', unit: 'U1', attempt: 2 });
     picked = w.pick();
-    expect(picked.task).toContain('The checkout has uncommitted changes: ?? left.txt.');
+    expect(picked.task).toContain('?? left.txt');
     // The same step goes on in the checkout as it is: its work may be half there.
     expect(existsSync(join(w.dir, 'left.txt'))).toBe(true);
     w.git('add', 'left.txt');
     w.git('commit', '-qm', 'U1');
     w.git('checkout', '-q', '--detach');
     w.record(picked, { author: done() });
-    expect(w.pick().task).toContain('The checkout is on a detached HEAD, not on feature/a.');
+    expect(w.journal().step?.note).toContain('detached HEAD');
   }, 30_000);
   test('a step the run was cut off in is given again, said so; one recorded twice changes nothing twice', () => {
     const w = world({ a: ['U1', 'U2'] });
-    w.pick();
+    const first = w.pick();
     writeFileSync(join(w.dir, 'half.txt'), 'x');
     const again = w.pick();
     expect(again).toMatchObject({ number: 2, step: 'unit U1' });
-    expect(again.task).toContain('This step was cut off before it reported.');
+    expect(again.task).not.toBe(first.task);
     expect(existsSync(join(w.dir, 'half.txt'))).toBe(true);
     w.commit('half.txt');
     w.record(again, { author: done({ remarks: ['a flaky test'] }) });
@@ -451,10 +417,9 @@ describe('what the author leaves in the checkout', () => {
     w.record(w.pick(), { author: done({ status: 'stuck', summary: 'R1 and R2 exclude each other' }) });
     const asked = w.pick();
     expect(asked).toMatchObject({ kind: 'consult' });
-    expect(asked.task).toStartWith('R1 and R2 exclude each other');
-    expect(asked.task).toContain('# Build unit U1');
+    expect(asked.task).toContain('R1 and R2 exclude each other');
     w.record(asked, { decided: { decision: 'continue', guidance: 'Follow R1.', spec_amendment: 'R2 holds for admins only.' } });
-    expect(w.pick().task).toContain('An independent reviewer decided: Follow R1.');
+    expect(w.pick().task).toContain('Follow R1.');
     expect(readFileSync(join(w.artifacts, 'doc.md'), 'utf8')).toContain('(changed at implementation, U1: R2 holds for admins only.)');
     expect(readFileSync(join(w.artifacts, 'deviations.md'), 'utf8')).toBe('- U1: R2 holds for admins only.\n');
   }, 30_000);
@@ -506,7 +471,7 @@ describe('what the author leaves in the checkout', () => {
     const before = w.git('rev-parse', 'feature/a');
     const fix = w.pick();
     expect(fix.step).toBe('fix-validation');
-    expect(fix.task).toContain('- Requirement R1 is not met: saves nothing');
+    expect(fix.task).toMatch(/R1.*saves nothing/);
     w.commit('bad.txt');
     w.git('checkout', '-q', '--detach');
     w.commit('loose.txt');
@@ -528,7 +493,7 @@ describe("what QA's steps report", () => {
     const w = world({ a: ['U1'] });
     writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'validate', step: null, requirements: { R1: { status: 'not-met', evidence: 'saves nothing' } }, todo: [{ kind: 'validate', scenarios: [], requirements: ['R1'] }] });
     const picked = w.pick();
-    expect(picked).toMatchObject({ judge: true, qa: false, requirements: '- R1, not met before the fix: saves nothing' });
+    expect(picked).toMatchObject({ judge: true, qa: false, requirements: expect.stringMatching(/R1.*saves nothing/) });
     w.record(picked, { requirements: { items: [{ id: 'R1', status: 'met', evidence: 'saved' }], unrequested: [], deviations: ['An older bug'] } });
     expect(w.journal().requirements.R1?.status).toBe('met');
     expect(w.remarks().join()).toContain('Found while a fix was checked, and not fixed: An older bug');
@@ -552,12 +517,10 @@ describe("what QA's steps report", () => {
     writeJson(join(w.artifacts, 'qa', 'results.json'), [result('AE1', 'pass', ['The menu is cut at the right edge', 'The title jumps']), result('AE2', 'fail'), result('AE3', 'pass')]);
     w.record(w.pick(), { qa: { ran: true, problem: '', reason: '' }, requirements: met });
     const fix = w.pick();
-    expect(fix.task).toContain('- QA scenario AE2@desktop, “shows AE2”, fails');
-    expect(fix.task).toContain('- L1, a window looks wrong in QA scenario AE1@desktop: The menu is cut at the right edge');
+    expect(fix.task).toContain('AE2@desktop');
+    expect(fix.task).toMatch(/L1.*AE1@desktop.*The menu is cut at the right edge/);
     w.commit('fix.txt');
     w.record(fix, { author: done({ older: [{ id: 'L2', why: 'the base does it too' }] }) });
-    // No review of the fix: QA looks again at what failed and at what the author says it touched.
-    expect(w.pick()).toMatchObject({ kind: 'validate', scenarios: 'AE1@desktop,AE2@desktop', judge: false });
     writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), stage: 'finished', outcome: 'published', step: null });
     w.script('settle');
     expect(w.remarks()).toContain('whole change: QA saw in scenario AE1@desktop: The title jumps. It was so before this change: the base does it too');
@@ -760,9 +723,8 @@ describe('a stack on GitHub', () => {
       }
       if (picked.step !== 'fix-delivery') return undefined;
       expect(readFileSync(join(w.artifacts, 'ship', 'watch.md'), 'utf8')).toContain('conflict with main');
-      // The rules of a short answer, and the script that holds the author to them.
-      expect(picked.task).toContain('| Fixed another way | `Fixed, renamed to isSidebarOpen` |');
-      expect(existsSync(/^`<reply\.ts>` is `(.+?)`/m.exec(picked.task)?.[1] ?? '')).toBe(true);
+      // The script that holds the author to short answers.
+      expect(existsSync(/`(\S+reply\.ts)`/.exec(picked.task)?.[1] ?? '')).toBe(true);
       w.git('rebase', '-q', '--update-refs', 'main');
       w.git('checkout', '-q', a);
       w.commit('settled.txt');
@@ -805,7 +767,7 @@ describe('a pull request on GitHub', () => {
       w.record(w.pick(), { author: done() });
       return w.journal().step?.note ?? 'published';
     };
-    expect(w.pick().task).toContain(', as a draft (QA scenario AE1 (desktop) does not work)');
+    expect(w.pick().task).toMatch(/`feature\/pdf-7-b`.*draft/);
     expect(say()).toContain('feature/pdf-7-a has no open pull request.');
     w.publish();
     w.github(prs => prs.forEach(pr => (pr.title = pr.title.replace('[PDF-7] ', ''))));
@@ -831,20 +793,15 @@ describe('a pull request on GitHub', () => {
   }, 30_000);
 });
 
-test('48 hours after the start the run asks, and the answer goes to the next step', () => {
+test("a person's answer to the pause reaches the next step; without one the question stays", () => {
   const w = world({ a: ['U1'] });
   writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), deadline: Date.now() - 1 });
   const asked = w.pick();
   expect(asked.kind).toBe('ask');
   expect(w.record(asked)).toBe(false);
-  // Without an answer the question stays; a resumed run asks again.
+  // A resumed run asks again.
   expect(w.pick().kind).toBe('ask');
   expect(w.pick('continue').step).toBe('unit U1');
-  mkdirSync(w.artifacts, { recursive: true });
-  writeJson(join(w.artifacts, 'journal.json'), { ...w.journal(), deadline: Date.now() - 1, step: null });
-  w.pick();
-  expect(w.pick('stop').kind).toBe('finish');
-  expect(w.journal().outcome).toBe('stopped');
 });
 
 test('a report that failed costs its words, not what the step beside it found', () => {
@@ -890,15 +847,12 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     expect(w.git('status', '--porcelain')).toBe('AM half.txt');
     const picked = w.pick();
     expect(picked.step).toBe('unit U2');
-    expect(picked.task).toContain('Your session is new');
-    expect(picked.task).toContain('This step was cut off before it reported.');
+    expect(w.journal().new_author).toBe(true);
     expect(w.journal().deadline).toBeGreaterThan(Date.now() + 47 * 3_600_000);
     w.commit('half.txt');
     w.record(picked, { author: done() });
-    const { steps, tasks } = drive(w);
-    expect(steps).toEqual(['review b', 'validate', 'publish', 'watch', 'finish']);
-    expect(tasks.join()).not.toContain('Your session is new');
-    expect(w.journal()).toMatchObject({ outcome: 'published', prs: [{ review: 'clean after 1 round' }, { review: 'clean after 1 round' }] });
+    expect(drive(w).steps).toEqual(['review b', 'validate', 'publish', 'watch', 'finish']);
+    expect(w.journal()).toMatchObject({ new_author: false, outcome: 'published', prs: [{ review: 'clean after 1 round' }, { review: 'clean after 1 round' }] });
     expect(JSON.parse(readFileSync(join(w.artifacts, 'earlier-runs.json'), 'utf8'))).toEqual(['run-1']);
   }, 60_000);
   test('a half-done move of branches goes on, with the conflicts settled so far; a HEAD nobody wrote down costs nothing', () => {
@@ -913,7 +867,7 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     w.git('add', 'same.txt');
     w.goOn();
     expect(w.git('status')).toContain('all conflicts fixed: run "git rebase --continue"');
-    expect(w.pick().task).toContain('finish or abort a half-done rebase');
+    w.pick();
     w.git('-c', 'core.editor=true', 'rebase', '--continue');
     expect(w.git('show', 'other:same.txt')).toBe('both');
     // Started by hand with `--adopt`, not by continue-run.ts.

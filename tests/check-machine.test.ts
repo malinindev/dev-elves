@@ -1,7 +1,6 @@
 // Whether the machine can run Engineering, and what a run's agents get from it.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakePlaywright, fakeTools, PACK, runScript, scratch, writeJson } from './helpers.ts';
@@ -17,7 +16,7 @@ describe('the check of a machine', () => {
     mkdirSync(join(dir, 'claude'));
     const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude'), EW_MCP_WAIT_MS: '0', EW_POLL_MS: '10' };
     fakePlaywright(bin);
-    const settings = { commit_checks: '', final_checks: '', publish_gates: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_users: '', qa_fixtures: '', qa_seed_command: '', qa_ready_path: '/', verify_command: '', integration_command: '', qa_login: '', start_checks: '', required_mcp: '' };
+    const settings = { commit_checks: '', final_checks: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_users: '', qa_fixtures: '', qa_seed_command: '', qa_ready_path: '/', start_checks: '', required_mcp: '' };
     const run = (commitChecks: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
       runScript('check-machine/scripts/check.ts', { ...settings, commit_checks: commitChecks, ...inputs }, { artifacts: join(dir, 'artifacts'), cwd: dir, env: { ...env, ...extra } });
     return Object.assign(run, { dir });
@@ -52,51 +51,6 @@ describe('the check of a machine', () => {
     expect(long).not.toContain('\n25\n');
     expect(long).toContain(`All its output: ${join(check.dir, 'artifacts', 'checks', 'check-1.log')}`);
     expect(readFileSync(join(check.dir, 'artifacts', 'checks', 'check-1.log'), 'utf8')).toStartWith('1\n2\n');
-  });
-
-  test('a key 0.12.0 retired is a problem while its replacement is empty', () => {
-    const check = machine();
-    const refused = check('', {}, { verify_command: 'pnpm lint', qa_login: 'QA_EMAIL' });
-    expect(refused.output).toBeNull();
-    expect(refused.stderr).toContain('verify_command is set but does nothing since 0.12.0, and commit_checks, which replaced it, is empty: run /elf-setup-repo, which moves it.');
-    expect(refused.stderr).toContain('qa_login is set but does nothing since 0.12.0, and qa_login_test');
-    expect(refused.stderr).not.toContain('integration_command');
-    expect(check('true', {}, { verify_command: 'pnpm lint', integration_command: 'pnpm test', final_checks: 'true' }).output).toEqual({ ready: true });
-  });
-
-  test('a gate on the push the settings do not name is a problem', () => {
-    const check = machine();
-    writeJson(join(check.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }] }], PostToolUse: [{ matcher: 'Edit' }] } });
-    writeFileSync(join(check.dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    const refused = check('true');
-    expect(refused.output).toBeNull();
-    const id = `claude-pretooluse:${createHash('sha256').update('scripts/gate.sh').digest('hex').slice(0, 8)}`;
-    expect(refused.stderr).toContain(`a hook publish_gates does not name as ${id} (.claude/settings.json, a PreToolUse command hook)`);
-    expect(refused.stderr).toContain('does not name as git-pre-push');
-    expect(check('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, final_checks: 'true || gate-check --all' }).output).toEqual({ ready: true });
-    // An advisory check covers a gate too, and is not tried here.
-    expect(check('true', {}, { publish_gates: `${id}=gate-check, git-pre-push=none`, advisory_checks: 'gate-check --all; false' }).output).toEqual({ ready: true });
-    // Each gate names the check of final_checks that covers it: one only in commit_checks runs after a fix alone.
-    const bare = check('true', {}, { publish_gates: `${id},git-pre-push=none` }).stderr;
-    expect(bare).toContain(`publish_gates names the gate ${id} without the check that covers it`);
-    const perCommit = check('true', {}, { publish_gates: `${id}=gate-check,git-pre-push=none`, commit_checks: 'true # gate-check', final_checks: 'true' });
-    expect(perCommit.output).toBeNull();
-    expect(perCommit.stderr).toContain(`publish_gates says the gate ${id} is covered by "gate-check", which neither final_checks nor advisory_checks runs`);
-    // A second hook of a kind already named is a gate of its own.
-    writeJson(join(check.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'scripts/other.sh' }] }] } });
-    const other = `claude-pretooluse:${createHash('sha256').update('GATE_TOKEN=x scripts/other.sh').digest('hex').slice(0, 8)}`;
-    writeJson(join(check.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'scripts/gate.sh' }, { type: 'command', command: 'GATE_TOKEN=x scripts/other.sh' }] }] } });
-    const second = check('true', {}, { publish_gates: `${id}=none,git-pre-push=none` }).stderr;
-    expect(second).toContain(`as ${other} (.claude/settings.json, a PreToolUse command hook)`);
-    // A command may hold a token: it is never shown.
-    expect(second).not.toContain('GATE_TOKEN');
-    // A hook with no command is named by its settings, which the message does not show: they may hold a token.
-    const http = { type: 'http', url: 'https://gate.example/check', headers: { Authorization: 'Bearer s3cret' } };
-    writeJson(join(check.dir, '.claude', 'settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [http] }] } });
-    const httpId = `claude-pretooluse:${createHash('sha256').update(JSON.stringify(http)).digest('hex').slice(0, 8)}`;
-    const unnamed = check('true', {}, { publish_gates: 'git-pre-push=none' }).stderr;
-    expect(unnamed).toContain(`as ${httpId} (.claude/settings.json, a PreToolUse http hook)`);
-    expect(unnamed).not.toContain('s3cret');
   });
 
   test('start_checks run like the other checks, also a line that named the tasks it was for', () => {
