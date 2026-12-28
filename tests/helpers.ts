@@ -111,13 +111,17 @@ export function fakeTools(bin: string, broken: string[] = []) {
   }
 }
 
+/** CI installs process-compose, which starts the apps; a machine without it leaves the tests that start apps out. */
+export const canStartApps = Boolean(Bun.which('process-compose'));
+if (process.env.CI && !canStartApps) throw new Error('CI must have process-compose (toolchain/setup.sh qa-tools)');
+
 /**
  * Puts stand-ins for the tester's tools into `bin`. `playwright-mcp` is an MCP server that opens no
  * browser: it answers each tool as the real one does, reads files only from the folder it runs in,
- * and writes a file for a video. The Playwright package QA looks for beside it only signs in: it
- * saves a session at EW_QA_AUTH, or fails when QA_FAIL_SIGN_IN is set, only the first time when that
- * is `once`, and appends the account to `sign-ins.log` beside the sign-in's project. `ffmpeg` copies
- * the recording and writes its arguments beside the copy.
+ * and writes a file for a video. With a sign-in in its page's code, its first page signs in: the
+ * account goes to `sign-ins.log` beside the log of failures, or, when QA_FAIL_SIGN_IN is set (only
+ * the first time when that is `once`), the failure to that log. `ffmpeg` copies the recording and
+ * writes its arguments beside the copy.
  */
 export function fakePlaywright(bin: string) {
   mkdirSync(join(bin, 'node_modules', 'playwright'), { recursive: true });
@@ -127,51 +131,35 @@ const fs = require('fs');
 const path = require('path');
 const root = fs.realpathSync('.');
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
-const outside = files => files.find(file => { const real = fs.realpathSync(file); return process.env.EW_FAKE_DENY_UPLOAD || !real.startsWith(root + path.sep); });
+const text = (id, value, isError = false) => send({ id, result: { content: [{ type: 'text', text: value }], isError } });
 const taken = (id, files, done) => {
-  const denied = outside(files);
+  const denied = files.find(file => process.env.EW_FAKE_DENY_UPLOAD || !fs.realpathSync(file).startsWith(root + path.sep));
   if (denied) text(id, 'Error: File access denied: ' + denied + ' is outside allowed roots. Allowed roots: ' + root, true);
   else text(id, done);
 };
-const text = (id, value, isError = false) => send({ id, result: { content: [{ type: 'text', text: value }], isError } });
-const listed = ['browser_navigate', 'browser_click', 'browser_wait_for', 'browser_drop', 'browser_evaluate', 'browser_run_code_unsafe', 'browser_start_video', 'browser_stop_video', 'browser_video_chapter'];
+const { EW_QA_SIGN_IN_LOG: log = '', EW_QA_USER: user, QA_FAIL_SIGN_IN: fails, QA_EMAIL: email, QA_PASSWORD: password } = process.env;
+let signedIn = !fs.readFileSync(process.argv[process.argv.indexOf('--init-page') + 1], 'utf8').includes('setStorageState');
+const signIn = () => {
+  if (fails && !(fails === 'once' && fs.existsSync(log))) {
+    fs.appendFileSync(log, 'the sign-in page rejected ' + email + ' with ' + password + '\\n');
+    return false;
+  }
+  fs.appendFileSync(path.join(path.dirname(log), 'sign-ins.log'), 'sign-in' + (user ? ' ' + user : '') + '\\n');
+  return true;
+};
 const run = (id, name, args) => {
-  // A call that never ends, as an action on what never becomes clickable did with no action limit.
-  if (name === 'browser_click' && args.target === 'hang') return;
-  if (name === 'browser_click') text(id, 'clicked by ' + process.pid);
-  else if (name === 'browser_wait_for') text(id, 'waited ' + JSON.stringify(args));
-  else if (name === 'browser_run_code_unsafe') text(id, 'ran ' + args.code);
+  if (name === 'browser_navigate' && !signedIn && !(signedIn = signIn())) text(id, 'Error: The test account could not sign in.', true);
   else if (name === 'browser_file_upload') taken(id, args.paths, 'uploaded');
   else if (name === 'browser_drop') taken(id, args.paths, 'dropped');
   else if (name === 'browser_start_video') { fs.writeFileSync(args.filename, 'video ' + JSON.stringify(args)); text(id, 'recording'); }
   else text(id, 'done');
 };
-let buffer = '';
-process.stdin.on('data', chunk => {
-  buffer += chunk;
-  for (let end = buffer.indexOf('\\n'); end >= 0; end = buffer.indexOf('\\n')) {
-    const message = JSON.parse(buffer.slice(0, end));
-    buffer = buffer.slice(end + 1);
-    if (message.method === 'initialize') send({ id: message.id, result: { capabilities: {} } });
-    else if (message.method === 'tools/list') send({ id: message.id, result: { tools: listed.map(name => ({ name, inputSchema: { type: 'object' } })) } });
-    else if (message.method === 'tools/call') run(message.id, message.params.name, message.params.arguments);
-  }
-});
-process.stdin.on('end', () => process.exit(0));
+require('readline').createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line);
+  if (message.method === 'initialize') send({ id: message.id, result: { capabilities: {} } });
+  else if (message.method === 'tools/call') run(message.id, message.params.name, message.params.arguments);
+}).on('close', () => process.exit(0));
 `, { mode: 0o755 });
-  writeFileSync(join(bin, 'node_modules', 'playwright', 'cli.js'), `const fs = require('fs');
-const tried = fs.existsSync('sign-in.tried');
-fs.writeFileSync('sign-in.tried', '');
-// The sign-in sees the secrets, and saves the session where EW_QA_AUTH says.
-if (process.env.QA_FAIL_SIGN_IN && !(tried && process.env.QA_FAIL_SIGN_IN === 'once')) {
-  console.log('the sign-in page rejected ' + process.env.QA_EMAIL + ' with ' + process.env.QA_PASSWORD);
-  process.exit(1);
-}
-// The account of qa_users it signs in, when there is one.
-const user = process.env.EW_QA_USER;
-fs.writeFileSync(process.env.EW_QA_AUTH, JSON.stringify({ cookies: [{ name: 'session', value: String(user || process.env.QA_EMAIL) }], origins: [] }));
-fs.appendFileSync('../sign-ins.log', 'sign-in' + (user ? ' ' + user : '') + '\\n');
-`);
 }
 
 /**

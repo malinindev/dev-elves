@@ -5,9 +5,11 @@
 // environment's word and must be proven by the tester's own tool, and an app that stopped during
 // the session. A main scenario that passed without its video is one more, for the video. After an
 // hour the apps start again between two rounds of testers: a long one wears the emulators out.
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { appsDown, laneDir, MAX_LANES, QA_DIR, restartApps, toolErrorsFile } from './qa-app.ts';
+import { appsDown, laneDir, MAX_LANES, QA_DIR } from './qa-app.ts';
+import { restartApps } from './qa-browser.ts';
 import { dropVideo, finishVideos, isRecorded } from './qa-video.ts';
 
 /** Checks a tester gets in one session, all on one device. */
@@ -30,8 +32,20 @@ export type Answer = Seen & {
   blocked_by: '' | 'tool' | 'setup' | 'no-second-user' | 'no-such-file';
   evidence: string;
 };
-/** An error answer the guard logged; `by: 'guard'` when the guard gave it (a call it ended, a server that stopped). */
-type ToolError = { at: number; tool: string; text: string; by?: 'guard' };
+/** An error answer a tester got from a tool. */
+type ToolError = { tool: string; text: string };
+
+type ToolEvent = { type: string; toolCallId: string; name?: string; status?: string; output?: unknown };
+/** The error answers the lane's tester got since `since`, from Archon's own record of its calls. */
+function toolErrors(lane: number, since: number): ToolError[] {
+  const got = spawnSync('archon', ['workflow', 'get', process.env.WORKFLOW_ID ?? '', '--verbose', '--json', '--events'], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 });
+  if (got.status !== 0) throw new Error(`Archon does not give this run's events: ${got.stderr?.trim() || got.error?.message}`);
+  const calls = (JSON.parse(got.stdout) as { events: { event_type: string; step_name: string | null; data: { observedAt: string; event: ToolEvent } }[] }).events
+    .filter(each => each.event_type === 'provider_event' && each.step_name?.endsWith(`testers.tester-${lane}`) && Date.parse(each.data.observedAt) >= since)
+    .map(each => each.data.event);
+  const names = new Map(calls.filter(call => call.type === 'tool_call').map(call => [call.toolCallId, call.name ?? '']));
+  return calls.filter(call => call.type === 'tool_call_update' && call.status === 'failed').map(call => ({ tool: names.get(call.toolCallId) ?? '', text: typeof call.output === 'string' ? call.output : JSON.stringify(call.output) }));
+}
 
 const read = <T>(file: string, empty: T): T => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as T) : empty);
 /** Written whole: a run cut off in the middle leaves the file as it was. */
@@ -79,7 +93,6 @@ export function planLanes(checks: (Named & { main: boolean })[], lanes: number, 
     mkdirSync(folder, { recursive: true });
     write(join(folder, 'queue.json'), queue);
     write(join(folder, 'results.json'), []);
-    writeFileSync(toolErrorsFile(index + 1, dir), '');
   });
   for (const check of checks) dropVideo(check, dir);
   write(roundFile(dir), { checks: checks.map(({ id, device }) => ({ id, device })), finished: false } satisfies Round);
@@ -110,8 +123,8 @@ export function pickGroup(lane: number, dir = QA_DIR(), now = Date.now()): Check
 }
 
 const normal = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-/** A wait that ended without what it waited for is what the app showed: a fail, not a block. */
-const appAnswer = (tool: string) => tool === 'browser_wait_for';
+/** A wait that ended without what it waited for is what the app showed: a fail, not a block. One that Claude Code cut off is the browser's. */
+const appAnswer = ({ tool, text }: ToolError) => tool.endsWith('__browser_wait_for') && !text.startsWith('MCP server ');
 
 /** The pack's verdict on a tester's answer for one check: what it saw, or why that is no result. `second`: the lane has a second user. */
 export function judge(check: Check, answers: Answer[], errors: ToolError[], second: boolean): Seen | { retry: string } {
@@ -130,7 +143,7 @@ export function judge(check: Check, answers: Answer[], errors: ToolError[], seco
   const quoted = evidence.length >= 12 ? errors.filter(e => normal(e.text).includes(evidence)) : [];
   const proven = {
     '': false,
-    tool: quoted.some(e => e.by === 'guard' || !appAnswer(e.tool)),
+    tool: quoted.some(e => !appAnswer(e)),
     setup: evidence.length > 0,
     'no-second-user': !second,
     'no-such-file': evidence.length > 0,
@@ -169,13 +182,14 @@ function outcome(check: Check, answers: Answer[] | null, errors: ToolError[], se
 /**
  * Takes the answer of the lane's tester (null when it gave none: it failed or stopped) for the
  * group it had: keeps each result, and puts back each check that has none with the reason.
- * `stopped` names the apps that stopped during the session.
+ * `stopped` names the apps that stopped during the session; `errorsSince` gives the error answers of
+ * its tools, asked only for a block that quotes one.
  */
-export function recordLane(lane: number, answer: { results: Answer[]; summary: string } | null, dir = QA_DIR(), stopped = '') {
+export function recordLane(lane: number, answer: { results: Answer[]; summary: string } | null, dir = QA_DIR(), stopped = '', errorsSince = (started: number) => toolErrors(lane, started)) {
   const folder = laneDir(lane, dir);
   const { checks, started } = inHand(lane, dir);
   if (!checks.length) return;
-  const errors = readFileSync(toolErrorsFile(lane, dir), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as ToolError).filter(e => e.at >= started);
+  const errors = answer?.results.some(each => each.status === 'blocked' && each.blocked_by === 'tool') ? errorsSince(started) : [];
   const second = hasSecondUser(lane, dir);
   const after = checks.map(check => outcome(check, answer?.results ?? null, errors, second, stopped, isRecorded(check, lane, dir)));
   const fresh = after.filter(each => 'status' in each).map((seen): Result => ({ ...seen, lane }));
@@ -220,7 +234,7 @@ export function abandonLanes(lanes: number, why: string, dir = QA_DIR()) {
  * cannot sign in, it waits.
  */
 export async function recordSessions(lanes: number, answerOf: (lane: number) => { results: Answer[]; summary: string } | null, dir = QA_DIR()) {
-  const stopped = (await appsDown()).join(', ');
+  const stopped = appsDown().join(', ');
   const numbers = Array.from({ length: Math.min(lanes, MAX_LANES) }, (_, i) => i + 1).filter(lane => groupInHand(lane, dir));
   for (const lane of numbers) recordLane(lane, answerOf(lane), dir, stopped);
   await finishVideos(laneResults(dir).results.filter(seen => seen.status === 'pass'), dir);

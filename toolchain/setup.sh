@@ -3,6 +3,7 @@
 #
 #   toolchain/setup.sh                   install or update everything on this machine
 #   toolchain/setup.sh project [<path>]  connect a product repository (/elf-setup-repo runs this)
+#   toolchain/setup.sh qa-tools          install blind QA's tools alone (CI)
 #   toolchain/setup.sh check             report what is installed, change nothing
 #
 # Safe to rerun: each step does nothing when its tool is already at the pinned version.
@@ -71,22 +72,41 @@ install_revmux() {
     return
   fi
   say "Installing revmux $REVMUX_VERSION into $BIN_DIR"
-  local os arch tmp
-  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  install_release revmux "umputun/revmux/releases/download/v$REVMUX_VERSION/revmux_${REVMUX_VERSION}_$(platform).tar.gz"
+}
+
+# The system and the CPU, as the release files are named.
+platform() {
+  local arch
   case "$(uname -m)" in x86_64 | amd64) arch=amd64 ;; arm64 | aarch64) arch=arm64 ;; *) die "unsupported CPU $(uname -m)" ;; esac
+  echo "$(uname -s | tr '[:upper:]' '[:lower:]')_$arch"
+}
+
+# install_release TOOL PATH: puts TOOL of a GitHub release's archive into BIN_DIR.
+install_release() {
+  local tmp
   tmp="$(mktemp -d)"
-  curl -fsSL "https://github.com/umputun/revmux/releases/download/v$REVMUX_VERSION/revmux_${REVMUX_VERSION}_${os}_${arch}.tar.gz" | tar -xz -C "$tmp"
+  curl -fsSL "https://github.com/$2" | tar -xz -C "$tmp"
   mkdir -p "$BIN_DIR"
-  install -m 0755 "$tmp/revmux" "$BIN_DIR/revmux"
+  install -m 0755 "$tmp/$1" "$BIN_DIR/$1"
   rm -rf "$tmp"
-  [ "$(command -v revmux)" = "$BIN_DIR/revmux" ] || warn "another revmux comes first on PATH: $(command -v revmux)"
+  [ "$(command -v "$1")" = "$BIN_DIR/$1" ] || warn "another $1 comes first on PATH: $(command -v "$1")"
+}
+
+install_process_compose() {
+  if have process-compose && [ "$(process-compose version | first_version)" = "$PROCESS_COMPOSE_VERSION" ]; then
+    say "process-compose $PROCESS_COMPOSE_VERSION is installed"
+    return
+  fi
+  say "Installing process-compose $PROCESS_COMPOSE_VERSION into $BIN_DIR (it starts and stops the apps for QA)"
+  install_release process-compose "F1bonacc1/process-compose/releases/download/v$PROCESS_COMPOSE_VERSION/process-compose_$(platform).tar.gz"
 }
 
 install_playwright_mcp() {
   if have playwright-mcp && [ "$(npm ls --global --prefix "$(dirname "$BIN_DIR")" @playwright/mcp --json 2>/dev/null | jq -r '.dependencies["@playwright/mcp"].version // empty')" = "$PLAYWRIGHT_MCP_VERSION" ]; then
     say "Playwright MCP $PLAYWRIGHT_MCP_VERSION is installed"
   else
-    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's browser, and the runner that signs it in)"
+    say "Installing Playwright MCP $PLAYWRIGHT_MCP_VERSION (blind QA's browser)"
     npm install --global --prefix "$(dirname "$BIN_DIR")" "@playwright/mcp@$PLAYWRIGHT_MCP_VERSION" >/dev/null
   fi
   say "Installing the Chromium build Playwright MCP drives"
@@ -94,12 +114,20 @@ install_playwright_mcp() {
 }
 
 install_ffmpeg() {
-  if have ffmpeg; then say "ffmpeg is installed"; return; fi
+  # An old build has no `keep` in the filter that cuts the pauses out.
+  if have ffmpeg && ffmpeg -hide_banner -h filter=mpdecimate 2>/dev/null | grep -q '^ *keep '; then say "ffmpeg is installed"; return; fi
   say "Installing ffmpeg into $BIN_DIR (it cuts the pauses out of the QA videos)"
   local prefix
   prefix="$(dirname "$BIN_DIR")"
-  npm install --global --prefix "$prefix" "@ffmpeg-installer/ffmpeg@$FFMPEG_INSTALLER_VERSION" >/dev/null
-  ln -sfn "$(node -p 'require(process.argv[1]).path' "$prefix/lib/node_modules/@ffmpeg-installer/ffmpeg")" "$BIN_DIR/ffmpeg"
+  npm install --global --prefix "$prefix" "ffmpeg-static@$FFMPEG_STATIC_VERSION" >/dev/null
+  ln -sfn "$(node -p 'require(process.argv[1])' "$prefix/lib/node_modules/ffmpeg-static")" "$BIN_DIR/ffmpeg"
+  [ "$(command -v ffmpeg)" = "$BIN_DIR/ffmpeg" ] || warn "an older ffmpeg comes first on PATH: $(command -v ffmpeg)"
+}
+
+install_qa_tools() {
+  install_playwright_mcp
+  install_process_compose
+  install_ffmpeg
 }
 
 install_claude_plugins() {
@@ -158,6 +186,7 @@ report() {
     "revmux:$(have revmux && revmux --version | first_version)" \
     "playwright-mcp:$(have playwright-mcp && echo installed)" \
     "ffmpeg:$(have ffmpeg && echo installed)" \
+    "process-compose:$(have process-compose && process-compose version | first_version)" \
     "claude:$(have claude && claude --version | first_version)" \
     "codex:$(have codex && codex --version | first_version)" \
     "gh:$(have gh && gh --version | first_version)"; do
@@ -195,14 +224,14 @@ refresh_projects() {
 
 case "${1:-}" in
   project) connect_project "${2:-}" ;;
+  qa-tools) install_qa_tools ;;
   check) report ;;
   "")
     check_prerequisites
     install_archon
     install_bun
     install_revmux
-    install_playwright_mcp
-    install_ffmpeg
+    install_qa_tools
     install_claude_plugins
     install_pack
     link_skills
@@ -211,5 +240,5 @@ case "${1:-}" in
     report
     printf "\nNext: in a product repository, run /elf-setup-repo in Claude Code (in Codex, \$elf-setup-repo).\n"
     ;;
-  *) die "usage: $0 [project [<path>] | check]" ;;
+  *) die "usage: $0 [project [<path>] | qa-tools | check]" ;;
 esac

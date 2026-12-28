@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import type { Journal } from '../workflows/.shared/journal.ts';
 import { layOutTask } from '../workflows/.shared/lite.ts';
 import { reviewTask } from '../workflows/.shared/review.ts';
-import { CONTINUE, FAKE_ARCHON, fakeGitHub, fakePlaywright, fakeTools, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
+import { canStartApps, CONTINUE, FAKE_ARCHON, fakeGitHub, fakePlaywright, fakeTools, outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 type Pull = { url: string; number: number; title: string; head: string; base: string; draft: boolean; body: string; report?: string; checks?: object[]; mergeable?: string; comments?: object[]; threads?: object[]; silent?: boolean };
 type Picked = { number: number; kind: string; lite: boolean; step: string; task: string; prs: string; scenarios: string; qa: boolean; judge: boolean; requirements: string; report: boolean; question: string; base: string };
@@ -227,20 +227,22 @@ describe('a run from the plan to its pull requests', () => {
     expect(tasks.map(task => task.includes('two-pages.pdf'))).toEqual([false, false, false, true, false]);
   }, 60_000);
 
-  test("QA's apps start while the last pull request is reviewed", async () => {
+  test.skipIf(!canStartApps)("QA's apps start while the last pull request is reviewed", async () => {
     const server = `node -e "require('http').createServer((q, r) => r.end('up')).listen(process.env.PORT)"`;
     const w = world({ a: ['U1'], b: ['U2'] }, { qa_start_command: server }, [scenario('AE1')]);
-    const log = () => join(w.artifacts, 'qa-runtime', 'ahead.log');
+    const started = () => join(w.artifacts, 'qa-runtime', 'started.json');
     for (const step of ['unit U1', 'review a', 'unit U2']) {
       const picked = w.pick();
-      expect([picked.step, existsSync(log())]).toEqual([step, false]);
+      expect([picked.step, existsSync(started())]).toEqual([step, false]);
       if (picked.step === 'review a') w.reviewed(0, []);
       else w.commit(`${step.slice(5)}.txt`);
       w.record(picked, { author: done() });
     }
     expect(w.pick().step).toBe('review b');
-    for (let i = 0; i < 100 && !readFileSync(log(), 'utf8'); i += 1) await Bun.sleep(100);
-    expect(readFileSync(log(), 'utf8')).toContain('started: app at http://localhost:');
+    const [app] = JSON.parse(readFileSync(started(), 'utf8')).apps;
+    const up = () => fetch(app.url).then(r => r.text(), () => '');
+    for (let i = 0; i < 100 && !(await up()); i += 1) await Bun.sleep(100);
+    expect(await up()).toBe('up');
     runScript('engineer-qa/scripts/stop.ts', {}, { artifacts: w.artifacts, cwd: w.dir });
   }, 30_000);
 });

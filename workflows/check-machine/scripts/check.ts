@@ -7,8 +7,9 @@
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { emit, input, packDir, refuse } from 'archon:script';
-import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
+import { emit, input, refuse } from 'archon:script';
+import { loginProblem, qaUsers } from '../../.shared/qa-app.ts';
+import { playwrightDir } from '../../.shared/qa-browser.ts';
 import { MCP_FILE, requiredMcp, writeStepMcp } from '../../.shared/mcp.ts';
 import { paced } from '../../.shared/pace.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
@@ -99,7 +100,8 @@ export async function machineProblems(): Promise<string[]> {
 export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): string[] {
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
   const problems: string[] = [];
-  if (!playwrightDir()) problems.push('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine: run toolchain/setup.sh.');
+  if (!playwrightDir()) problems.push('playwright-mcp, the testers\' browser, is not installed on this machine: run toolchain/setup.sh.');
+  if (!Bun.which('process-compose')) problems.push('process-compose, which starts and stops the apps for QA, is not installed on this machine: run toolchain/setup.sh.');
   if (!Bun.which('ffmpeg')) problems.push('ffmpeg, which cuts the pauses out of the QA videos, is not installed on this machine: run toolchain/setup.sh.');
   const login = loginProblem(input('qa_login_test'), env);
   if (login) problems.push(login);
@@ -119,7 +121,7 @@ export async function qaTesterPathProblem(): Promise<string> {
   };
   const [first] = fixtureFiles(input('qa_fixtures').trim()).files;
   const dir = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
-  const problem = await testerPathProblem(settings, first, dir, join(packDir(), '.shared', 'qa-tool-guard.ts'));
+  const problem = await testerPathProblem(settings, first, dir);
   return problem && `Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem}`;
 }
 

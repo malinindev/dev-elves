@@ -1,45 +1,27 @@
-// The videos of the plan's main scenarios. The tester says when one starts and ends; qa-tool-guard
-// names the file and writes down when each of its actions ran, and the time the tester spent
-// thinking between them is cut out here.
+// The videos of the plan's main scenarios. The tester records each into the file it is told, and the
+// time it spent thinking between its actions, when nothing moves on the page, is cut out here.
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { keyOf } from './journal.ts';
 import { laneDir, QA_DIR } from './qa-app.ts';
 
 type Named = { id: string; device: string };
-/** One action of the tester's, by the clock, in ms. */
-export type Call = { from: number; to: number };
 
 /** The finished video of a scenario. */
 export const videoOf = (scenario: Named, dir = QA_DIR()) => join(dir, 'videos', `${keyOf(scenario).replace('@', '-')}.webm`);
-/** The video as it was recorded in a lane's folder, and the actions seen in it, a JSON line each. */
-export const rawVideo = (scenario: Named, laneFolder: string) => join(laneFolder, 'raw', `${keyOf(scenario).replace('@', '-')}.webm`);
-export const callsFile = (raw: string) => raw.replace(/webm$/, 'calls.jsonl');
+/** The video as its tester records it, in the lane's folder. */
+export const rawVideo = (scenario: Named, lane: number, dir = QA_DIR()) => join(laneDir(lane, dir), 'raw', `${keyOf(scenario).replace('@', '-')}.webm`);
 
-/** What is kept around an action, in seconds: the page as it was, and what the action brought. */
-const BEFORE_S = 0.3;
-const AFTER_S = 1.2;
-/** The parts of the video worth seeing, in seconds from its start; actions close together make one part. */
-export function parts(calls: Call[], start: number): [number, number][] {
-  return calls.filter(call => call.to > start).reduce<[number, number][]>((all, { from, to }) => {
-    const [begin, end] = [Math.max(0, (from - start) / 1000 - BEFORE_S), (to - start) / 1000 + AFTER_S];
-    const last = all.at(-1);
-    if (last && begin <= last[1]) last[1] = Math.max(last[1], end);
-    else all.push([begin, end]);
-    return all;
-  }, []);
-}
+/** Frames that repeat the one before are dropped, but for the first 30 of a stretch: a little over a second of it stays. */
+const CUT = 'mpdecimate=hi=64*6:lo=64*2:frac=0:keep=30,setpts=N/25/TB';
 
 /** Cuts the pauses out of a recording into `out`; a recording ffmpeg cannot cut is kept whole. */
 async function cut(raw: string, out: string): Promise<void> {
-  const [first, ...calls] = readFileSync(callsFile(raw), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Call);
-  const kept = parts(calls, first?.to ?? 0);
-  const ffmpeg = Bun.which('ffmpeg');
   mkdirSync(dirname(out), { recursive: true });
-  const select = kept.map(([from, to]) => `between(t,${from.toFixed(2)},${to.toFixed(2)})`).join('+');
-  const args = ['-loglevel', 'error', '-y', '-i', raw, '-vf', `select='${select}',setpts=N/25/TB`, '-r', '25', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '5', '-row-mt', '1', '-crf', '36', '-b:v', '0', out];
-  const failed = !ffmpeg ? 'ffmpeg is not installed: run toolchain/setup.sh' : !kept.length ? 'no action was recorded in it' : await new Promise<string>(resolve => {
+  const ffmpeg = Bun.which('ffmpeg');
+  const args = ['-loglevel', 'error', '-y', '-i', raw, '-vf', CUT, '-r', '25', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '5', '-row-mt', '1', '-crf', '36', '-b:v', '0', out];
+  const failed = !ffmpeg ? 'ffmpeg is not installed: run toolchain/setup.sh' : await new Promise<string>(resolve => {
     const child = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'], timeout: 5 * 60_000 });
     let said = '';
     child.stderr.on('data', chunk => (said += chunk));
@@ -52,15 +34,12 @@ async function cut(raw: string, out: string): Promise<void> {
 }
 
 /** Whether the tester recorded this scenario in its lane. */
-export const isRecorded = (scenario: Named, lane: number, dir = QA_DIR()) => {
-  const raw = rawVideo(scenario, laneDir(lane, dir));
-  return existsSync(raw) && existsSync(callsFile(raw));
-};
+export const isRecorded = (scenario: Named, lane: number, dir = QA_DIR()) => (statSync(rawVideo(scenario, lane, dir), { throwIfNoEntry: false })?.size ?? 0) > 0;
 /** Makes the finished video of each of these scenarios its lane recorded and that has none yet; one is there only whole. */
 export async function finishVideos(scenarios: (Named & { lane: number })[], dir = QA_DIR()) {
   await Promise.all(scenarios.filter(s => isRecorded(s, s.lane, dir) && !existsSync(videoOf(s, dir))).map(async s => {
     const [made, half] = [videoOf(s, dir), videoOf(s, dir).replace(/webm$/, 'half.webm')];
-    await cut(rawVideo(s, laneDir(s.lane, dir)), half);
+    await cut(rawVideo(s, s.lane, dir), half);
     renameSync(half, made);
   }));
 }
