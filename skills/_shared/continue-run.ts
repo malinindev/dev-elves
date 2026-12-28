@@ -11,7 +11,7 @@
 // touching a file of the checkout, and starts the new run with the inputs of the earlier one.
 // It never calls `archon workflow abandon`, which deletes the checkout with all not committed.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { EARLIER_RUNS, HEAD_FILE, isTooOld, TOO_OLD } from '../../workflows/.shared/earlier-run.ts';
 
@@ -118,7 +118,9 @@ const { item } = JSON.parse(spawnSync('archon', ['workflow', 'runs', '--item-of'
 // The last one's: a setting changed for a run that was then refused still counts.
 const { metadata } = runs.at(-1) as Run;
 const given = flags.flatMap((flag, at) => (flags[at - 1] === '--input' || flags[at - 1] === '--input-file' ? [flag.split('=')[0]] : []));
-const inputs = (metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => !given.includes(name)).flatMap(name => ['--input', `${name}=${metadata?.inputs?.[name] ?? ''}`]);
+/** What the workflow of this version takes: Archon refuses a setting that is gone since the earlier run. */
+const known = ['.pack/pack.yaml', 'engineer/engineer.yaml'].flatMap(file => Object.keys((Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../workflows', file), 'utf8')) as { inputs: object }).inputs));
+const inputs = (metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => known.includes(name) && !given.includes(name)).flatMap(name => ['--input', `${name}=${metadata?.inputs?.[name] ?? ''}`]);
 // From a checkout of the pack (`--workflow-source`) its workflows have no publisher in their names.
 const workflow = flags.includes('--workflow-source') ? 'engineer' : 'malinindev/dev-elves:engineer';
 const key = item?.key ? ['--item', item.key] : [];

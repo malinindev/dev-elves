@@ -1,14 +1,12 @@
 // Whether this machine can run Engineering for this repository, all at once and without starting a
 // task: the tools and their logins, the project's check commands on a clean checkout, the MCP servers
-// its tasks need, the gates a push passes (git hooks, Claude Code and Codex hooks), which the settings
-// must name, and blind QA's whole way, from the apps' start and the sign-in to a cut video.
+// its tasks need, and blind QA's whole way, from the apps' start and the sign-in to a cut video.
 // /elf-setup-repo runs it once per machine. Every tool is called the way a run calls it: the check
 // commands and `claude` through `bash -c`, not a login shell, which could put another `claude` first
 // on PATH.
-import { execFile, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
 import { MCP_FILE, stepServers, writeStepMcp } from '../../.shared/mcp.ts';
@@ -97,69 +95,6 @@ export async function machineProblems(): Promise<string[]> {
   return problems;
 }
 
-type Hook = { matcher?: string; hooks?: Record<string, unknown>[] };
-/** Whether a hook entry runs before the agent's shell tool (`Bash` in Claude Code and Codex). */
-const onShell = (entry: Hook) => {
-  if (!entry.matcher || entry.matcher === '*') return true;
-  try {
-    return new RegExp(entry.matcher).test('Bash');
-  } catch {
-    return entry.matcher === 'Bash';
-  }
-};
-
-type Gate = { id: string; where: string };
-/**
- * The gates a push from this checkout passes, each with where it is set. A git hook is named by
- * its kind (`git-pre-push`); a hook of Claude Code or Codex by its kind and its command, as the
- * first 8 characters of the command's SHA-256 (`claude-pretooluse:1a2b3c4d`), so a second hook of
- * the same kind, or a changed command, is a gate the settings do not cover yet.
- */
-export function publishGates(root = '.'): Gate[] {
-  const gates: Gate[] = [];
-  const hooks = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' }).stdout.trim();
-  for (const hook of ['pre-commit', 'pre-push']) {
-    const file = resolve(root, hooks, hook);
-    if (hooks && existsSync(file) && (statSync(file).mode & 0o111) !== 0) gates.push({ id: `git-${hook}`, where: file });
-  }
-  const configs = [['claude-pretooluse', '.claude/settings.json'], ['claude-pretooluse', '.claude/settings.local.json'], ['codex-pretooluse', '.codex/hooks.json']];
-  for (const [kind, file] of configs) {
-    const path = resolve(root, file);
-    const entries = existsSync(path) ? json<{ hooks?: { PreToolUse?: Hook[] } }>(readFileSync(path, 'utf8'), {}).hooks?.PreToolUse ?? [] : [];
-    // A hook that runs no command (one that calls a URL, say) is named by all it is set with. A
-    // hook is shown by its type and id alone: its command or settings may hold a token.
-    for (const hook of entries.filter(onShell).flatMap(entry => entry.hooks ?? [])) {
-      const command = typeof hook.command === 'string' ? hook.command : '';
-      const id = createHash('sha256').update(command || JSON.stringify(hook)).digest('hex').slice(0, 8);
-      gates.push({ id: `${kind}:${id}`, where: `${file}, a PreToolUse ${String(hook.type ?? 'command-less')} hook` });
-    }
-  }
-  return gates;
-}
-
-/**
- * What keeps the push gates from being met before the push, one line each: a gate publish_gates
- * does not name, or names without the check of final_checks or advisory_checks that covers it
- * (`id=<words of that check>`, or `id=none` for a gate that stops nothing). Those read the whole
- * branch, as a gate on the push does; one only in commit_checks runs after a fix alone.
- */
-export function gateProblems(listed: string, branchChecks: string, root = '.'): string[] {
-  const named = new Map(
-    listed
-      .split(',')
-      .map(entry => entry.trim())
-      .filter(Boolean)
-      .map(entry => [entry.split('=')[0].trim(), entry.includes('=') ? entry.slice(entry.indexOf('=') + 1).trim() : ''] as const),
-  );
-  return publishGates(root).flatMap(gate => {
-    const check = named.get(gate.id);
-    if (check === undefined) return [`The repository gates pushes with a hook publish_gates does not name as ${gate.id} (${gate.where}): run /elf-setup-repo, which folds its check into final_checks, so the final check catches what it would refuse at the push.`];
-    if (!check) return [`publish_gates names the gate ${gate.id} without the check that covers it: write it as ${gate.id}=<words of the final_checks command that runs its check over the whole branch>, or ${gate.id}=none when its script stops nothing (/elf-setup-repo does this).`];
-    if (check === 'none' || branchChecks.includes(check)) return [];
-    return [`publish_gates says the gate ${gate.id} is covered by "${check}", which neither final_checks nor advisory_checks runs: put that check into final_checks, over the whole branch as the gate reads it (commit_checks runs only after a fix), or run /elf-setup-repo.`];
-  });
-}
-
 /** What blind QA lacks to run, sign in and add files, one line each; nothing when QA is not set up. */
 export function qaProblems(env: NodeJS.ProcessEnv = process.env, root = '.'): string[] {
   if (!input('qa_start_command').trim() && !input('qa_apps').trim()) return [];
@@ -186,20 +121,6 @@ export async function qaTesterPathProblem(): Promise<string> {
   const dir = join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime', 'tester-check');
   const problem = await testerPathProblem(settings, first, dir, join(packDir(), '.shared', 'qa-tool-guard.ts'));
   return problem && `Blind QA's tester could not do its work here, checked on the way a scenario goes: ${problem}`;
-}
-
-// Keys 0.12.0 retired, each with the one that replaced it.
-const RETIRED = [
-  ['verify_command', 'commit_checks'],
-  ['integration_command', 'final_checks'],
-  ['qa_login', 'qa_login_test'],
-] as const;
-
-/** A retired key that is set while its replacement is empty: a run would silently skip what it did. */
-export function retiredKeyProblems(): string[] {
-  return RETIRED.filter(([old, replacement]) => input(old).trim() && !input(replacement).trim()).map(
-    ([old, replacement]) => `${old} is set but does nothing since 0.12.0, and ${replacement}, which replaced it, is empty: run /elf-setup-repo, which moves it.`,
-  );
 }
 
 /** The check commands that fail, each with the end of its output and the file that has all of it. */
@@ -241,7 +162,7 @@ export const startChecks = (setting: string) =>
   setting.split('\n').map(line => line.trim().replace(/^\/(?:\\.|[^/\\])+\/i?\s+/, '')).filter(Boolean);
 
 if (import.meta.main) {
-  const problems = [...retiredKeyProblems(), ...(await machineProblems()), ...qaProblems(), ...gateProblems(input('publish_gates'), `${input('final_checks')}\n${input('advisory_checks')}`)];
+  const problems = [...(await machineProblems()), ...qaProblems()];
   const required = requiredMcp(input('required_mcp'));
   const without = await writeStepMcp('', required.map(each => each.server));
   if (without) console.error(`Warning, not an error: ${without}`);

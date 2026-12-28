@@ -14,8 +14,9 @@ bad() { printf '\033[31mFAIL:\033[0m %s\n' "$*" >&2; fail=1; }
 
 step "Types and unit tests of the pack's scripts"
 bun install --frozen-lockfile >/dev/null
+mkdir -p types
+archon script types --out types/archon-script.d.ts >/dev/null
 bun run typecheck || bad "typecheck"
-archon script types --out types/archon-script.d.ts --check >/dev/null || bad "types/archon-script.d.ts is stale: run 'archon script types --out types/archon-script.d.ts'"
 archon script preload --out tests/archon-script.preload.ts >/dev/null
 bun test --parallel=4 --preload ./tests/archon-script.preload.ts tests/ || bad "unit tests"
 

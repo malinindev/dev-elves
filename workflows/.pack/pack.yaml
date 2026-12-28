@@ -12,13 +12,6 @@ inputs:
     default: true
     section: Approvals
     description: A human approves the specification before Specification finishes.
-  approve_plan:
-    type: bool
-    default: false
-    section: Approvals
-    description: >-
-      Not used since 0.10.0: Engineering does not wait for a person to approve its plan. Kept so
-      settings files of earlier versions still load; remove it from yours.
 
   doc_language:
     default: ""
@@ -58,18 +51,6 @@ inputs:
       A check that advises and never blocks, for one whose findings are an opinion or change from run to
       run, such as a check that asks a model. The author runs it once per pull request, before its review,
       and fixes what is right. $PR_BASE is the commit the pull request stands on. Empty: no such check.
-  verify_command:
-    default: ""
-    section: Checks
-    description: >-
-      Not used since 0.12.0: replaced by commit_checks. Kept so settings files of earlier versions still load;
-      /elf-setup-repo moves it.
-  integration_command:
-    default: ""
-    section: Checks
-    description: >-
-      Not used since 0.12.0: replaced by final_checks. Kept so settings files of earlier versions still load;
-      /elf-setup-repo moves it.
   start_checks:
     default: ""
     section: Checks
@@ -85,20 +66,6 @@ inputs:
       only reads>`, such as `amplitude: list the events of project 123456`. The check of a machine
       (/elf-setup-repo) makes each request once, through a small model. The agents get every MCP server Claude
       Code reaches on the machine either way. Empty: none.
-  publish_gates:
-    type: list
-    default: ""
-    section: Checks
-    description: >-
-      The gates on the way to a push that /elf-setup-repo found: git-pre-commit, git-pre-push, and
-      each hook of Claude Code or Codex on the shell tool as claude-pretooluse:<id> or
-      codex-pretooluse:<id>, the id the first 8 characters of its command's SHA-256 (of the hook's
-      compact JSON for a hook with no command). Each is written id=<words of the final_checks
-      or advisory_checks command that runs its check over the whole branch>, or id=none for a gate that stops
-      nothing. The check of a machine says which gate of the repository this list does not name, or names
-      without a check either of them runs. A push a gate refuses is fixed and
-      published again; the pack never gets around a gate. The one exception is a hook that runs an
-      advisory check and itself lets the same commits through the second time.
 
   qa_start_command:
     default: ""
@@ -152,12 +119,6 @@ inputs:
       second device). Every line names as many accounts. Only test accounts of a test
       environment: the tester sees and types them. Empty: one tester, and qa_login_test signs in
       one user with EW_QA_USER empty. With no qa_login_test, one tester works as a guest: testers without accounts of their own would share the app's data.
-  qa_login:
-    default: ""
-    section: QA
-    description: >-
-      Not used since 0.12.0: replaced by qa_login_test. Kept so settings files of earlier versions still load;
-      /elf-setup-repo moves it.
   qa_fixtures:
     default: ""
     section: QA
@@ -192,23 +153,6 @@ inputs:
       /elf-setup-repo finds them in the repository's past pull requests. Empty: no bot reviews are
       requested.
 
-  review_rounds:
-    default: "8"
-    section: Limits
-    description: >-
-      Not used since 0.18.0: the author has a pull request reviewed by revmux itself, whose rules end the
-      review. Kept so settings files of earlier versions still load; remove it from yours.
-  plan_review_rounds:
-    default: "5"
-    section: Limits
-    description: >-
-      Not used since 0.18.0: the plan gets three review rounds at most. Kept so settings files of
-      earlier versions still load; remove it from yours.
-  check_rounds:
-    default: "2"
-    section: Limits
-    description: >-
-      Not used since 0.13.0. Kept so settings files of earlier versions still load; remove it from yours.
   max_returns:
     default: "2"
     section: Limits
@@ -248,36 +192,30 @@ bindings:
       workflow: discovery
       outcome: continue
     inputs:
+      <<: &settings
+        approve_brief: { input: approve_brief }
+        approve_spec: { input: approve_spec }
+        stack: { input: stack }
+        review_bots: { input: review_bots }
+        max_returns: { input: max_returns }
+        commit_checks: { input: commit_checks }
+        final_checks: { input: final_checks }
+        advisory_checks: { input: advisory_checks }
+        qa_start_command: { input: qa_start_command }
+        qa_ready_path: { input: qa_ready_path }
+        qa_apps: { input: qa_apps }
+        qa_devices: { input: qa_devices }
+        qa_login_test: { input: qa_login_test }
+        qa_users: { input: qa_users }
+        qa_fixtures: { input: qa_fixtures }
+        qa_seed_command: { input: qa_seed_command }
+        start_checks: { input: start_checks }
+        required_mcp: { input: required_mcp }
+        doc_language: { input: doc_language }
+        title_language: { input: title_language }
       task: { input: task }
       target: { input: target }
       brief: { result: "" }
-      approve_brief: { input: approve_brief }
-      approve_spec: { input: approve_spec }
-      stack: { input: stack }
-      review_bots: { input: review_bots }
-      review_rounds: { input: review_rounds }
-      plan_review_rounds: { input: plan_review_rounds }
-      check_rounds: { input: check_rounds }
-      max_returns: { input: max_returns }
-      commit_checks: { input: commit_checks }
-      final_checks: { input: final_checks }
-      advisory_checks: { input: advisory_checks }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
-      qa_start_command: { input: qa_start_command }
-      qa_ready_path: { input: qa_ready_path }
-      qa_apps: { input: qa_apps }
-      qa_devices: { input: qa_devices }
-      qa_login_test: { input: qa_login_test }
-      qa_users: { input: qa_users }
-      qa_login: { input: qa_login }
-      qa_fixtures: { input: qa_fixtures }
-      qa_seed_command: { input: qa_seed_command }
-      publish_gates: { input: publish_gates }
-      start_checks: { input: start_checks }
-      required_mcp: { input: required_mcp }
-      doc_language: { input: doc_language }
-      title_language: { input: title_language }
   engineer-after-specify:
     workflow: engineer
     resource: engineer
@@ -286,35 +224,9 @@ bindings:
       workflow: specify
       outcome: continue
     inputs:
+      <<: *settings
       task: { input: task }
       spec: { result: "" }
-      approve_brief: { input: approve_brief }
-      approve_spec: { input: approve_spec }
-      stack: { input: stack }
-      review_bots: { input: review_bots }
-      review_rounds: { input: review_rounds }
-      plan_review_rounds: { input: plan_review_rounds }
-      check_rounds: { input: check_rounds }
-      max_returns: { input: max_returns }
-      commit_checks: { input: commit_checks }
-      final_checks: { input: final_checks }
-      advisory_checks: { input: advisory_checks }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
-      qa_start_command: { input: qa_start_command }
-      qa_ready_path: { input: qa_ready_path }
-      qa_apps: { input: qa_apps }
-      qa_devices: { input: qa_devices }
-      qa_login_test: { input: qa_login_test }
-      qa_users: { input: qa_users }
-      qa_login: { input: qa_login }
-      qa_fixtures: { input: qa_fixtures }
-      qa_seed_command: { input: qa_seed_command }
-      publish_gates: { input: publish_gates }
-      start_checks: { input: start_checks }
-      required_mcp: { input: required_mcp }
-      doc_language: { input: doc_language }
-      title_language: { input: title_language }
   specify-for-engineer:
     workflow: specify
     resource: specify
@@ -324,36 +236,10 @@ bindings:
       workflow: engineer
       outcome: needs-spec
     inputs:
+      <<: *settings
       task: { input: task }
       target: engineer
       reason: { result: /summary }
-      approve_brief: { input: approve_brief }
-      approve_spec: { input: approve_spec }
-      stack: { input: stack }
-      review_bots: { input: review_bots }
-      review_rounds: { input: review_rounds }
-      plan_review_rounds: { input: plan_review_rounds }
-      check_rounds: { input: check_rounds }
-      max_returns: { input: max_returns }
-      commit_checks: { input: commit_checks }
-      final_checks: { input: final_checks }
-      advisory_checks: { input: advisory_checks }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
-      qa_start_command: { input: qa_start_command }
-      qa_ready_path: { input: qa_ready_path }
-      qa_apps: { input: qa_apps }
-      qa_devices: { input: qa_devices }
-      qa_login_test: { input: qa_login_test }
-      qa_users: { input: qa_users }
-      qa_login: { input: qa_login }
-      qa_fixtures: { input: qa_fixtures }
-      qa_seed_command: { input: qa_seed_command }
-      publish_gates: { input: publish_gates }
-      start_checks: { input: start_checks }
-      required_mcp: { input: required_mcp }
-      doc_language: { input: doc_language }
-      title_language: { input: title_language }
   discovery-for-specify:
     workflow: discovery
     resource: discovery
@@ -363,33 +249,7 @@ bindings:
       workflow: specify
       outcome: needs-brief
     inputs:
+      <<: *settings
       task: { input: task }
       target: { input: target }
       reason: { result: /summary }
-      approve_brief: { input: approve_brief }
-      approve_spec: { input: approve_spec }
-      stack: { input: stack }
-      review_bots: { input: review_bots }
-      review_rounds: { input: review_rounds }
-      plan_review_rounds: { input: plan_review_rounds }
-      check_rounds: { input: check_rounds }
-      max_returns: { input: max_returns }
-      commit_checks: { input: commit_checks }
-      final_checks: { input: final_checks }
-      advisory_checks: { input: advisory_checks }
-      verify_command: { input: verify_command }
-      integration_command: { input: integration_command }
-      qa_start_command: { input: qa_start_command }
-      qa_ready_path: { input: qa_ready_path }
-      qa_apps: { input: qa_apps }
-      qa_devices: { input: qa_devices }
-      qa_login_test: { input: qa_login_test }
-      qa_users: { input: qa_users }
-      qa_login: { input: qa_login }
-      qa_fixtures: { input: qa_fixtures }
-      qa_seed_command: { input: qa_seed_command }
-      publish_gates: { input: publish_gates }
-      start_checks: { input: start_checks }
-      required_mcp: { input: required_mcp }
-      doc_language: { input: doc_language }
-      title_language: { input: title_language }
