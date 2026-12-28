@@ -846,7 +846,7 @@ toolchain/                       версии, установка, validate.sh
 | Playwright MCP | 0.0.87 | `toolchain/versions.env` |
 | Bun | 1.4.5 | `toolchain/versions.env` |
 | process-compose | 1.130.0 | `toolchain/versions.env` |
-| ffmpeg | `ffmpeg-static` 5.3.0, если нет своего или он старый; на macOS из Homebrew | `toolchain/versions.env` |
+| ffmpeg | `ffmpeg-static` 5.3.0, если нет своего 5.0+ | `toolchain/versions.env` |
 
 ## Лицензия
 

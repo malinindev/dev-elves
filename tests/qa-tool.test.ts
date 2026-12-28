@@ -1,11 +1,12 @@
 // The tester's browser as a lane gets it: Playwright's own MCP server, Chromium, process-compose and
 // ffmpeg. CI installs them (toolchain/setup.sh qa-tools); a machine without them leaves these tests out.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { laneDir, type Settings } from '../workflows/.shared/qa-app.ts';
 import { openBrowser, type Server, signInProblem, testerBrowser, type Tester } from '../workflows/.shared/qa-browser.ts';
+import { finishVideos, rawVideo, videoOf } from '../workflows/.shared/qa-video.ts';
 import { testerPathProblem } from '../workflows/.shared/qa-tester-check.ts';
 import { PACK, scratch } from './helpers.ts';
 
@@ -187,6 +188,21 @@ describe.skipIf(lacks.length > 0)("the tester's browser", () => {
     await tool('browser_file_upload', { paths: [join(qa, pdf)] });
     expect(await tool('browser_snapshot')).toContain('Page Title: bill.pdf');
   }, 60_000);
+
+  test('a video loses its pauses, and what a click brought right after the click is seen for over a second', async () => {
+    const { qa } = inRun();
+    const scenario = { id: 'AE1', device: 'desktop', lane: 1 };
+    const raw = rawVideo(scenario, 1, qa);
+    mkdirSync(dirname(raw), { recursive: true });
+    // Nothing for 3 s, the click, its result 0.6 s later, then nothing for 4.4 s.
+    const page = "color=white:s=320x180:r=25:d=8,drawbox=20:20:60:40:gray:fill:enable='gte(t,3)',drawbox=120:80:90:60:black:fill:enable='gte(t,3.6)'";
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', page, '-c:v', 'libvpx-vp9', '-deadline', 'realtime', raw]);
+    await finishVideos([scenario], qa);
+    const seconds = Number(/Duration: 00:00:([\d.]+)/.exec(spawnSync('ffmpeg', ['-i', videoOf(scenario, qa)], { encoding: 'utf8' }).stderr)?.[1]);
+    // 1.2 s of the start, 0.6 s of the click, and at least 1.2 s of the result.
+    expect(seconds).toBeGreaterThan(3);
+    expect(seconds).toBeLessThan(5);
+  }, 30_000);
 
   /** An app that signs in by a link, `/sign-in?user=<name>`, and shows who is signed in. */
   const app = `bun -e 'Bun.serve({ port: Number(process.env.PORT), fetch: r => { const u = new URL(r.url); if (u.pathname === "/sign-in") return new Response("", { status: 302, headers: { location: "/", "set-cookie": "user=" + u.searchParams.get("user") + "; Path=/" } }); const user = (r.headers.get("cookie") ?? "").match(/user=([^;]*)/)?.[1] ?? "guest"; return new Response("<h1>Signed in as " + user + "</h1>", { headers: { "content-type": "text/html" } }); } })'`;
