@@ -9,6 +9,8 @@ import { remarks } from './remarks.ts';
 import { configDir, OPEN_FINDINGS, reviewTask, tasksDir } from './review.ts';
 
 const steps = join(import.meta.dir, '..', 'engineer-deliver', 'steps');
+/** How a comment is judged and answered: the same text /elf-pr goes by. */
+const comments = () => readFileSync(join(import.meta.dir, 'comments.md'), 'utf8').trim();
 
 /** A template with every `{{name}}` filled in; a name without a value is a mistake, not a blank. */
 export function fill(name: string, values: Record<string, string>): string {
@@ -129,7 +131,7 @@ function values(journal: Journal, step: Step, settings: Settings): Record<string
       };
     }
     case 'fix-delivery':
-      return { ...common, watched: artifact('ship', 'watch.md'), push: pushText(journal, common), affected: affected(journal, common), remarks: remarkList(), only: step.only_ci ? 'Only red CI is fixed from now on: leave the comments, they go to the report.' : '' };
+      return { ...common, watched: artifact('ship', 'watch.md'), comments: comments(), reply: join(import.meta.dir, 'reply.ts'), push: pushText(journal, common), affected: affected(journal, common), remarks: remarkList(), only: step.only_ci ? 'Only red CI is fixed from now on: leave the comments, they go to the report.' : '' };
     default:
       return common;
   }

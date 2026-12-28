@@ -760,6 +760,9 @@ describe('a stack on GitHub', () => {
       }
       if (picked.step !== 'fix-delivery') return undefined;
       expect(readFileSync(join(w.artifacts, 'ship', 'watch.md'), 'utf8')).toContain('conflict with main');
+      // The rules of a short answer, and the script that holds the author to them.
+      expect(picked.task).toContain('| Fixed another way | `Fixed, renamed to isSidebarOpen` |');
+      expect(existsSync(/^`<reply\.ts>` is `(.+?)`/m.exec(picked.task)?.[1] ?? '')).toBe(true);
       w.git('rebase', '-q', '--update-refs', 'main');
       w.git('checkout', '-q', a);
       w.commit('settled.txt');

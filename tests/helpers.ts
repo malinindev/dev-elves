@@ -219,7 +219,11 @@ if (area === 'pr' && action === 'list') {
   const number = Number(args.find(arg => arg.startsWith('number=')).slice(7));
   const pr = github.prs.find(each => each.number === number);
   if (pr.silent) process.exit(1);
-  console.log(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: pr.threads ?? [] }, reviews: { nodes: pr.reviews ?? [] }, comments: { nodes: pr.comments ?? [] }, reviewRequests: { nodes: [] } } } } }));
+  // A page for each of the lists, as \`--paginate --slurp\` gives them.
+  const query = args.find(arg => arg.startsWith('query='));
+  const lists = { reviewThreads: pr.threads, reviews: pr.reviews, comments: pr.comments };
+  const asked = Object.keys(lists).find(name => query.includes(name + '(first: 100'));
+  console.log(JSON.stringify([{ data: { repository: { pullRequest: { [asked]: { nodes: lists[asked] ?? [] }, reviewRequests: { nodes: [] } } } } }]));
 } else {
   console.error('fake gh does not know: ' + args.join(' '));
   process.exit(1);

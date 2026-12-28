@@ -9,89 +9,24 @@ import { type Journal, read, type Red } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 import { paced } from '../../.shared/pace.ts';
 import { gh, published, type Published, SEEN, SEEN_NEXT } from '../../.shared/pull-requests.ts';
+import { type Bot, botsOf, type Check, checksOf, type Note, openNotes, plain, said, type Said, type Thread } from '../../.shared/pull-request-view.ts';
 
-type Check = { __typename?: string; name?: string; workflowName?: string; context?: string; status?: string; conclusion?: string; state?: string; detailsUrl?: string; targetUrl?: string; startedAt?: string };
 type View = { headRefOid: string; mergeable: string; statusCheckRollup: Check[] };
-type Note = { id: string; author: string; human: boolean; at: number; body: string; url: string; commit?: string };
-type Thread = { id: string; path: string; line: number | null; comments: Note[] };
-type Said = { threads: Thread[]; notes: Note[]; requested: string[] };
-export type Bot = { login: string; command: string };
 
 const POLL_MS = paced('EW_POLL_MS', 60_000);
 /** How long CI and the bots have, and how long a check has to show up at all. */
 const WAIT_MS = paced('EW_WAIT_MS', 60 * 60_000);
 const APPEAR_MS = Math.min(WAIT_MS, 5 * 60_000);
 
-export const botsOf = (setting: string): Bot[] =>
-  setting.split('\n').map(line => /^\s*(\S+?):\s+(.+?)\s*$/.exec(line)).filter(m => m !== null).map(m => ({ login: m[1] ?? '', command: m[2] ?? '' }));
-const plain = (login: string) => login.toLowerCase().replace(/\[bot\]$/, '').replace(/^app\//, '');
-
-/** The latest run of each check, and whether it is over and red. */
-export function checksOf(rollup: Check[]): { name: string; over: boolean; red: boolean; url: string }[] {
-  const latest = new Map<string, Check>();
-  for (const check of rollup) {
-    // Two workflows may each have a job of one name.
-    const name = [check.workflowName, check.name ?? check.context ?? 'a check'].filter(Boolean).join(' / ');
-    const before = latest.get(name);
-    if (!before || (check.startedAt ?? '') >= (before.startedAt ?? '')) latest.set(name, check);
-  }
-  return [...latest].map(([name, c]) => {
-    const status = c.__typename === 'StatusContext';
-    const over = status ? !['PENDING', 'EXPECTED'].includes(c.state ?? '') : c.status === 'COMPLETED';
-    const fine = status ? c.state === 'SUCCESS' : ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion ?? '');
-    return { name, over, red: over && !fine, url: c.detailsUrl ?? c.targetUrl ?? '' };
-  });
-}
-
-const QUERY = `query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
-  reviewThreads(last: 100) { nodes { id isResolved path line comments(first: 50) { nodes { id author { login __typename } createdAt body url commit { oid } } } } }
-  reviews(last: 50) { nodes { id author { login __typename } createdAt body url commit { oid } } }
-  comments(last: 50) { nodes { id author { login __typename } createdAt body url } }
-  reviewRequests(last: 50) { nodes { requestedReviewer { ... on Bot { login } ... on User { login } } } } } } }`;
-type Raw = { id: string; author: { login: string; __typename: string } | null; createdAt: string; body: string; url: string; commit?: { oid: string } | null };
-const note = (raw: Raw): Note => ({ id: raw.id, author: raw.author?.login ?? 'ghost', human: raw.author?.__typename === 'User', at: Date.parse(raw.createdAt), body: raw.body, url: raw.url, commit: raw.commit?.oid });
-
-function said(pr: Published): Said | null {
-  const [, owner, repo] = /github\.com\/([^/]+)\/([^/]+)\/pull/.exec(pr.url) ?? [];
-  const asked = gh('api', 'graphql', '-f', `query=${QUERY}`, '-F', `owner=${owner}`, '-F', `repo=${repo}`, '-F', `number=${pr.number}`);
-  if (!asked.ok) return null;
-  const found = JSON.parse(asked.out).data.repository.pullRequest as {
-    reviewThreads: { nodes: { id: string; isResolved: boolean; path: string; line: number | null; comments: { nodes: Raw[] } }[] };
-    reviews: { nodes: Raw[] }; comments: { nodes: Raw[] }; reviewRequests: { nodes: { requestedReviewer: { login?: string } | null }[] };
-  };
-  return {
-    threads: found.reviewThreads.nodes.filter(t => !t.isResolved).map(t => ({ id: t.id, path: t.path, line: t.line, comments: t.comments.nodes.map(note) })),
-    notes: [...found.reviews.nodes, ...found.comments.nodes].map(note),
-    requested: found.reviewRequests.nodes.map(n => n.requestedReviewer?.login ?? '').filter(Boolean),
-  };
-}
-
-/**
- * The top-level comments of known review bots that ask for nothing: a clean verdict of Codex,
- * Bugbot or Copilot, a stale review, a summary of what stands in the threads. A text that is none
- * of these waits for an answer.
- */
-const NOTHING_TO_ANSWER = [
-  /^Codex Review: Didn.t find any major issues/,
-  /^<!-- codex-pull-request-review-summary -->/,
-  /^✅ Bugbot reviewed your changes and found no new issues/,
-  /^<!-- BUGBOT_REVIEW_STALE -->/,
-  /^## PR Summary\s*<!-- CURSOR_SUMMARY -->/,
-  /^### 🟢 Approval recommended/,
-];
-const BOT_MARK = /^<!-- (?:codex-review-receipt:v\d+|BUGBOT_REVIEW|ccr-overview-v\d+) -->\s*/;
-const asksNothing = (n: Note) => !n.human && NOTHING_TO_ANSWER.some(text => text.test(n.body.trim().replace(BOT_MARK, '')));
-
 /**
  * What still waits for an answer: an open thread or a top-level comment of a person or a review bot
  * with something not seen on an earlier watch. What the run itself wrote needs none, but a thread
  * a person opened under the run's own GitHub account does.
  */
-export function waiting(found: Said, seen: Set<string>, me: string, bots: Bot[]): { threads: Thread[]; notes: Note[] } {
-  const reviewer = (n: Note) => n.author !== me && (n.human || bots.some(b => plain(b.login) === plain(n.author)));
+export function waiting(found: Pick<Said, 'threads' | 'notes'>, seen: Set<string>, me: string, bots: Bot[]): { threads: Thread[]; notes: Note[] } {
   return {
     threads: found.threads.filter(t => t.comments.some((c, i) => !seen.has(c.id) && (i === 0 || c.author !== me))),
-    notes: found.notes.filter(n => n.body.trim() && !seen.has(n.id) && reviewer(n) && !asksNothing(n)),
+    notes: openNotes(found.notes, seen, me, bots),
   };
 }
 
@@ -153,7 +88,10 @@ async function watch(journal: Journal) {
       const got = gh('pr', 'view', pr.url, '--json', 'headRefOid,mergeable,statusCheckRollup');
       return got.ok ? (JSON.parse(got.out) as View) : null;
     });
-    found = prs.map(said);
+    found = prs.map(pr => {
+      const got = said(pr.url);
+      return typeof got === 'string' ? null : got;
+    });
     me ||= gh('api', 'user', '--jq', '.login').out.trim();
     // Every question of the hour would fail the same way.
     if (views.some(view => !view) || !me) signIn = expiredLogin();
@@ -177,7 +115,7 @@ async function watch(journal: Journal) {
     ...(views[i]?.mergeable === 'CONFLICTING' ? [{ name: `conflict with ${pr.base}`, pr: pr.number, at: i, url: pr.url }] : []),
     ...checksOf(views[i]?.statusCheckRollup ?? []).filter(c => c.red).map(c => ({ name: c.name, pr: pr.number, at: i, url: c.url })),
   ]);
-  const open = prs.map((pr, i) => ({ pr, ...waiting((me && found[i]) || { threads: [], notes: [], requested: [] }, seen, me, bots) }));
+  const open = prs.map((pr, i) => ({ pr, ...waiting((me && found[i]) || { threads: [], notes: [] }, seen, me, bots) }));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'watch.md'), told(prs, red, open));
   // Comments nobody could be given an answer to are not seen yet.
