@@ -19,7 +19,7 @@ Two files hold the setup:
 
 ## 1. Connect
 
-- `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
+- `archon --version` prints 0.20.x. If `archon` is missing, tell the user to install
   dev-elves with the command from its README, and stop.
 - `<repo>` is the repository's main checkout:
   `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git worktree that
@@ -270,10 +270,10 @@ Leave the user's checkout as it is; work in a temporary one.
 
 Once per machine, and again when a tool, a login or a setting changed: a run itself checks nothing
 before it starts, so what is missing here would stop it halfway. After a pull request (5b), do this
-once it is merged. From `<repo>`:
+once it is merged. `<project>` is the `id` of `<repo>` in `archon project list --json`:
 
 ```bash
-archon workflow run malinindev/dev-elves:check-machine --cwd <repo> --item check-machine --detach --json
+archon workflow run --workflow malinindev/dev-elves:check-machine --project <project> --item check-machine --no-follow --json
 archon workflow wait <runId> --json --timeout 3600
 ```
 

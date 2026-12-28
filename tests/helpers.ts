@@ -227,14 +227,18 @@ export const FAKE_ARCHON = `#!/usr/bin/env bun
 import { readFileSync, writeFileSync } from 'node:fs';
 const file = process.env.FAKE_RUNS;
 const runs = JSON.parse(readFileSync(file, 'utf8'));
-const [, action, id] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const action = args[1];
+const flag = name => args[args.indexOf(name) + 1];
+const [ref, asked] = (args.includes('--ref') ? flag('--ref') : '').split(':');
+const id = ref || (args.includes('--run') ? flag('--run') : args[2]);
 const set = change => { Object.assign(runs[id], change); writeFileSync(file, JSON.stringify(runs)); };
 if (action === 'get') console.log(JSON.stringify(runs[id]));
 else if (action === 'runs') console.log(JSON.stringify({ item: { key: 'PDF-7' }, runs: [] }));
 else if (action === 'wait') console.log(JSON.stringify(runs[id].asks ? { attention: { occurrence: runs[id].asks } } : {}));
 else if (action === 'cancel' && runs[id].status === 'running' && !runs[id].dead) set({ status: 'cancelled' });
-else if (action === 'respond' && process.argv[5] === 'continue' && process.argv[7] === runs[id].asks) set({ status: 'running' });
+else if (action === 'answer' && flag('--choose') === 'continue' && asked === runs[id].asks) set({ asks: undefined });
 else if (action === 'resume' && !runs[id].asks) set({ status: 'running', dead: false });
-else if (action === 'run') { writeFileSync(file + '.started', JSON.stringify(process.argv.slice(2))); console.log('{}'); }
+else if (action === 'run') { writeFileSync(file + '.started', JSON.stringify(args)); console.log('{}'); }
 else process.exit(1);
 `;

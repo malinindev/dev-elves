@@ -21,7 +21,7 @@ function runsOf(runs: Record<string, { status?: string; from?: string; files?: s
     mkdirSync(join(root, 'artifacts', 'runs', id, 'build'));
     for (const name of files) writeFileSync(join(root, 'artifacts', 'runs', id, name), '[]');
     return [id, {
-      id, status, started_at: `2026-12-23T0${at}:00:00Z`, workflow_name: 'engineer', output_root: root, adopted_from_run_id: from,
+      id, status, started_at: `2026-12-23T0${at}:00:00Z`, workflow_name: 'engineer', codebase_id: 'project-1', output_root: root, adopted_from_run_id: from,
       leave_behind: { worktree, worktreeLive: true, branch: 'archon/task', adopted_by: names.filter(name => runs[name]?.from === id) }, metadata: { inputs: { task: 'x' } }, ...more,
     }];
   })));
@@ -64,8 +64,8 @@ describe('the run it goes on from', () => {
   test('gives its inputs unless a later one, refused before it began, was started with others', () => {
     const more = { metadata: { inputs: { task: 'x', final_checks: 'npm test', stack: 'auto', review_rounds: '8' }, dispatch: { supplied_inputs: ['task', 'final_checks', 'review_rounds'] } } };
     const go = runsOf({ a: {}, refused: { from: 'a', files: [], more } });
-    expect(go('refused').flags).toContain('--item PDF-7 --adopt a --input task=x --input final_checks=npm test --detach');
-    expect(go('refused', '--input', 'final_checks=y').flags).toContain('--adopt a --input task=x --input final_checks=y --detach');
+    expect(go('refused').flags).toContain('workflow run --workflow malinindev/dev-elves:engineer --project project-1 --item PDF-7 --adopt a --input task=x --input final_checks=npm test --no-follow');
+    expect(go('refused', '--input', 'final_checks=y').flags).toContain('--adopt a --input task=x --input final_checks=y --no-follow');
   });
   test('is none while another run goes on with the work, also when a refused one is named', () => {
     const go = runsOf({ a: {}, refused: { from: 'a', files: [] }, c: { from: 'a', status: 'running' } });

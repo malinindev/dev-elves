@@ -5,20 +5,21 @@ here names the workflow and its inputs. Talk to the user in their language; keep
 
 ## 1. Check the machine and the project
 
-- `archon --version` prints 0.19.x. If `archon` is missing, tell the user to install
+- `archon --version` prints 0.20.x. If `archon` is missing, tell the user to install
   dev-elves with the command from its README, and stop.
 - The current directory is inside the product repository. `<repo>` is the repository's main
   checkout: `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git
   worktree that is the main checkout, not the worktree: Archon reads the pack's settings from the
   directory a run starts in, and they live in the main checkout.
-- The repository is set up: `archon project list --json` lists `<repo>`. If not, tell the user
+- The repository is set up: `archon project list --json` lists `<repo>` as a `path`; its `id` is the
+  `<project>` of the commands below. If not, tell the user
   to run `/elf-setup-repo` (in Codex, `$elf-setup-repo`) first, and stop.
 - When `<repo>/.archon/packs/malinindev.dev-elves.yaml` is missing, say in one line
   that blind QA will not run without settings (not for `/elf-engineer-lite`, which has none), and the author
   will look for the project's checks itself, and that `/elf-setup-repo` finds both; then go on.
 
-Run every `archon` command from `<repo>` (`cd <repo> && archon …`): `approve`, `reject` and
-`respond` refuse to run outside a git checkout.
+Run every `archon` command from `<repo>` (`cd <repo> && archon …`): `workflow runs --item` reads the
+project from the directory.
 
 ## 2. Pick the item
 
@@ -34,8 +35,8 @@ All runs of one task share an Archon item, so stages pass results to each other.
 ## 3. Start
 
 ```bash
-archon workflow run malinindev/dev-elves:<workflow> --cwd <repo> --item <key> \
-  --input task="<the task text>" [--input <setting>=<value> ...] --detach --json
+archon workflow run --workflow malinindev/dev-elves:<workflow> --project <project> --item <key> \
+  --input task="<the task text>" [--input <setting>=<value> ...] --no-follow --json
 ```
 
 Keep the task text complete: the problem, why it matters, the expected outcome and any
@@ -71,29 +72,30 @@ Keep the current run's ID; it changes when one stage starts the next.
    (`archon workflow artifacts <runId> spec.diff`), and the check's line, not the
    whole document again. When the message carries an open question, put it to the user too: their answer goes
    back as a requested change. Then ask: approve, request changes (with what to change), or stop.
-   Answer with the occurrence from the wait, then wait again on the same run:
-   - approve: `archon workflow approve <runId> --occurrence <occ> --detach`
-   - changes: `archon workflow reject <runId> "<the user's words>" --occurrence <occ> --detach`
-   - stop: `archon workflow respond <runId> stop "<reason>" --occurrence <occ> --detach`
+   Answer with the `ref` from the wait (`attention.ref`, `<runId>:<occurrence>`):
+   - approve: `archon workflow answer --ref <ref> --choose approve`
+   - changes: `archon workflow answer --ref <ref> --choose reject --text "<the user's words>"`
+   - stop: `archon workflow answer --ref <ref> --choose stop --text "<reason>"`
+
+   **After every answer**, here and below, set the run going with `archon workflow resume --run <runId>`: an
+   answer alone is only recorded. A refusal that the run is live already is fine: Archon's server went
+   on with it first. Then wait again on the same run.
 3. **Paused after 48 hours** (Engineering; `form` is `select` with `continue` and `stop`): say what
    is done and what is left, from the `journal.json` artifact (`prs` with their units and status,
    `stage`), and ask whether to go on. `continue` works on for 48 hours more, `stop` publishes the
-   pull requests that are ready: `archon workflow respond <runId> <continue|stop> --occurrence <occ>
-   --detach`. Then wait again on the same run.
+   pull requests that are ready: `archon workflow answer --ref <ref> --choose <continue|stop>`.
    **Paused for a sign-in** (Engineering; the message names what to sign in to and the command): a
    login expired, and the run does not go on without it. Show the user the message and the machine the run
    is on, and wait for their word. Once they have signed in, check it with the tool's own status
    command (`gh auth status`, `codex login status`, `claude auth status`), answer `archon workflow
-   respond <runId> continue --occurrence <occ> --detach` and wait again: the step is done again from
-   where it was. When Claude's own login expired, the run fails instead; after the sign-in,
-   `archon workflow resume <runId> --detach`.
+   answer --ref <ref> --choose continue`: the step is done again from where it was. When Claude's own login expired, the run fails instead; after the sign-in,
+   `archon workflow resume --run <runId>`.
    **Paused for an MCP server** (any stage; `form` is `select` with `continue` and `without`): a server
    the work needs does not answer or asks for a sign-in. Show the message. `continue` once the user has
    seen to it (`claude mcp list` shows it connected), `without` when they want the work done as far as it
-   goes without it: `archon workflow respond <runId> <continue|without> --occurrence <occ> --detach`.
-   Then wait again on the same run.
+   goes without it: `archon workflow answer --ref <ref> --choose <continue|without>`.
    **Paused with a question** (`form` is `message`): put the question to the user and answer with
-   `archon workflow approve <runId> "<their answer>" --occurrence <occ> --detach`.
+   `archon workflow answer --ref <ref> --text "<their answer>"`.
 4. **Finished**: read the result with `archon workflow get <runId> --json`
    (`terminal_record.returns.value`; the outcome is also `completed_outcome`) and say what
    happened in one or two lines:
@@ -128,10 +130,10 @@ Keep the current run's ID; it changes when one stage starts the next.
      same item. Stop following.
    - The run itself `failed` (no outcome): show the error from `archon workflow get <runId> --json`.
      - A tool or a login is missing on the machine: the message names it. It is the user's to fix, and
-       `/elf-setup-repo` checks the whole machine; then `archon workflow resume <runId> --detach`.
+       `/elf-setup-repo` checks the whole machine; then `archon workflow resume --run <runId>`.
      - A step failed on the infrastructure (the model's service, the network, a timeout, a restart
        of the machine, an MCP server that "could not connect" or does not answer, also when the message says that
-       retrying will not help): continue it yourself with `archon workflow resume <runId> --detach`, say so in one
+       retrying will not help): continue it yourself with `archon workflow resume --run <runId>`, say so in one
        line, and wait again on the same run. The run keeps its journal and does nothing twice.
        When it fails again at the same place, resume once more after 10 minutes; a third time,
        show the error and stop following. A usage limit is not such a failure until it resets:

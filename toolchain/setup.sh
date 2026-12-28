@@ -44,10 +44,23 @@ check_prerequisites() {
   have timeout || have gtimeout || die "the 'timeout' command is required to stop the QA app of a cancelled run (macOS: brew install coreutils)"
 }
 
+# A run of the old Archon would go on under the new one: they all have to end first. The database is
+# changed by the first start of the new one, so it is copied.
+leave_old_archon() {
+  local home="${ARCHON_HOME:-$HOME/.archon}" old working
+  old="$(archon --version | first_version)"
+  working="$(archon workflow status --all --json 2>/dev/null | jq -r '.runs[]? | "  \(.id)  \(.workflow_name)  \(.status)"' || true)"
+  [ -z "$working" ] || die "Archon $old still has runs. Let each end, or stop it with 'archon workflow cancel <run-id>', then run this again:
+$working"
+  mkdir -p "$home/backups/archon-$old"
+  cp "$home"/archon.db* "$home/backups/archon-$old/" 2>/dev/null || true
+}
+
 install_archon() {
   if have archon && [ "$(archon --version | first_version)" = "$ARCHON_VERSION" ]; then
     say "Archon $ARCHON_VERSION is installed"
   else
+    ! have archon || leave_old_archon
     say "Installing Archon $ARCHON_VERSION"
     curl -fsSL https://archon.diy/install | VERSION="v$ARCHON_VERSION" bash -s -- --providers claude,codex
   fi
@@ -206,7 +219,7 @@ connect_project() {
   repo="$(git -C "$repo" rev-parse --show-toplevel)" || die "$repo is not a git checkout"
   slug="$(cd "$repo" && gh repo view --json nameWithOwner --jq .nameWithOwner)" || die "gh cannot see the GitHub repository of $repo"
   say "Registering $repo with Archon"
-  archon project add "$repo" >/dev/null
+  archon project add --path "$repo" >/dev/null
   say "Registering the chain (Discovery -> Specification -> Engineering) for github.com/$slug"
   archon pack bindings "$PACK_KEY" --repo "github.com/$slug" --cwd "$repo" --apply
   say "Connected $repo"

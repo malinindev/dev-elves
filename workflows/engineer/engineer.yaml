@@ -138,3 +138,16 @@ nodes:
       base: { from: $start.output.base, if_skipped: "" }
       result_node: finish
       files: '{"plan": "doc.md", "report": "report.md", "qa_report": "qa/report.md", "remarks": "remarks.md", "timing": "timing.md"}'
+
+  - id: leave-checkout
+    display: { label: "Leave the checkout" }
+    depends_on: [on-workflow-completed]
+    trigger_rule: all_done
+    script: leave-checkout
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        branch: { type: string }
+      required: [branch]

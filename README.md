@@ -529,7 +529,7 @@ PR остаётся черновиком, если:
 
 | Что случилось | Что делать |
 | --- | --- |
-| Запуск упал: сеть, модель, перезагрузка | Обычно скилл продолжит сам. Вручную: `archon workflow resume <run-id>` |
+| Запуск упал: сеть, модель, перезагрузка | Обычно скилл продолжит сам. Вручную: `archon workflow resume --run <run-id>` |
 | Код готов, но push не прошёл | Причина в отчёте, код в локальных ветках. Устраните её и запушьте ветки сами или запустите `/elf-engineer` ещё раз |
 | Ошибка в самом пакете | Обновите пакет и [переведите запуск на новую версию](#перевести-запуск-на-новую-версию): готовый код не потеряется |
 | Непонятно, что происходит | `archon workflow attention` покажет, что ждёт вас. Ещё команды: [ниже](#посмотреть-что-происходит) |
@@ -552,7 +552,7 @@ PR остаётся черновиком, если:
 ### Продолжить после сбоя
 
 ```bash
-archon workflow resume <run-id>
+archon workflow resume --run <run-id>
 ```
 
 Готовое не повторяется. Прерванный шаг начинается снова: автор сверяет сделанное с git и GitHub и доводит до конца. Если причина в сети или модели, скилл сделает это сам. Если истёк вход Claude, сначала войдите.
@@ -580,11 +580,11 @@ bun ~/.dev-elves/skills/elf-engineer/scripts/continue-run.ts <run-id>
 <details>
 <summary><b>Запуск без скиллов</b></summary>
 
-Из репозитория продукта. Сразу в Engineering:
+Из репозитория продукта. Имя проекта вместо `my-app` покажет `archon project list`. Сразу в Engineering:
 
 ```bash
-archon workflow run malinindev/dev-elves:engineer --cwd . --item ABC-123 \
-  --input task="Итог показывает 36.666666 вместо 36.67" --detach --json
+archon workflow run --workflow malinindev/dev-elves:engineer --project my-app --item ABC-123 \
+  --input task="Итог показывает 36.666666 вместо 36.67" --no-follow --json
 ```
 
 Для короткого пути добавьте `--input lite=true`. Если в проекте свои правила имён веток, ещё `--input branch=<имя с номером задачи>`: без него ветка будет `feature/…`. Следующие PR получат то же имя с номером.
@@ -592,8 +592,8 @@ archon workflow run malinindev/dev-elves:engineer --cwd . --item ABC-123 \
 Вся цепочка от Discovery до PR:
 
 ```bash
-archon workflow run malinindev/dev-elves:discovery --cwd . --item ABC-124 \
-  --input target=engineer --input task="Пользователи бросают длинные формы" --detach --json
+archon workflow run --workflow malinindev/dev-elves:discovery --project my-app --item ABC-124 \
+  --input target=engineer --input task="Пользователи бросают длинные формы" --no-follow --json
 ```
 
 Дальше:
@@ -601,10 +601,11 @@ archon workflow run malinindev/dev-elves:discovery --cwd . --item ABC-124 \
 | Команда | Что делает |
 | --- | --- |
 | `archon workflow wait --item ABC-124 --json` | Ждёт согласования или конца |
-| `archon workflow approve <run-id> --occurrence <id> --detach` | Утверждает документ |
-| `archon workflow reject <run-id> "что поправить" --occurrence <id> --detach` | Просит правки |
-| `archon workflow respond <run-id> stop "причина" --occurrence <id> --detach` | Останавливает |
-| `archon workflow respond <run-id> continue --occurrence <id> --detach` | Продолжает: вы вошли заново или согласны работать дольше 48 часов |
+| `archon workflow answer --ref <ref> --choose approve` | Утверждает документ. `<ref>` есть в ответе `wait` |
+| `archon workflow answer --ref <ref> --choose reject --text "что поправить"` | Просит правки |
+| `archon workflow answer --ref <ref> --choose stop --text "причина"` | Останавливает |
+| `archon workflow answer --ref <ref> --choose continue` | Продолжает: вы вошли заново или согласны работать дольше 48 часов |
+| `archon workflow resume --run <run-id>` | Запускает дальше после любого ответа |
 
 </details>
 
@@ -799,8 +800,8 @@ bun install && toolchain/validate.sh
 Живой прогон идёт на [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo), маленьком веб-приложении с CI:
 
 ```bash
-archon workflow run engineer --workflow-source ~/.dev-elves/workflows \
-  --cwd ~/repos/engineering-workflows-demo --item DEMO-1 --input task="…"
+archon workflow try --workflow engineer --source ~/.dev-elves \
+  --project malinindev/engineering-workflows-demo --item DEMO-1 --input task="…"
 ```
 
 ### Что где лежит
@@ -822,6 +823,7 @@ workflows/                       пакет Archon
   mcp-servers/                   какие MCP-серверы отвечают, вопрос о нужном
   check-machine/                 проверка машины для /elf-setup-repo
 tests/                           unit-тесты
+.archon/workflows/dev-elves      ссылка на workflows/, чтобы `archon workflow try` запускал пакет из этой папки
 toolchain/                       версии, установка, validate.sh
 .claude-plugin/marketplace.json  плагины Claude Code
 ```
@@ -838,7 +840,7 @@ toolchain/                       версии, установка, validate.sh
 
 | Компонент | Версия | Где закреплена |
 | --- | --- | --- |
-| Archon | 0.19.0 | `toolchain/versions.env`, `compatibility` в `workflows/archon-plugin.json` |
+| Archon | 0.20.2 | `toolchain/versions.env`, `compatibility` в `workflows/archon-plugin.json` |
 | Compound Engineering | 3.41.0 | `.claude-plugin/marketplace.json` |
 | revmux | 0.6.0 | `toolchain/versions.env`, скилл в `.claude-plugin/marketplace.json` |
 | Playwright MCP | 0.0.87 | `toolchain/versions.env` |
