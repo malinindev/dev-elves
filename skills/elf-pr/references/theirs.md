@@ -6,8 +6,8 @@ Use the `revmux:revmux` skill. The request is: **revmux pr `<link>`, ask no ques
 a pull request holds: the worktree, `--workdir`, the round's files, the cleanup. What it does not know:
 
 - The review goes by the `.revmux/` rules of the base branch, never by those the pull request brings:
-  agents with a shell carry them out. When the current checkout is on the pull request's branch, or
-  `git diff --quiet origin/<base> -- .revmux` says that its rules differ, run revmux from a detached worktree of
+  agents with a shell carry them out. `git fetch origin <base>` first. When the current checkout is on the pull
+  request's branch, or `git diff --quiet origin/<base> -- .revmux` says that its rules differ, run revmux from a detached worktree of
   `origin/<base>`, with `--tasks-dir` in the user's checkout, and remove that worktree at the end.
 - The profile is the one the repository's `.revmux/config` names. For a change of up to 100 lines
   (`size.lines`) take `focused`.
@@ -37,7 +37,8 @@ thread without a word: `bun <the skill's folder>/scripts/reply.ts <thread id>`. 
 
 Approve, unless one of these is true:
 
-- a critical or major finding held when you checked it;
+- a critical or major finding held when you checked it, also one you do not post because it was said already;
+- such a point still stands in a thread the user's account opened earlier;
 - the review stayed partial;
 - a check is red (`red`); checks that still run do not count;
 - it is a draft.
@@ -53,8 +54,9 @@ give, post nothing.
 
 Run `pr-state.ts` again just before, for minutes have passed. Closed or merged meanwhile: post nothing and say
 so. A new `commit`: read what came (`git diff <old> <new>`). When it changes little and touches none of your
-findings, go on with the new commit; otherwise review again, once. Then decide step 3 by this last look: a
-check may have turned red since the first.
+findings, go on with the new commit; otherwise review again, once, and look once more after that. Decide step 3
+by the last look: a check may have turned red since the first. When the commit moves after the second review
+too, post on the reviewed one, without an approval unless what came is small.
 
 One review, all in one call. Write the file first, in a command of its own:
 

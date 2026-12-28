@@ -37,14 +37,15 @@ export function problemsOf(answer: string): string[] {
   return [...(text.length > MAX_LENGTH ? [`${text.length} characters, the limit is ${MAX_LENGTH}`] : []), ...broken(ANYWHERE, text), ...broken(IN_PROSE, text.replace(/`[^`\n]+`/g, 'code'))];
 }
 
-const ANSWER = 'answer: addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id pullRequest { url } } }';
-const RESOLVE = 'resolved: resolveReviewThread(input: { threadId: $id }) { thread { isResolved } }';
+const ANSWER = 'answer: addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id } }';
+const mark = (open: boolean) => `marked: ${open ? 'unresolveReviewThread' : 'resolveReviewThread'}(input: { threadId: $id }) { thread { pullRequest { url } comments(last: 1) { nodes { id } } } }`;
+type Marked = { data: { marked: { thread: { pullRequest: { url: string }; comments: { nodes: { id: string }[] } } } } };
 
 /** The one call of gh that does it. */
 function callFor(where: string, body: string | undefined, open: boolean): string[] {
-  if (body === undefined) return ['api', 'graphql', '-f', `query=mutation($id: ID!) { ${RESOLVE} }`, '-f', `id=${where}`];
+  if (body === undefined) return ['api', 'graphql', '-f', `query=mutation($id: ID!) { ${mark(false)} }`, '-f', `id=${where}`];
   if (LINK.test(where)) return ['pr', 'comment', where, '--body', body];
-  return ['api', 'graphql', '-f', `query=mutation($id: ID!, $body: String!) { ${ANSWER} ${open ? '' : RESOLVE} }`, '-f', `id=${where}`, '-f', `body=${body}`];
+  return ['api', 'graphql', '-f', `query=mutation($id: ID!, $body: String!) { ${ANSWER} ${mark(open)} }`, '-f', `id=${where}`, '-f', `body=${body}`];
 }
 
 function main(args: string[]): number {
@@ -67,10 +68,11 @@ function main(args: string[]): number {
     console.error(`GitHub did not confirm it, look at the thread before you send it again: ${(sent.stderr || sent.error?.message || sent.stdout || '').trim()}`);
     return 1;
   }
-  if (open && !LINK.test(where)) {
-    // Nobody has to deal with this thread until somebody writes in it again.
-    const { comment } = (JSON.parse(sent.stdout) as { data: { answer: { comment: { id: string; pullRequest: { url: string } } } } }).data.answer;
-    settle(comment.pullRequest.url, [comment.id]);
+  if (!LINK.test(where)) {
+    // Up to here the thread is dealt with. GitHub keeps it resolved when somebody writes in it again, so
+    // this is how a later look tells that they did.
+    const { thread } = (JSON.parse(sent.stdout) as Marked).data.marked;
+    settle(thread.pullRequest.url, thread.comments.nodes.map(comment => comment.id));
   }
   console.log([body === undefined ? 'Resolved' : `Sent: ${body}`, body !== undefined && !LINK.test(where) ? (open ? 'left open' : 'resolved') : ''].filter(Boolean).join(', '));
   return 0;

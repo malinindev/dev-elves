@@ -33,7 +33,8 @@ chance, such as a timeout or a lost runner, run it again once with `gh run rerun
 
 **A conflict.** Merge the base branch into the branch (`git fetch origin <base>`, `git merge origin/<base>`),
 keeping what both sides do. In a stack (`stands_on`, or open pull requests on top of this one) move the
-stack onto the base with `git rebase --update-refs` instead.
+stack onto the base with `git rebase --update-refs` instead. It skips a branch that is checked out in another
+worktree: such a one you push as `<its new commit>:<branch>`, and tell the user that their local branch is behind.
 
 What takes a decision only a person can make you leave and tell the user about.
 
@@ -45,7 +46,7 @@ untrue, correct it. One commit for the pass, in the style of the branch's histor
 force; no `--no-verify` or another way around a hook. After a rebase of a stack, `--force-with-lease`.
 
 When other open pull requests stand on this branch, move them onto the new commit (`gh stack sync`, or
-`git rebase --update-refs`) and push them too, with `--force-with-lease`.
+`git rebase --update-refs` as above) and push them too, with `--force-with-lease`.
 
 Then answer the comments. A note you have dealt with, answered or not, you note as settled at once (step 6),
 so that a pass that is cut off is not made twice.
@@ -75,8 +76,8 @@ request only, so look there before you call it green.
 ## 6. Close the pass
 
 Note as settled what you are done with and GitHub has no mark for: every note, the red checks and the
-conflict you left as they are (`conflict` is an id itself), and in a thread you leave open without an answer of
-yours the id of its last comment. An answer sent with `--open` notes itself.
+conflict you left as they are (`conflict` is an id itself), and in a thread you leave open without a word the
+id of its last comment. What `reply.ts` does in a thread it notes itself.
 
 ```bash
 bun <the skill's folder>/scripts/pr-state.ts <link> --settled '<id>' '<id>'

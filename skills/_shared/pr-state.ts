@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { paced } from '../../workflows/.shared/pace.ts';
-import { type Bot, botsOf, type Check, checksOf, type Note, openNotes, plain, said, type Said, sumsUpThreads } from '../../workflows/.shared/pull-request-view.ts';
+import { type Bot, botsOf, type Check, checksOf, type Note, openNotes, plain, said, type Said, sumsUpThreads, type Thread } from '../../workflows/.shared/pull-request-view.ts';
 import { gh } from '../../workflows/.shared/pull-requests.ts';
 import { LINK, settle, settledOf } from '../../workflows/.shared/settled.ts';
 
@@ -83,7 +83,9 @@ function verdict(notes: Note[], state: 'APPROVED' | 'CHANGES_REQUESTED'): string
   return [...last].filter(([, given]) => given === state).map(([login]) => login);
 }
 
-const shown = (n: Note) => ({ id: n.id, author: n.author, person: n.human, url: n.url, body: n.body.replace(/<!--[\s\S]*?-->/g, '').trim().slice(0, 3000) });
+/** What a comment is settled by: once it is edited it is another one. */
+const keyOf = (n: Note) => (n.edited ? `${n.id}@${n.edited}` : n.id);
+const shown = (n: Note) => ({ id: keyOf(n), author: n.author, person: n.human, url: n.url, body: n.body.replace(/<!--[\s\S]*?-->/g, '').trim() });
 
 function stateOf(link: string, { view, found, me }: { view: View; found: Said; me: string }) {
   const bots = knownBots(link);
@@ -96,9 +98,14 @@ function stateOf(link: string, { view, found, me }: { view: View; found: Said; m
   const conflict = view.mergeable === 'CONFLICTING' ? `conflict@${at}` : '';
   // In the user's own, a thread waits until it is resolved or a pass is done with its last comment; in somebody
   // else's, while the last word is not the user's.
-  const waits = (last: Note | undefined) => (mine ? !settled.has(last?.id ?? '') : last?.author !== me);
-  const threads = found.threads.map(t => ({ id: t.id, path: t.path, line: t.line, waits: waits(t.comments.at(-1)), comments: t.comments.map(shown) }));
-  const notes = openNotes(found.notes, mine ? settled : new Set(), mine ? me : '', bots).filter(n => !sumsUpThreads(n));
+  const waits = ({ comments }: Thread) => {
+    const last = comments.at(-1);
+    return mine ? !last || !settled.has(keyOf(last)) : last?.author !== me;
+  };
+  // Somebody went on in a thread a pass had answered and resolved; one the user resolved by hand is over.
+  const reopened = found.resolved.filter(t => mine && t.comments.at(-1)?.author !== me && t.comments.some(n => n.author === me && settled.has(n.id)) && waits(t));
+  const threads = [...found.threads, ...reopened].map(t => ({ id: t.id, path: t.path, line: t.line, waits: waits(t), comments: t.comments.map(shown) }));
+  const notes = openNotes(found.notes, new Set(), mine ? me : '', bots).filter(n => !sumsUpThreads(n) && !(mine && settled.has(keyOf(n))));
   const approved = verdict(found.notes, 'APPROVED');
   const refused = verdict(found.notes, 'CHANGES_REQUESTED');
   const isApproved = view.reviewDecision ? view.reviewDecision === 'APPROVED' : found.below === null || approved.length > 0;
@@ -117,7 +124,7 @@ function stateOf(link: string, { view, found, me }: { view: View; found: Said; m
   ];
   const left = [
     ...red.map(c => `${c.name} is red, and a pass left it so`),
-    ...(threads.length > waiting.length ? [`threads left open for a decision: ${threads.length - waiting.length}`] : []),
+    ...(threads.length > waiting.length ? [`threads still open that a pass is done with: ${threads.length - waiting.length}`] : []),
   ];
   const status = ((): [Status, string[]] => {
     if (view.state !== 'OPEN') return ['closed', [view.state.toLowerCase()]];

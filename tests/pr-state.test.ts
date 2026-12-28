@@ -110,9 +110,31 @@ describe('what waits', () => {
     p.run(LINK, '--settled', '3');
     expect(p.state().threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['open', false], ['told', true], ['own', true]]);
     p.put({}, { threads: [thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision'))] });
-    expect(p.state()).toMatchObject({ status: 'blocked', why: ['threads left open for a decision: 1'] });
+    expect(p.state()).toMatchObject({ status: 'blocked', why: ['threads still open that a pass is done with: 1'] });
     p.put({}, { threads: [thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision'), by('ann', '7', 'The first'))] });
     expect(p.state()).toMatchObject({ status: 'work', why: ['open threads that wait: 1'] });
+  });
+  test('a resolved thread, once somebody goes on in one that a pass had answered', () => {
+    const resolved = (...comments: object[]) => ({ ...thread('T1', by('ann', '1', 'A crash?'), by('me', '2', 'Kept, it is checked above'), ...comments), isResolved: true });
+    const p = pull({}, { threads: [resolved(by('ann', '3', 'Not for an empty list'))] });
+    // Answered and resolved by hand: over.
+    expect(p.state()).toMatchObject({ status: 'ready', threads: [] });
+    p.run(LINK, '--settled', '2');
+    expect(p.state()).toMatchObject({ status: 'work', threads: [{ id: 'T1', waits: true }] });
+    p.run(LINK, '--settled', '3');
+    expect(p.state()).toMatchObject({ status: 'ready', threads: [] });
+    p.put({}, { threads: [resolved()] });
+    expect(p.state().status).toBe('ready');
+  });
+  test('a settled comment again, once it is edited', () => {
+    const p = pull({}, { comments: [by('ann', 'c1', 'Why?')] });
+    p.run(`${LINK.replace('/o/', '/O/')}#c1`, '--settled', 'c1');
+    expect(p.state().status).toBe('ready');
+    p.put({}, { comments: [by('ann', 'c1', 'Why, and why not b?', { lastEditedAt: '2026-01-02T00:00:00Z' })] });
+    const { status, notes } = p.state();
+    expect(status).toBe('work');
+    p.run(LINK, '--settled', String(notes[0]?.id));
+    expect(p.state().status).toBe('ready');
   });
   test('in somebody else’s pull request, the threads whose last word is not the user’s', () => {
     expect(pull({ author: { login: 'ann' } }, { threads }).state().threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['open', false], ['told', false], ['own', false]]);
