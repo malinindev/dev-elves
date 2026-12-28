@@ -113,12 +113,12 @@ describe('the check of a machine', () => {
     expect(check('true', { QA_EMAIL: 'qa@example.com', QA_PASSWORD: 'p' }, users).output).toEqual({ ready: true });
     const project = join(check.dir, 'artifacts', 'qa-runtime', 'tester-check');
     expect(readFileSync(join(project, 'files', 'repo', 'fixtures', 'one.pdf'), 'utf8')).toBe('pdf');
-    expect(readFileSync(join(project, '..', 'sign-ins.log'), 'utf8')).toEndWith('sign-in qa-owner@example.com\nsign-in qa-second@example.com\nsign-in qa-owner-2@example.com\nsign-in qa-second-2@example.com\n');
+    expect(readFileSync(join(project, '..', 'sign-ins.log'), 'utf8')).toContain('sign-in qa-second-2@example.com\n');
     expect(readFileSync(join(project, 'videos', 'CHECK-desktop.webm'), 'utf8')).toContain('"cursor":true');
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: check.dir, encoding: 'utf8' }).split('\n').filter(line => line && !/artifacts|bin|claude|fixtures|outside|via-link|etc-link/.test(line))).toEqual([]);
     const denied = check('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', EW_FAKE_DENY_UPLOAD: '1' }, qa);
     expect(denied.stderr).toContain("Blind QA's tester could not do its work here");
-    expect(denied.stderr).toContain('adding a file (browser_file_upload)');
+    expect(denied.stderr).toContain("The tester's path broke at browser_file_upload");
     expect(denied.stderr).toContain('outside allowed roots');
     expect(check('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p' }, { ...qa, qa_users: 'a, b, c' }).stderr).toContain('qa_users names 3 accounts');
     // The fixture is staged before the seed runs, which may move it.
@@ -135,6 +135,6 @@ describe('the check of a machine', () => {
     for (const tool of ['bun', 'git']) symlinkSync(String(Bun.which(tool)), join(bare, tool));
     const missing = check('true', { QA_EMAIL: 'q', QA_PASSWORD: 'p', PATH: `${bare}:/usr/bin:/bin` }, qa);
     expect(missing.output).toBeNull();
-    expect(missing.stderr).toContain('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine');
+    expect(missing.stderr).toContain("playwright-mcp, the testers' browser, is not installed on this machine");
   }, 60_000);
 });

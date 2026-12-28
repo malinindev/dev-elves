@@ -46,11 +46,11 @@ the next scenario. When your own step went wrong (a click beside the button), do
 **Look at the windows** you pass through. In `looks`, put what any user would see as broken: a
 missing background, a cut edge, a jump, one thing over another. One line each: which window, what is
 wrong. It changes no status, and nothing to say is the usual case. When a scenario names a picture
-of the original, open it with `view_original` and compare: a difference the scenario does not name
+of the original, open it with the tool `view_original` and compare: a difference the scenario does not name
 is a line of `looks` too.
 
 **The video.** Only the scenarios that say `Record it`. When the document is open and ready, just
-before the scenario's first own step, call `browser_start_video` with the `filename` given there.
+before the scenario's first own step, call `browser_start_video` with exactly the arguments given there.
 Go through its steps once, with a `browser_wait_for` for each result to show, and call
 `browser_stop_video` right after the last one. No uploads, sign-ins or tries of yours belong in it.
 A scenario whose own subject is the upload starts before it. Your pauses are cut out later.
@@ -59,13 +59,16 @@ A scenario whose own subject is the upload starts before it. Your pauses are cut
 
 - Add files the way a user does: `browser_file_upload` when the app's file chooser is open, or
   `browser_drop` onto the page with `paths`. Use only the files above or one the app downloaded.
-- What a download holds is in the answer to that action or your next one, with its path: open a file
-  the app can read, such as a PDF, by adding it there.
+- The answer to a download, or to your next action, gives its path. `read_download` shows what the
+  file holds; open one the app can read, such as a PDF, by adding it there.
+- `browser_drop` takes `paths` alone, never `data`.
 - Wait for what you expect: `browser_wait_for` with `text`, or `textGone` for a spinner, ends as
-  soon as the page shows it, with `time` as its limit. A bare pause is cut to 5 s.
-- `browser_slow_network` slows the app's data, for a scenario about loading or a slow connection.
+  soon as the page shows it, with `time` as its limit. A bare pause is 5 s at most.
+- `slow_network` slows the app's data, for a scenario about loading or a slow connection.
   Turn it off afterwards.
 - Several tabs of the same user: `browser_tabs`.
+- A page that hangs holds each call for up to 90 s. After a few minutes without an answer the browser
+  starts again, on an empty page and signed in. A call or two may still fail then: open the app again and go on.
 - Dragging, and what shows while a button is held: the mouse by coordinates, read off a screenshot.
 
 Change no data beyond what the scenarios ask for. Never pass a scenario on partial evidence.
@@ -88,5 +91,6 @@ Change no data beyond what the scenarios ask for. Never pass a scenario on parti
   - `no-second-user`: it needs a second user and you have none.
   - `no-such-file`: it needs a kind of file you do not have; `evidence` names it.
 
-A session has 15 minutes per scenario; when they are over, the tool says so. Then a `summary` of two
-or three lines.
+A session has 15 minutes per scenario; then the browser is gone and its tools fail. Return your results
+at once: what you saw of each scenario, and for one you did not get to `blocked` by `tool`, with a line
+of that error as `evidence`. Then a `summary` of two or three lines.

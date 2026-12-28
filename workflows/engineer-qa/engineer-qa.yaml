@@ -5,7 +5,7 @@ description: |
   browser and nothing else check the acceptance scenarios frozen when the plan was extracted. A
   tester's answer is the result: a scenario that fails is not tried again. On the way the testers
   look at the windows they pass, and they record the plan's main scenarios for the pull request.
-  qa_login_test signs in once, without a model, so no secret reaches a tester; it adds only the
+  qa_login_test signs a tester's browser in as it starts, so no secret reaches a tester; it adds only the
   files of qa_fixtures, those that came with the task and those made for the scenarios. Up to three
   testers work at once, one per line of qa_users, each session on up to three scenarios, 15 minutes
   each. A block counts only when the tester's own tool proves it, and gets one more session. When no
@@ -93,10 +93,23 @@ nodes:
           model: &tester-model ['@ew-qa', sonnet]
           effort: high
           settingSources: []
-          # The browser alone; qa-tool-guard says which of its tools a tester has.
+          # The browser and the pack's three tools (qa-tools.ts) alone, without what fakes the app's
+          # state or reads its code, and without Playwright's other ways to record.
           allowed_tools: []
+          denied_tools: &tester-denied [
+            mcp__playwright__browser_evaluate, mcp__playwright__browser_run_code_unsafe, mcp__playwright__browser_annotate,
+            mcp__playwright__browser_highlight, mcp__playwright__browser_hide_highlight, mcp__playwright__browser_resume,
+            mcp__playwright__browser_start_recording, mcp__playwright__browser_stop_recording, mcp__playwright__browser_start_tracing,
+            mcp__playwright__browser_stop_tracing, mcp__playwright__browser_video_chapter, mcp__playwright__browser_video_show_actions,
+            mcp__playwright__browser_video_hide_actions, mcp__second_user__browser_evaluate, mcp__second_user__browser_run_code_unsafe,
+            mcp__second_user__browser_annotate, mcp__second_user__browser_highlight, mcp__second_user__browser_hide_highlight,
+            mcp__second_user__browser_resume, mcp__second_user__browser_start_recording, mcp__second_user__browser_stop_recording,
+            mcp__second_user__browser_start_tracing, mcp__second_user__browser_stop_tracing, mcp__second_user__browser_video_chapter,
+            mcp__second_user__browser_video_show_actions, mcp__second_user__browser_video_hide_actions, mcp__second_user__browser_start_video,
+            mcp__second_user__browser_stop_video,
+          ]
           mcp: { path: .ew-qa-mcp-1.json, optional: true }
-          # Archon holds it while a tool call is open; qa-tool-guard ends a call after a minute.
+          # Archon holds it while a tool call is open; Claude Code ends a call after 90 seconds.
           idle_timeout: 600000
           # A body step that fails ends the loop, every lane with it: two more tries first.
           retry: &tester-retry { max_attempts: 2, on_error: all, delay_ms: 30000 }
@@ -133,6 +146,7 @@ nodes:
           effort: high
           settingSources: []
           allowed_tools: []
+          denied_tools: *tester-denied
           mcp: { path: .ew-qa-mcp-2.json, optional: true }
           idle_timeout: 600000
           retry: *tester-retry
@@ -149,6 +163,7 @@ nodes:
           effort: high
           settingSources: []
           allowed_tools: []
+          denied_tools: *tester-denied
           mcp: { path: .ew-qa-mcp-3.json, optional: true }
           idle_timeout: 600000
           retry: *tester-retry

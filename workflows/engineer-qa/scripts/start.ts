@@ -7,8 +7,8 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { emit, input } from 'archon:script';
-import { readyApps } from '../../.shared/qa-ahead.ts';
-import { laneCount, laneDir, loginProblem, MADE_DIR, MISSING_FILES, playwrightDir, QA_DIR, qaUsers, SCENARIO_FILES, signIn, stopApp } from '../../.shared/qa-app.ts';
+import { laneCount, laneDir, loginProblem, MADE_DIR, MISSING_FILES, QA_DIR, qaUsers, readyApps, SCENARIO_FILES, stopApp } from '../../.shared/qa-app.ts';
+import { playwrightDir, signInProblem } from '../../.shared/qa-browser.ts';
 import { cutOff, planLanes, startWave } from '../../.shared/qa-lanes.ts';
 import { fixtureFiles, madeFiles, missingFiles, ownFolder, resetQaFiles, stageFixtures } from '../../.shared/qa-env.ts';
 
@@ -90,19 +90,20 @@ async function start() {
   } catch (error) {
     return fail('environment', `The files for QA could not be copied: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const started = await readyApps({ apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login, users: input('users') }, DEADLINE);
+  const settings = { apps: input('apps'), command: input('command'), ready_path: input('ready_path'), seed: input('seed'), base: input('base'), login, users: input('users') };
+  const started = await readyApps(settings, DEADLINE);
   if ('problem' in started) return fail(started.problem, started.error);
-  const signedIn = signIn(login, input('users'), started.apps[0]?.url ?? '');
-  if (signedIn.error) {
+  const signedOut = await signInProblem(settings, started.apps[0]?.url ?? '');
+  if (signedOut) {
     stopApp();
-    return fail('sign-in', signedIn.error);
+    return fail('sign-in', signedOut);
   }
   const isGuest = !login.trim();
   const lanes = laneCount(login, users);
   // A round cut off by a crash goes on with what its testers gave back.
   if (!cutOff(asked.map(({ id, device }) => ({ id, device })), lanes, dir)) planLanes(asked, lanes, dir);
   startWave(dir);
-  signedIn.lanes.forEach((_, index) => writeFileSync(join(laneDir(index + 1, dir), 'accounts.json'), JSON.stringify(isGuest ? [] : (users[index] ?? []))));
+  for (let lane = 1; lane <= lanes; lane += 1) writeFileSync(join(laneDir(lane, dir), 'accounts.json'), JSON.stringify(isGuest ? [] : (users[lane - 1] ?? [])));
   const missing = noteMissing([...new Set(asked.map(c => c.id))], given);
   emit({
     apps: started.apps.map(app => (started.apps.length === 1 ? app.url : `${app.name}: ${app.url}`)).join('\n'),

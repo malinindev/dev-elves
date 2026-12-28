@@ -10,7 +10,7 @@ plain words, and put no history of versions, no runs and no times there.
 
 - Ready-made tools first. Compound Engineering skills write the specification and the plan; revmux
   does reviews, and its skill's own rules for "fix until clean" decide when one ends; Playwright's
-  MCP server is QA's browser and records its videos; Archon runs, pauses, retries and stores. Own code only where none of them
+  MCP server is QA's browser and records its videos, process-compose runs the apps for it; Archon runs, pauses, retries and stores. Own code only where none of them
   covers a need, and say which need.
 - YAML coordinates, scripts compute, agents judge (Archon's rule). A decision a later node
   branches on comes from a structured output or a script, never from parsing prose.
@@ -56,6 +56,10 @@ plain words, and put no history of versions, no runs and no times there.
   once after it and once after a later fix, and CI checks the published code. Between the rounds of a
   review it runs only the tests of what it changed and the linter on those files.
 - A run records three videos at most: one per action of the user, the most important first.
+- A tester's browser is Playwright's own MCP server with its own options (`qa-browser.ts`): do not put a
+  proxy before it. What it has no option for is in the page of `--init-page` (the sign-in, which the
+  tester must not see, and the slow network) and in three tools of the pack (`qa-tools.ts`). A secret of
+  `qa_login_test` goes to that server's environment through Archon's `${NAME}`, never to a file.
 - A tester's answer is QA's result. After a later change QA checks again what the change touched,
   and only that.
 - Everything the pack writes in a pull request is in English, short, and about the finished code.
@@ -92,7 +96,8 @@ plain words, and put no history of versions, no runs and no times there.
 
 - `toolchain/validate.sh` before every push: types, unit tests (`tests/`), `archon validate`,
   fixtures (`<workflow>/fixtures/*.stubs.yaml`), the CE skill names against the pinned commit,
-  the marketplace. It calls no model.
+  the marketplace. It calls no model. The tests of the browser and the apps need `toolchain/setup.sh qa-tools`:
+  without it they are left out here, never in CI.
 - A change to a script comes with a test in `tests/`; a change to routing comes with a fixture.
   `tests/flow.test.ts` drives the rules alone, `tests/deliver.test.ts` the real scripts on a real
   repository with stand-ins for GitHub and revmux.

@@ -24,6 +24,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install Claude Code
         run: npm install --global @anthropic-ai/claude-code
+      - name: Install blind QA's tools
+        run: |
+          toolchain/setup.sh qa-tools
+          sudo env "PATH=$PATH" "$(npm root --global --prefix "$HOME/.local")/@playwright/mcp/node_modules/.bin/playwright" install-deps chromium
       - name: Validate
         env:
           GH_TOKEN: ${{ github.token }}

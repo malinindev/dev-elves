@@ -149,8 +149,8 @@ is caught by CI: after the push the run waits for CI on every pull request and f
   docs) and its docs for testers:
   - `qa_login_test`: how a tester signs in, as the body of a Playwright test (`page` is in scope,
     `expect` imported) that ends signed in, written the way the e2e suite signs in. It runs
-    without a model each time QA starts the apps, and the browser session it ends in
-    (cookies, local storage, IndexedDB) is saved: every page the tester opens starts from it. Each secret is `process.env.NAME` of an environment variable, never its
+    without a model each time a tester's browser starts, in a window of its own, and hands the session
+    it ends in (cookies, local storage, IndexedDB) to the tester's. Each secret is `process.env.NAME` of an environment variable, never its
     value:
     `await page.goto('/login'); await page.getByLabel('Email').fill(process.env.QA_EMAIL ?? ''); …`.
     An app with no sign-in among several is skipped with an `if`. A sign-in link that changes each time (an emulator's email link) is fetched by the code, as
@@ -165,7 +165,7 @@ is caught by CI: after the push the run waits for CI on every pull request and f
     then the same with 2 and 3). Every line names the same number of accounts, and no account is
     on two lines, so testers working at once do not touch each other's data. Three lines when the
     test environment has the accounts: QA then checks three groups at once. `qa_login_test` signs
-    in the account `process.env.EW_QA_USER` names, and runs once for each. Fixed accounts, not one made
+    in the account `process.env.EW_QA_USER` names. Fixed accounts, not one made
     up at each sign-in. Only test accounts of a test
     environment: the tester sees them.
   - `qa_fixtures`: the folders of files the tester may add through the app's file chooser, such

@@ -10,7 +10,7 @@ import { expiredLogin } from '../../.shared/logins.ts';
 import { giveServers, goOnWithout } from '../../.shared/mcp.ts';
 import { appendProgress } from '../../.shared/progress.ts';
 import { hasReport } from '../../.shared/pull-requests.ts';
-import { startAhead } from '../../.shared/qa-ahead.ts';
+import { appsBegun, startApps } from '../../.shared/qa-app.ts';
 import { addRemarks } from '../../.shared/remarks.ts';
 import { situation, stepText } from '../../.shared/step-text.ts';
 
@@ -57,8 +57,9 @@ journal.step = step;
 journal.number += 1;
 write(journal);
 appendProgress(journal);
-if (step.kind === 'review' && step.pr === journal.prs.length - 1 && journal.scenarios.length) {
-  startAhead({ apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: journal.base, login: input('qa_login_test'), users: input('qa_users') });
+// QA's apps start while the last pull request is reviewed. A start that fails is QA's to tell: it starts them itself then.
+if (step.kind === 'review' && step.pr === journal.prs.length - 1 && journal.scenarios.length && !appsBegun()) {
+  await startApps({ apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: journal.base, login: input('qa_login_test'), users: input('qa_users') });
 }
 const settings = {
   title_language: input('title_language'), task_key: input('task_key'), stack: input('stack'), after_fix: input('commit_checks'),

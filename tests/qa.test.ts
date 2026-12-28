@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Answer, type Check, cutOff, finishRound, judge, lanesFinished, pickGroup, planLanes, putBack, readResults, recordLane, type Result } from '../workflows/.shared/qa-lanes.ts';
-import { callsFile, parts, rawVideo, videoOf } from '../workflows/.shared/qa-video.ts';
+import { rawVideo, videoOf } from '../workflows/.shared/qa-video.ts';
 import { fakePlaywright, outcomes, runScript, scratch, writeJson } from './helpers.ts';
 
 /** The checks `<ID>` or `<ID>@<device>`, of main scenarios with a `!` at the end. */
@@ -98,13 +98,13 @@ describe('blind QA lanes', () => {
     planLanes(checksOf(...keys), 1, dir);
     return pickGroup(1, dir, 1000);
   };
-  const record = (dir: string, results: Answer[] | null, stopped = '') => recordLane(1, results && { results, summary: '' }, dir, stopped);
+  const record = (dir: string, results: Answer[] | null, stopped = '', errors: string[] = []) =>
+    recordLane(1, results && { results, summary: '' }, dir, stopped, () => errors.map(text => ({ tool: 'mcp__playwright__browser_navigate', text })));
   /** What the browser tool leaves of a recording of this scenario. */
   const filmed = (dir: string, id: string) => {
-    const raw = rawVideo({ id, device: 'desktop' }, join(dir, 'lanes', '1'));
+    const raw = rawVideo({ id, device: 'desktop' }, 1, dir);
     mkdirSync(join(raw, '..'), { recursive: true });
     writeFileSync(raw, `video ${id}`);
-    writeFileSync(callsFile(raw), [{ from: 1000, to: 2000 }, { from: 3000, to: 3500 }, { from: 60_000, to: 61_000 }].map(call => JSON.stringify(call)).join('\n'));
   };
 
   test("the checks are dealt out one by one, in turn, the desktop's first; a session gets three at most, on one device", () => {
@@ -120,9 +120,22 @@ describe('blind QA lanes', () => {
     expect([1, 2, 3].map(n => ids(pickGroup(n, dir)).length)).toEqual([2, 2, 1]);
   });
 
+  test("the errors a block quotes are read from Archon's record of the session, of that lane's tester alone", () => {
+    const { artifacts, dir, step, tester } = lanes('## AE1: a\n\nSteps.\n\n## AE2: b\n\nSteps.\n', ['AE1', 'AE2'], [[], []]);
+    step('lane-pick');
+    const events = [['tester-1', 5000, 'crashed in this session'], ['tester-1', -5000, 'crashed in an earlier one'], ['tester-2', 5000, 'crashed in the other lane']].flatMap(([node, after, output], at) =>
+      [{ type: 'tool_call', toolCallId: `t${at}`, name: 'mcp__playwright__browser_navigate' }, { type: 'tool_call_update', toolCallId: `t${at}`, status: 'failed', output }]
+        .map(event => ({ event_type: 'provider_event', step_name: `deliver__work.qa__testers.${node}`, data: { observedAt: new Date(Date.now() + Number(after)).toISOString(), event } })));
+    writeJson(join(artifacts, 'events.json'), { events });
+    writeFileSync(join(artifacts, '..', 'bin', 'archon'), `#!/bin/sh\ncat '${join(artifacts, 'events.json')}'\n`, { mode: 0o755 });
+    const blocked = (id: string, evidence: string) => ({ results: [answer(id, 'blocked', { blocked_by: 'tool', evidence })], summary: '' });
+    step('lane-record', outcomes(artifacts, [tester(1, 1, blocked('AE1', 'crashed in this session')), tester(2, 1, blocked('AE2', 'crashed in this session'))]));
+    expect([1, 2].map(n => lane(dir, n, 'queue.json')[0].note)).toEqual(['An earlier session was blocked: seen', expect.stringContaining('no error answer of the browser tool in that session')]);
+  });
+
   test("the tester's answer is the result; blocked needs a cause the pack can confirm", () => {
     const check: Check = { id: 'AE1', device: 'desktop', main: false, attempt: 1, note: '' };
-    const error = [{ at: 1, tool: 'browser_navigate', text: 'Error: page.goto failed:\n  net::ERR_CONNECTION_REFUSED at http://localhost:3000/' }];
+    const error = [{ tool: 'mcp__playwright__browser_navigate', text: 'Error: page.goto failed:\n  net::ERR_CONNECTION_REFUSED at http://localhost:3000/' }];
     expect(judge(check, [answer('AE1', 'pass', { looks: [' The menu is cut ', ''] })], [], true)).toEqual({ id: 'AE1', device: 'desktop', status: 'pass', observed: 'seen', looks: ['The menu is cut'] });
     // A fail says what was done to the document before it.
     expect(judge(check, [answer('AE1', 'fail', { done_before: 'AE4 deleted page 2.' })], [], true)).toMatchObject({ status: 'fail', observed: 'seen Done to the document before that: AE4 deleted page 2.' });
@@ -133,10 +146,10 @@ describe('blind QA lanes', () => {
     expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Not enough time to set up shared data' })], error, true)).toMatchObject({ retry: expect.stringContaining('no error answer of the browser tool') });
     expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'no-second-user' })], [], true)).toMatchObject({ retry: expect.stringContaining('there is one: the tools of `second_user`') });
     // A wait that ended without its text is what the app showed: a fail, however it is quoted.
-    expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Text not found: Shared with me' })], [{ at: 1, tool: 'browser_wait_for', text: 'Error: Text not found: Shared with me' }], true)).toMatchObject({ retry: expect.stringContaining('that is what the app showed') });
-    // The guard's own answer during such a call (a hung tool, a server that stopped) is a block.
-    const hung = answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'the browser tool did not answer within 60 s' });
-    expect(judge(check, [hung], [{ at: 1, tool: 'browser_wait_for', text: 'Error: the browser tool did not answer within 60 s, so this step failed', by: 'guard' }], true)).toMatchObject({ status: 'blocked' });
+    expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'Text not found: Shared with me' })], [{ tool: 'mcp__playwright__browser_wait_for', text: 'Error: Text not found: Shared with me' }], true)).toMatchObject({ retry: expect.stringContaining('that is what the app showed') });
+    // Such a call that Claude Code cut off, on a page that hangs, is a block.
+    const hung = 'MCP server "playwright" tool "browser_wait_for" timed out after 90s';
+    expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'tool', evidence: hung })], [{ tool: 'mcp__playwright__browser_wait_for', text: hung }], true)).toMatchObject({ status: 'blocked' });
     // What the tool answered, even reflowed, confirms it; so does a second user the lane lacks, or a kind of file.
     expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'tool', evidence: 'page.goto failed: net::ERR_CONNECTION_REFUSED   at http://localhost:3000/' })], error, true)).toMatchObject({ status: 'blocked' });
     expect(judge(check, [answer('AE1', 'blocked', { blocked_by: 'no-second-user' })], [], false)).toMatchObject({ status: 'blocked' });
@@ -146,9 +159,7 @@ describe('blind QA lanes', () => {
   test('a scenario that fails is not tried again; a check without a result is, once, with why', () => {
     const dir = qa();
     planned(dir, 'AE1', 'AE2');
-    // Errors of an earlier session do not count.
-    writeFileSync(join(dir, 'lanes', '1', 'tool-errors.jsonl'), `${JSON.stringify({ at: 500, tool: 'browser_navigate', text: 'Error: page crashed while loading' })}\n`);
-    recordLane(1, { results: [answer('AE1', 'fail'), answer('AE2', 'blocked', { blocked_by: 'tool', evidence: 'page crashed while loading' })], summary: 'one' }, dir);
+    recordLane(1, { results: [answer('AE1', 'fail'), answer('AE2', 'blocked', { blocked_by: 'tool', evidence: 'page crashed while loading' })], summary: 'one' }, dir, '', () => []);
     expect(lane(dir, 1, 'results.json')).toEqual([{ id: 'AE1', device: 'desktop', status: 'fail', observed: 'seen', looks: [], lane: 1 }]);
     expect(lane(dir, 1, 'queue.json')).toEqual([{ id: 'AE2', device: 'desktop', main: false, attempt: 2, note: expect.stringContaining('page crashed while loading') }]);
     expect(lanesFinished(1, dir)).toBe(false);
@@ -181,8 +192,7 @@ describe('blind QA lanes', () => {
       expect(lane(dir, 1, 'results.json')).toEqual([expect.objectContaining({ id: 'AE2', status: 'pass' })]);
       expect(lane(dir, 1, 'queue.json')).toEqual([expect.objectContaining({ id: 'AE1', attempt: 2, note: expect.stringContaining('The app (shop) stopped during that session') })]);
       pickGroup(1, dir, 0);
-      writeFileSync(join(dir, 'lanes', '1', 'tool-errors.jsonl'), `${JSON.stringify({ at: Date.now(), tool: 'browser_navigate', text: 'Error: net::ERR_CONNECTION_REFUSED at http://localhost:3000/' })}\n`);
-      record(dir, next, next ? 'shop' : '');
+      record(dir, next, next ? 'shop' : '', ['Error: net::ERR_CONNECTION_REFUSED at http://localhost:3000/']);
       expect(lane(dir, 1, 'results.json')[1]).toMatchObject({ status: 'fail', observed: 'Error 502 (Seen while the app, shop, stopped during the session.)' });
     }
   });
@@ -232,8 +242,8 @@ describe('blind QA lanes', () => {
     planLanes(checksOf(...ids), 2, dir);
     writeFileSync(join(dir, 'scenarios.md'), scenarios);
     writeJson(join(dir, 'scenarios.json'), ids.map(id => ({ id: id.replace('!', ''), main: id.endsWith('!') })));
-    writeJson(join(artifacts, 'qa-runtime', 'settings.json'), { login: '' });
-    writeJson(join(artifacts, 'qa-runtime', 'sessions.json'), accounts.map(([first = '', second = '']) => ({ auth: first && `/private/${first}.json`, second: second && `/private/${second}.json` })));
+    const settings = { apps: '', command: '', ready_path: '/', seed: '', base: 'HEAD', login: "await page.fill('#password', process.env.QA_PASSWORD);", users: accounts.map(users => users.join(', ')).join('\n') };
+    writeJson(join(artifacts, 'qa-runtime', 'started.json'), { settings, commit: '', apps: [] });
     accounts.forEach((users, i) => writeJson(join(dir, 'lanes', String(i + 1), 'accounts.json'), users));
     const bin = join(root, 'bin');
     fakePlaywright(bin);
@@ -253,20 +263,20 @@ describe('blind QA lanes', () => {
     // A heading inside a scenario's steps stays in it, and another scenario's section does not get in.
     expect(picked?.work1).toBe([
       'Device: desktop', 'Your accounts:\nfirst user: ann@example.com\nsecond user: bob@example.com', 'Known, not to be reported in `looks` again unless worse than it says here:\n- The logo is blurred (in AE1)',
-      '## AE1: share a file\n\nShare it with the second user.\n\n## Expected\n\nThe second user sees it.', 'Record it: `AE1.webm`.', '## AE3: delete\n\nDelete it.',
+      '## AE1: share a file\n\nShare it with the second user.\n\n## Expected\n\nThe second user sees it.',
+      `Record it: \`browser_start_video\` with \`${JSON.stringify({ filename: rawVideo({ id: 'AE1', device: 'desktop' }, 1, dir), size: { width: 1280, height: 720 }, cursor: true })}\`.`, '## AE3: delete\n\nDelete it.',
     ].join('\n\n'));
     expect(picked?.work2).toContain('## AE2: rename');
-    // Each has a browser of its own for each user, signed in; only the first may record.
-    const { playwright, second_user: second } = browser(1);
-    expect(playwright.args.slice(-2)).toEqual(['--storage-state', '/private/ann@example.com.json']);
-    expect(second.args.slice(-2)).toEqual(['--storage-state', '/private/bob@example.com.json']);
-    expect([playwright, second].map(server => JSON.parse(server.args[1]))).toEqual([true, false].map(video => ({ limit_ms: 60_000, root: dir, lane_dir: join(dir, 'lanes', '1'), video })));
+    // Each has a browser of its own for each user, which signs in with secrets Archon fills in, and the pack's tools.
+    const servers = browser(1);
+    expect(Object.keys(servers)).toEqual(['playwright', 'second_user', 'qa_tools']);
+    expect([servers.playwright, servers.second_user].map(({ env }) => [env.EW_QA_USER, env.QA_PASSWORD])).toEqual([['ann@example.com', '${QA_PASSWORD}'], ['bob@example.com', '${QA_PASSWORD}']]);
     filmed(dir, 'AE1');
     // The videos lose the time between the tester's actions.
     expect(step('lane-record', outcomes(artifacts, [tester(1, 1, { results: [answer('AE1', 'pass'), answer('AE3', 'fail')], summary: 'new' }), tester(2, 1)]))).toEqual({ finished: false });
     expect(lane(dir, 1, 'results.json').map((r: Answer) => `${r.id} ${r.status}`)).toEqual(['AE1 pass', 'AE3 fail']);
     expect(readFileSync(videoOf({ id: 'AE1', device: 'desktop' }, dir), 'utf8')).toBe('video AE1');
-    expect(readFileSync(videoOf({ id: 'AE1', device: 'desktop' }, dir).replace(/webm$/, 'half.webm.args'), 'utf8')).toContain('between(t,0.70,2.70)+between(t,57.70,60.20)');
+    expect(readFileSync(videoOf({ id: 'AE1', device: 'desktop' }, dir).replace(/webm$/, 'half.webm.args'), 'utf8')).toContain('mpdecimate=');
     // An earlier round's answer is not this one's: the tester that failed now gave none.
     expect(step('lane-pick')).toMatchObject({ has1: false, has2: true, work2: expect.stringContaining('It is checked again. The tester stopped without an answer.') });
     expect(step('lane-record', outcomes(artifacts, [tester(2, 1, { results: [answer('AE2', 'pass')], summary: 'old' }), tester(2, 2)]))).toEqual({ finished: true });
@@ -295,10 +305,5 @@ describe('blind QA lanes', () => {
     writeFileSync(video, 'made');
     step('lane-record');
     expect(readFileSync(video, 'utf8')).toBe('made');
-  });
-
-  test('a video keeps what was done and what came of it, and nothing of the time between', () => {
-    expect(parts([{ from: 1000, to: 1500 }, { from: 2000, to: 2500 }, { from: 9000, to: 9100 }], 1000).map(part => part.map(second => second.toFixed(1)))).toEqual([['0.0', '2.7'], ['7.7', '9.3']]);
-    expect(parts([{ from: 100, to: 900 }], 1000)).toEqual([]);
   });
 });

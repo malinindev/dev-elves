@@ -1,32 +1,31 @@
-// The apps blind QA runs against, the sign-in of its test accounts and the browser each tester gets.
-// Each start runs the seed (qa_seed_command) and the apps again, so a round starts from a known
-// state, on the ports of the first start. The browser is Playwright's MCP server behind
-// qa-tool-guard, a lane each, signed in before the tester gets it: no secret reaches a tester.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+// The apps blind QA runs against, started by process-compose: the seed (qa_seed_command), then each app
+// until it answers, all in one project per checkout. Each start runs the seed and the apps again, so a
+// round starts from a known state, on the ports of the first start. The tester's browser and the
+// sign-in are in qa-browser.ts.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 export type App = { name: string; paths: string[]; start: string; ready: string };
-export type Running = { name: string; url: string; ready?: string };
+export type Running = { name: string; url: string };
 /**
  * The QA settings a start needs; `login` is qa_login_test, whose secrets never reach a log or a
  * test, and `users` is qa_users, the accounts it signs in, a line per tester working at once.
  */
 export type Settings = { apps: string; command: string; ready_path: string; seed: string; base: string; login: string; users: string };
-/** The saved browser sessions: the first user's, and the second user's ('' when there is none). */
-export type Sessions = { auth: string; second: string };
 
 /**
  * Testers working at once, each in a lane of its own: its accounts (a line of qa_users), its
- * browser and its tool's MCP config.
+ * browser and its MCP config.
  */
 export const MAX_LANES = 3;
 /** A lane's tester MCP config, written into the checkout because Archon reads `mcp:` from there. */
 export const mcpFile = (lane: number) => `.ew-qa-mcp-${lane}.json`;
 /** What the testers work on and give back, and all they may open: `qa/` of the run's artifacts. */
 export const QA_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa');
+export const laneDir = (lane: number, dir = QA_DIR()) => join(dir, 'lanes', String(lane));
 /** The text files the scenarios add, `[{ scenario, name, content }]`, as the plan gives them. */
 export const SCENARIO_FILES = 'qa/scenario-files.json';
 /**
@@ -36,37 +35,18 @@ export const SCENARIO_FILES = 'qa/scenario-files.json';
 export const MISSING_FILES = 'qa/missing-files.json';
 /** The files that came with the task, from the planner, and those the author made for the scenarios, in `qa/`. */
 export const MADE_DIR = () => join(QA_DIR(), 'made');
-/** What QA runs on rather than reports: the apps' logs and ports, the seed's log. */
+/** What QA runs on rather than reports: the apps' project, logs and ports. */
 export const RUNTIME_DIR = () => join(process.env.ARTIFACTS_DIR ?? '', 'qa-runtime');
-/**
- * The process groups of the apps the last start in this checkout began, a line `<pid> <start
- * time>` each. In the checkout, hidden from git, and not in the run's artifacts: the next start in
- * the checkout, of any run, stops first what an earlier one left running.
- */
-const APPS_RECORD_DIR = () => join(process.cwd(), '.ew-qa-apps');
-const PIDS_FILE = () => join(APPS_RECORD_DIR(), 'app.pids');
-/** How long a stop waits for the apps to end, emulators saving their data included, before it kills them. */
-const STOP_GRACE_MS = 30_000;
-/** The URL of each app, kept from the first start: a round's testers are told them once. */
-const APPS_FILE = () => join(RUNTIME_DIR(), 'apps.json');
-/** The commit the checkout was on when the apps last started. */
-const STARTED_ON_FILE = () => join(RUNTIME_DIR(), 'started-on');
-const READY_TIMEOUT_MS = 5 * 60_000;
-/** The settings of the QA start, kept so a restart of the apps between testers starts the same ones. */
-const SETTINGS_FILE = () => join(RUNTIME_DIR(), 'settings.json');
-/** Each lane's saved sessions, for the configs of its testers. */
-const SESSIONS_FILE = () => join(RUNTIME_DIR(), 'sessions.json');
-/** The process that starts the apps ahead of QA (qa-ahead.ts), while it does: `<pid> <start time>`. */
-export const AHEAD_FILE = () => join(RUNTIME_DIR(), 'ahead.pid');
-/** How long the apps and the saved sign-in outlive a run that never stopped them. */
-const LIFETIME_S = 6 * 60 * 60;
-
-/** The Playwright package `@playwright/mcp` brings, whose test runner signs QA in; '' when absent. */
-export function playwrightDir(): string {
-  const mcp = Bun.which('playwright-mcp');
-  if (!mcp) return '';
-  const root = dirname(realpathSync(mcp));
-  return [join(root, 'node_modules', 'playwright'), join(root, '..', '..', 'playwright')].find(dir => existsSync(join(dir, 'cli.js'))) ?? '';
+/** What the last start began: its settings, the URL of each app and the commit the checkout was on. */
+const STARTED_FILE = () => join(RUNTIME_DIR(), 'started.json');
+type Start = { settings: Settings; apps: Running[]; commit: string };
+const lastStart = (): Start | null => (existsSync(STARTED_FILE()) ? (JSON.parse(readFileSync(STARTED_FILE(), 'utf8')) as Start) : null);
+const keepStart = (start: Start) => writeFileSync(STARTED_FILE(), JSON.stringify(start));
+/** The settings of the last start, and the app the accounts sign in at: the first one. */
+export function lastSettings(): { settings: Settings; url: string } {
+  const start = lastStart();
+  if (!start) throw new Error('QA kept no record of how it started the apps.');
+  return { settings: start.settings, url: start.apps[0]?.url ?? '' };
 }
 
 /** The configured apps, or a message saying what is wrong with qa_apps. */
@@ -115,87 +95,110 @@ function freePort(): Promise<number> {
   });
 }
 
-/** Archon's process, the parent of every script step; a process of the pack's own is told it. */
-export const runProcess = () => Number(process.env.EW_RUN_PID) || process.ppid;
-/**
- * Runs a command that ends with the run ($1, runProcess): Archon leaves what a step started
- * running, so a cancelled run's apps would hold their ports. The watcher is in the app's process
- * group, which a stop ends as a whole.
- */
-const END_WITH_RUN = '(while kill -0 "$1" 2>/dev/null; do sleep 2; done; kill -TERM 0) & shift; exec "$@"';
+/** GNU `timeout`, which macOS has as `gtimeout`. */
+export const timeoutCommand = () => Bun.which('timeout') ?? Bun.which('gtimeout') ?? '';
 
-async function startApp(app: App, port: number, guard: string, deadline: number, redact: (text: string) => string): Promise<{ url: string } | { error: string }> {
-  const url = `http://localhost:${port}`;
-  const logFile = join(RUNTIME_DIR(), `app-${app.name}.log`);
-  const log = openSync(logFile, 'a');
-  const child = spawn('bash', ['-c', END_WITH_RUN, 'bash', String(runProcess()), guard, '--kill-after=30s', `${LIFETIME_S}s`, 'bash', '-c', app.start], {
-    detached: true,
-    stdio: ['ignore', log, log],
-    env: { ...process.env, PORT: String(port) },
-  });
-  child.unref();
-  // A command that failed (a port another program holds) is said at once, not after the wait.
-  let failed = '';
-  child.once('exit', (code, signal) => {
-    if (code !== 0) failed = `exit ${code ?? signal}`;
-  });
-  mkdirSync(APPS_RECORD_DIR(), { recursive: true });
-  writeFileSync(join(APPS_RECORD_DIR(), '.gitignore'), '*\n');
-  appendFileSync(PIDS_FILE(), `${child.pid} ${startTime(child.pid ?? 0)}\n`);
-  const ready = `${url}${app.ready}`;
-  const until = Math.min(Date.now() + READY_TIMEOUT_MS, deadline);
-  while (Date.now() < until) {
-    if (failed) return { error: `${app.name} stopped (${failed}) before it answered at ${ready}. Its log ends with:\n${redact(readFileSync(logFile, 'utf8')).slice(-3000)}` };
-    try {
-      if ((await fetch(ready, { signal: AbortSignal.timeout(Math.max(1000, Math.min(10_000, until - Date.now()))) })).status < 500) return { url };
-    } catch {
-      await Bun.sleep(1000);
-    }
+/**
+ * The socket of the checkout's process-compose. Named by the checkout, so the next start in it, of
+ * any run, stops first what an earlier one left; short, for a socket's path has a limit.
+ */
+const SOCKET = () => `/tmp/ew-qa-${createHash('sha256').update(process.cwd()).digest('hex').slice(0, 16)}.sock`;
+const compose = (...args: string[]) => spawnSync('process-compose', [...args, '--use-uds', '--unix-socket', SOCKET()], { encoding: 'utf8' });
+type Process = { name: string; is_running: boolean; is_ready: string; exit_code: number; status: string };
+/** The processes of the checkout's project; none when it has no project. */
+function processes(): Process[] {
+  if (!existsSync(SOCKET())) return [];
+  const { stdout } = compose('process', 'list', '--output', 'json');
+  try {
+    return JSON.parse(stdout) as Process[];
+  } catch {
+    return [];
   }
-  return { error: `${app.name} did not answer at ${ready} within ${READY_TIMEOUT_MS / 1000}s. Its log ends with:\n${redact(readFileSync(logFile, 'utf8')).slice(-3000)}` };
 }
 
-export type Started = { apps: Running[] } | { problem: 'not-configured' | 'tool-missing' | 'app-failed' | 'environment'; error: string };
+const logOf = (name: string) => join(RUNTIME_DIR(), `${name}.log`);
+/** The process `run` ends the project with it: when the run's process is gone (a cancelled run), or after six hours. */
+const WATCH = 'while kill -0 "$EW_RUN_PID" 2>/dev/null; do sleep 2; done';
+const [SEED, RUN] = ['qa-seed', 'qa-run'];
+/** An app that answers anything but a server error is up. */
+const READY = 'code=$(curl --silent --location --output /dev/null --max-time 10 --write-out "%{http_code}" "$1"); [ "$code" -ge 200 ] && [ "$code" -lt 500 ]';
+
+type Problem = { problem: 'not-configured' | 'tool-missing' | 'app-failed' | 'environment'; error: string };
+export type Started = { apps: Running[] } | Problem;
 
 /**
- * Runs the seed and starts the apps, each in its own process group until its ready path answers,
- * on the ports of the first start. A failure stops what started and says whose it is.
+ * Begins the seed and the apps the change needs, one after another, and does not wait for them
+ * (`awaitApps`). Returns what is wrong with the settings or the machine, or null.
  */
-export async function startApps(settings: Settings, deadline: number): Promise<Started> {
-  const apps = configuredApps(settings);
-  if (typeof apps === 'string') return { problem: 'not-configured', error: apps };
-  if (apps.length === 0) return { problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' };
-  const guard = Bun.which('timeout') ?? Bun.which('gtimeout');
-  if (!guard) return { problem: 'tool-missing', error: 'timeout (GNU coreutils) is not installed on this machine: run toolchain/setup.sh' };
+export async function startApps(settings: Settings): Promise<Problem | null> {
+  const configured = configuredApps(settings);
+  if (typeof configured === 'string') return { problem: 'not-configured', error: configured };
+  if (configured.length === 0) return { problem: 'not-configured', error: 'Set qa_start_command, or qa_apps for several apps.' };
+  for (const [tool, found] of [['timeout (GNU coreutils)', timeoutCommand()], ['process-compose', Bun.which('process-compose')]]) {
+    if (!found) return { problem: 'tool-missing', error: `${tool} is not installed on this machine: run toolchain/setup.sh` };
+  }
   stopApp();
   mkdirSync(RUNTIME_DIR(), { recursive: true });
-  mkdirSync(QA_DIR(), { recursive: true });
-  const redact = redactor(settings.login);
-  // The seed too reads the code as it is now.
-  const startedOn = headCommit();
-  const seed = settings.seed.trim();
-  if (seed) {
-    const seeded = spawnSync(guard, ['--kill-after=30s', '5m', 'bash', '-c', seed], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    const log = redact(`${seeded.stdout ?? ''}${seeded.stderr ?? ''}`);
-    writeFileSync(join(RUNTIME_DIR(), 'seed.log'), log);
-    if (seeded.status !== 0) return { problem: 'environment', error: `qa_seed_command failed (exit ${seeded.status ?? seeded.signal}). Its log ends with:\n${log.slice(-3000)}` };
-  }
-  writeFileSync(STARTED_ON_FILE(), startedOn);
-  const saved = existsSync(APPS_FILE()) ? (JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[]) : [];
-  const running: Running[] = [];
-  for (const app of appsForChange(apps, settings.base)) {
+  const saved = lastStart()?.apps ?? [];
+  const apps: (App & { port: number })[] = [];
+  for (const app of appsForChange(configured, settings.base)) {
     const kept = saved.find(s => s.name === app.name);
-    const port = kept ? Number(new URL(kept.url).port) : await freePort();
-    const started = await startApp(app, port, guard, deadline, redact);
-    if ('error' in started) {
-      stopApp();
-      return { problem: 'app-failed', error: started.error };
-    }
-    running.push({ name: app.name, url: started.url, ready: app.ready });
+    apps.push({ ...app, port: kept ? Number(new URL(kept.url).port) : await freePort() });
   }
-  writeFileSync(APPS_FILE(), JSON.stringify(running, null, 2));
-  writeFileSync(SETTINGS_FILE(), JSON.stringify(settings));
-  return { apps: running };
+  // Each command in a file of its own: process-compose would fill in the variables of one in its config.
+  const script = (name: string, text: string) => {
+    const file = join(RUNTIME_DIR(), `${name}.sh`);
+    writeFileSync(file, `${text}\n`);
+    return `'${file}'`;
+  };
+  const ready = script('qa-ready', READY);
+  const seed = settings.seed.trim();
+  const after = (at: number) => (at ? { [apps[at - 1]?.name ?? '']: { condition: 'process_healthy' } } : seed ? { [SEED]: { condition: 'process_completed_successfully' } } : {});
+  const processes = {
+    [RUN]: { command: `${timeoutCommand()} 6h bash ${script(RUN, WATCH)}`, availability: { exit_on_end: true } },
+    ...(seed && { [SEED]: { command: `${timeoutCommand()} --kill-after=30s 5m bash ${script(SEED, seed)} > '${logOf(SEED)}' 2>&1` } }),
+    ...Object.fromEntries(apps.map((app, at) => [app.name, {
+      command: `bash ${script(`app-${app.name}`, app.start)} > '${logOf(app.name)}' 2>&1`,
+      environment: [`PORT=${app.port}`],
+      depends_on: after(at),
+      // One failed probe says the app is down; so many in a row would have process-compose stop it.
+      readiness_probe: { exec: { command: `bash ${ready} 'http://localhost:${app.port}${app.ready}'` }, period_seconds: 1, timeout_seconds: 12, failure_threshold: 100_000 },
+      // To its whole process group; emulators save their data before they end.
+      shutdown: { signal: 15, timeout_seconds: 30 },
+    }])),
+  };
+  const config = join(RUNTIME_DIR(), 'process-compose.json');
+  writeFileSync(config, JSON.stringify({ version: '0.5', processes }, null, 2));
+  for (const name of [SEED, ...apps.map(app => app.name)]) rmSync(logOf(name), { force: true });
+  keepStart({ settings, commit: headCommit(), apps: apps.map(({ name, port }) => ({ name, url: `http://localhost:${port}` })) });
+  const up = spawnSync('process-compose', ['up', '--detached', '--disable-dotenv', '--no-watch', '--use-uds', '--unix-socket', SOCKET(), '--log-file', join(RUNTIME_DIR(), 'process-compose.log'), '--config', config], {
+    encoding: 'utf8',
+    env: { ...process.env, EW_RUN_PID: String(process.ppid) },
+  });
+  return up.status === 0 ? null : { problem: 'environment', error: `process-compose did not start: ${(up.stderr || up.stdout).trim().slice(-1000)}` };
+}
+
+/** Waits until every app the last start began answers; a failure stops them all and says whose it is. */
+export async function awaitApps(deadline: number): Promise<Started> {
+  const start = lastStart();
+  const apps = start?.apps ?? [];
+  const redact = redactor(start?.settings.login ?? '');
+  const failed = (problem: Problem['problem'], what: string, name: string): Problem => {
+    const log = existsSync(logOf(name)) ? redact(readFileSync(logOf(name), 'utf8')).slice(-3000) : '';
+    stopApp();
+    return { problem, error: `${what} Its log ends with:\n${log}` };
+  };
+  while (true) {
+    const now = new Map(processes().map(each => [each.name, each]));
+    const seed = now.get(SEED);
+    if (seed && !seed.is_running && seed.exit_code !== 0) return failed('environment', `qa_seed_command failed (exit ${seed.exit_code}).`, SEED);
+    if (apps.length && apps.every(app => now.get(app.name)?.is_ready === 'Ready')) return { apps };
+    const ended = apps.find(app => now.get(app.name)?.status === 'Completed' || !now.has(app.name));
+    if (ended) return failed('app-failed', `${ended.name} stopped (exit ${now.get(ended.name)?.exit_code ?? 'unknown'}) before it answered at ${ended.url}.`, ended.name);
+    const slow = apps.find(app => now.get(app.name)?.is_ready !== 'Ready');
+    if (Date.now() > deadline) return failed('app-failed', `${slow?.name} did not answer at ${slow?.url} in time.`, slow?.name ?? '');
+    await Bun.sleep(500);
+  }
 }
 
 /** The secrets qa_login_test reads, by name: they reach no log, no report and no test but the sign-in. */
@@ -230,282 +233,47 @@ export function redactor(login: string): (text: string) => string {
   return text => values.reduce((out, value) => out.replaceAll(value, '[secret]'), text);
 }
 
-/**
- * Writes the Playwright project that signs in, and returns its folder: the test of the settings as
- * they are now, for a run may go on with other ones, and links to the Playwright package it imports.
- */
-function writeSignIn(loginTest: string, url: string): string {
-  const dir = join(RUNTIME_DIR(), 'sign-in');
-  const playwright = playwrightDir();
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(join(dir, 'node_modules'), { recursive: true });
-  const core = [join(playwright, '..', 'playwright-core'), join(playwright, 'node_modules', 'playwright-core')].find(existsSync);
-  symlinkSync(playwright, join(dir, 'node_modules', 'playwright'));
-  if (core) symlinkSync(core, join(dir, 'node_modules', 'playwright-core'));
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'ew-sign-in', type: 'module' }));
-  writeFileSync(join(dir, 'playwright.config.mjs'), `import { devices } from 'playwright/test';
-export default {
-  testDir: '.',
-  testMatch: /sign-in\\.spec\\.ts$/,
-  outputDir: './results',
-  timeout: 180000,
-  workers: 1,
-  reporter: 'line',
-  use: { ...devices['Desktop Chrome'], baseURL: ${JSON.stringify(url)}, headless: true, actionTimeout: 10000, navigationTimeout: 30000 },
-};
-`);
-  writeFileSync(join(dir, 'sign-in.spec.ts'), `import { test, expect } from 'playwright/test';
-
-test('sign in', async ({ page }) => {
-  await (async () => {
-${loginTest.trim().split('\n').map(line => `    ${line}`).join('\n')}
-  })();
-  await page.context().storageState({ path: process.env.EW_QA_AUTH, indexedDB: true });
-});
-`);
-  return dir;
+/** The started apps that do not run or no longer answer (a refused connection or a 5xx), by name. */
+export function appsDown(): string[] {
+  const now = processes();
+  return (lastStart()?.apps ?? []).map(app => app.name).filter(name => !now.some(each => each.name === name && each.is_running && each.is_ready === 'Ready'));
 }
 
-/** The private folder of the saved sign-in: in the system's temporary folder, only this user can read it. */
-const PRIVATE_DIR_FILE = () => join(RUNTIME_DIR(), 'private-dir');
-const PRIVATE_PREFIX = 'ew-qa-';
-const PRIVATE_TIMER_FILE = () => join(RUNTIME_DIR(), 'private-timer');
-
-/**
- * Signs in with qa_login_test, without a model and with its secrets, once per account of
- * qa_users (`process.env.EW_QA_USER` names it; once with none when qa_users is empty), and saves
- * each browser session (cookies, local storage, IndexedDB) to a private file: a lane's browser
- * starts from its first user's, its second browser from its second's. The testers' servers get
- * those files, never the secrets. A sign-in that fails is tried once more: it is often the first page a just started app has to build. Returns each lane's files
- * ('' with no qa_login_test), or why a sign-in failed. Run after each start of the apps: a
- * restarted app (an emulator) may not know the earlier session.
- */
-export function signIn(login: string, users: string, url: string): { lanes: Sessions[]; error: string } {
-  const accounts = qaUsers(users);
-  if (typeof accounts === 'string') return { lanes: [], error: accounts };
-  const none = { auth: '', second: '' };
-  if (!login.trim()) return keepSessions(Array.from({ length: laneCount(login, accounts) }, () => none));
-  const project = writeSignIn(login, url);
-  removePrivate();
-  const dir = mkdtempSync(join(tmpdir(), PRIVATE_PREFIX));
-  mkdirSync(RUNTIME_DIR(), { recursive: true });
-  writeFileSync(PRIVATE_DIR_FILE(), dir);
-  // Gone when the apps are, even when the run is cancelled before the stop.
-  // Not with the apps' processes: the stop ends it only once the folder is gone.
-  const timer = spawn('sh', ['-c', 'sleep "$2"; rm -rf "$1"', 'sh', dir, String(LIFETIME_S)], { detached: true, stdio: 'ignore' });
-  timer.unref();
-  writeFileSync(PRIVATE_TIMER_FILE(), String(timer.pid));
-  const lanes: Sessions[] = [];
-  for (const [lane, users] of (accounts.length ? accounts : [['']]).entries()) {
-    const sessions: string[] = [];
-    for (const [index, user] of users.entries()) {
-      const auth = join(dir, `lane-${lane + 1}${index === 0 ? '' : '-second'}.json`);
-      const attempt = () => spawnSync('node', [join(playwrightDir(), 'cli.js'), 'test', '-c', 'playwright.config.mjs'], {
-        cwd: project,
-        encoding: 'utf8',
-        timeout: 5 * 60_000,
-        maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, EW_QA_AUTH: auth, EW_QA_USER: user },
-      });
-      let run = attempt();
-      if (run.status !== 0 || !existsSync(auth)) run = attempt();
-      if (run.status !== 0 || !existsSync(auth)) {
-        const output = redactor(login)(`${run.stdout ?? ''}${run.stderr ?? ''}`).replace(/\u001b\[[0-9;]*m/g, '');
-        return { lanes: [], error: `qa_login_test did not sign in${user ? ` ${index === 0 ? 'the first' : 'the second'} user of line ${lane + 1} of qa_users` : ''} (exit ${run.status ?? run.signal}, tried twice). Its log ends with:\n${user ? `${user}: ` : ''}${output.slice(-3000)}` };
-      }
-      sessions.push(auth);
-    }
-    lanes.push({ auth: sessions[0], second: sessions[1] ?? '' });
-  }
-  return keepSessions(lanes);
-}
-function keepSessions(lanes: Sessions[]) {
-  mkdirSync(RUNTIME_DIR(), { recursive: true });
-  writeFileSync(SESSIONS_FILE(), JSON.stringify(lanes));
-  return { lanes, error: '' };
-}
-
-/**
- * Removes the saved sign-in's folder, then its timer. A folder this step cannot vouch
- * for (its record lost or pointing elsewhere) is left, and so is the timer, which removes it.
- */
-function removePrivate() {
-  if (!existsSync(PRIVATE_DIR_FILE())) return;
-  const dir = readFileSync(PRIVATE_DIR_FILE(), 'utf8').trim();
-  // Only a folder this step made: in the temporary folder, with its prefix, owned by this user, not a link.
-  if (dirname(dir) !== tmpdir() || !basename(dir).startsWith(PRIVATE_PREFIX)) return;
-  const folder = (() => { try { return lstatSync(dir); } catch { return undefined; } })();
-  if (folder && (!folder.isDirectory() || folder.uid !== process.getuid?.())) return;
-  rmSync(dir, { recursive: true, force: true });
-  rmSync(PRIVATE_DIR_FILE(), { force: true });
-  if (!existsSync(PRIVATE_TIMER_FILE())) return;
-  try {
-    process.kill(-Number(readFileSync(PRIVATE_TIMER_FILE(), 'utf8')), 'SIGTERM');
-  } catch {
-    // already gone
-  }
-  rmSync(PRIVATE_TIMER_FILE(), { force: true });
-}
-
-/** When the process started, as `ps` gives it in UTC and the C locale; '' when there is no such process. */
-function startTime(pid: number): string {
-  const env = { ...process.env, TZ: 'UTC', LC_ALL: 'C' };
-  return (spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env }).stdout ?? '').trim();
-}
-
-/** The process groups among `groups` that still have a process that has not ended. */
-function runningGroups(groups: number[]): number[] {
-  const listed = spawnSync('ps', ['-A', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8' }).stdout ?? '';
-  const running = new Set(
-    listed.split('\n').map(line => line.trim().split(/\s+/)).filter(([, stat]) => stat && !stat.startsWith('Z')).map(([group]) => Number(group)),
-  );
-  return groups.filter(group => running.has(group));
-}
-
-function signalGroups(groups: number[], signal: 'SIGTERM' | 'SIGKILL') {
-  for (const group of groups) {
-    try {
-      process.kill(-group, signal);
-    } catch {
-      // already gone
-    }
-  }
-}
-
-/** Waits until none of `groups` runs, at most `ms`; returns those still running. */
-function waitForGroups(groups: number[], ms: number): number[] {
-  const until = Date.now() + ms;
-  let left = runningGroups(groups);
-  while (left.length && Date.now() < until) {
-    Bun.sleepSync(200);
-    left = runningGroups(left);
-  }
-  return left;
-}
-
-/** The viewport and the video of each device a tester works on; a phone is Playwright's own description of it. */
-export const DEVICES: Record<string, { args: string[]; video: { width: number; height: number } }> = {
-  desktop: { args: ['--viewport-size', '1280x720'], video: { width: 1280, height: 720 } },
-  mobile: { args: ['--device', 'Pixel 7'], video: { width: 412, height: 838 } },
-};
-/**
- * The limit of one call of the tester's browser tool, by qa-tool-guard: above what an action (10 s)
- * or a page load (50 s) may take before the tool itself says it failed.
- */
-const TOOL_CALL_MS = 60_000;
-
-/** What the guard is told: its first argument, as JSON. `video`: this browser may record. */
-export type GuardSettings = { limit_ms: number; root: string; lane_dir: string; video: boolean };
-
-/**
- * The command of a tester's browser: Playwright's MCP server behind qa-tool-guard, in `dir`, the
- * only folder it reads files from. It gets the saved session and none of the sign-in secrets, which
- * `env -u` takes out of whatever environment it inherits.
- */
-export function testerServer(guard: string, lane: number, device: string, session: string, login: string, second = false, dir = QA_DIR()): { command: string; args: string[] } {
-  const unset = secretNames(login).flatMap(name => ['-u', name]);
-  const folder = laneDir(lane, dir);
-  const settings: GuardSettings = { limit_ms: TOOL_CALL_MS, root: dir, lane_dir: folder, video: !second };
-  return {
-    command: process.execPath,
-    args: [guard, JSON.stringify(settings), 'sh', '-c', 'cd "$1" || exit 1; shift; exec "$@"', 'sh', dir, 'env', ...unset,
-      'playwright-mcp', '--headless', '--isolated', '--ignore-roots', '--caps', 'vision,devtools', ...(DEVICES[device] ?? DEVICES.desktop as { args: string[] }).args,
-      '--grant-permissions', 'clipboard-read,clipboard-write', '--timeout-action', '10000', '--timeout-navigation', '50000',
-      '--output-dir', join(folder, second ? 'out-second' : 'out'), ...(session ? ['--storage-state', session] : [])],
-  };
-}
-export const laneDir = (lane: number, dir = QA_DIR()) => join(dir, 'lanes', String(lane));
-/** The error answers a lane's tester got from its browser tool, a JSON line each (qa-tool-guard writes them). */
-export const toolErrorsFile = (lane: number, dir = QA_DIR()) => join(laneDir(lane, dir), 'tool-errors.jsonl');
-
-/** Writes the MCP config of a lane's next tester: its browser on this device and, when the lane has one, the second user's. */
-export function writeTesterConfig(lane: number, device: string, guard: string) {
-  const { login } = JSON.parse(readFileSync(SETTINGS_FILE(), 'utf8')) as Settings;
-  const { auth = '', second = '' } = (JSON.parse(readFileSync(SESSIONS_FILE(), 'utf8')) as Sessions[])[lane - 1] ?? {};
-  const server = (session: string, other = false) => testerServer(guard, lane, device, session, login, other);
-  writeFileSync(mcpFile(lane), JSON.stringify({ mcpServers: { playwright: server(auth), ...(second && { second_user: server(second, true) }) } }));
-}
-
-/** The started apps that no longer answer at their ready path (a refused connection or a 5xx), by name. */
-export async function appsDown(): Promise<string[]> {
-  if (!existsSync(APPS_FILE())) return [];
-  const apps = JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[];
-  const answers = await Promise.all(
-    apps.map(app => fetch(`${app.url}${app.ready ?? '/'}`, { signal: AbortSignal.timeout(10_000) }).then(r => r.status < 500, () => false)),
-  );
-  return apps.filter((_, i) => !answers[i]).map(app => app.name);
-}
-
-/**
- * Starts the apps of this QA again, on their ports and after the seed, and signs in again: a
- * restarted emulator may not know the earlier sessions. Run between the testers' sessions, never
- * during one. Returns why it failed, or ''; `signedOut`: the apps started, and the accounts could not sign in.
- */
-export async function restartApps(deadline: number): Promise<{ error: string; signedOut: boolean }> {
-  if (!existsSync(SETTINGS_FILE())) return { error: 'QA kept no record of how it started the apps.', signedOut: false };
-  const settings = JSON.parse(readFileSync(SETTINGS_FILE(), 'utf8')) as Settings;
-  const started = await startApps(settings, deadline);
-  if ('problem' in started) return { error: started.error, signedOut: false };
-  const { error } = signIn(settings.login, settings.users, started.apps[0]?.url ?? '');
-  if (error) stopApp();
-  return { error, signedOut: Boolean(error) };
-}
-
-/** Whether the process a `<pid> <start time>` line names still runs. */
-function isRunning(line: string): boolean {
-  const [pid, ...started] = line.trim().split(' ');
-  const now = startTime(Number(pid));
-  return Boolean(now) && now === started.join(' ');
-}
-/** Whether something still starts the apps ahead of QA; `mine` when that is this process. */
-export function aheadStart(): { running: boolean; mine: boolean; pid: number } {
-  const line = existsSync(AHEAD_FILE()) ? readFileSync(AHEAD_FILE(), 'utf8') : '';
-  const pid = Number(line.split(' ')[0]);
-  return { running: isRunning(line), mine: pid === process.pid, pid };
-}
-export function noteAhead(pid: number) {
-  mkdirSync(RUNTIME_DIR(), { recursive: true });
-  writeFileSync(AHEAD_FILE(), `${pid} ${startTime(pid)}`);
-}
 /** A start command that builds serves what it built, not what the code has become since. */
 const servesBuild = (app: App) => /\bbuild\b/.test(app.start);
 /**
- * The apps a round needs, when the last start left them all running and it can use them: they
- * answer, and no code has changed since when one serves a build or a seed made their data. Otherwise [].
+ * The apps for a round of QA. Those the last start began are taken when they are what the round needs
+ * and no code has changed since, if one of them serves a build or a seed made their data; otherwise
+ * all start again. QA begins them while the last pull request is reviewed.
  */
-export async function runningApps(settings: Settings): Promise<Running[]> {
+export async function readyApps(settings: Settings, deadline: number): Promise<Started> {
   const configured = configuredApps(settings);
-  if (typeof configured === 'string' || !existsSync(PIDS_FILE()) || !existsSync(APPS_FILE()) || (await appsDown()).length) return [];
-  const running = JSON.parse(readFileSync(APPS_FILE(), 'utf8')) as Running[];
-  const needed = appsForChange(configured, settings.base);
-  const startedOn = existsSync(STARTED_ON_FILE()) ? readFileSync(STARTED_ON_FILE(), 'utf8') : '';
-  const usable = needed.every(app => running.some(({ name }) => name === app.name)) && (startedOn === headCommit() || !(settings.seed.trim() || needed.some(servesBuild)));
-  // The first of them is the one the accounts sign in at.
-  return usable ? running.filter(({ name }) => needed.some(app => app.name === name)) : [];
+  const start = lastStart();
+  if (typeof configured !== 'string' && start && processes().length) {
+    const needed = appsForChange(configured, settings.base);
+    const apps = start.apps.filter(({ name }) => needed.some(app => app.name === name));
+    if (apps.length === needed.length && (start.commit === headCommit() || !(settings.seed.trim() || needed.some(servesBuild)))) {
+      const started = await awaitApps(deadline);
+      if ('apps' in started) {
+        keepStart({ ...start, settings, apps });
+        return { apps };
+      }
+    }
+  }
+  return (await startApps(settings)) ?? awaitApps(deadline);
 }
+/** Whether the checkout has apps running or starting. */
+export const appsBegun = () => processes().length > 0;
 
 /**
- * Stops the apps the last start in this checkout began, a cancelled run's included, and waits
- * until they have ended, so their ports are free for the next start; removes the QA node's MCP
- * config and the saved sign-in, whatever happened. A group whose leader's pid now belongs to a
- * process started at another time is not ours and is left alone.
+ * Stops the apps of this checkout, a cancelled run's included, and returns once they have ended, so
+ * their ports are free for the next start; removes the testers' MCP configs.
  */
 export function stopApp() {
   for (let lane = 1; lane <= MAX_LANES; lane += 1) rmSync(mcpFile(lane), { force: true });
-  const ahead = aheadStart();
-  if (ahead.running && !ahead.mine) signalGroups([ahead.pid], 'SIGKILL');
-  removePrivate();
-  if (!existsSync(PIDS_FILE())) return;
-  const groups = readFileSync(PIDS_FILE(), 'utf8').split('\n').filter(Boolean).flatMap(line => {
-    const [pid, ...started] = line.split(' ');
-    const now = startTime(Number(pid));
-    return now && started.length && now !== started.join(' ') ? [] : [Number(pid)];
-  });
-  signalGroups(groups, 'SIGTERM');
-  const stuck = waitForGroups(groups, STOP_GRACE_MS);
-  signalGroups(stuck, 'SIGKILL');
-  waitForGroups(stuck, 5000);
-  rmSync(PIDS_FILE(), { force: true });
+  if (!existsSync(SOCKET())) return;
+  compose('down');
+  rmSync(SOCKET(), { force: true });
 }
 
 /**
