@@ -21,6 +21,7 @@ deliver__result: { status: stopped, pr_urls: [], remarks: 0, reason: "A person s
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
 finish: { outcome: stopped, pr_urls: [], document: "", summary: "A person stopped the run before a pull request was ready." }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: archon/task }
 exec-code: true
 fixture:
   expect: completed

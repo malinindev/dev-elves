@@ -9,6 +9,7 @@ deliver__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"],
 timing: { total: "10 min over 8 steps, $1.10", file: "/a/timing.md" }
 finish: { outcome: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Published." }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: archon/task }
 exec-code: true
 fixture:
   expect: completed

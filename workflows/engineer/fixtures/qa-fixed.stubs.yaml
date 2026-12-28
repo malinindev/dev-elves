@@ -30,6 +30,7 @@ deliver__result: { status: pr-with-remarks, pr_urls: ["https://github.com/o/r/pu
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
 finish: { outcome: pr-with-remarks, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered with one open remark." }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: archon/task }
 exec-code: true
 fixture:
   expect: completed

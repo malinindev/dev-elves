@@ -10,6 +10,7 @@ deliver__result: { status: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"],
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
 finish: { outcome: pr-ready, pr_urls: ["https://github.com/o/r/pull/1"], document: "", summary: "Delivered as one pull request." }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: archon/task }
 exec-code: true
 fixture:
   expect: completed

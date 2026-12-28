@@ -8,6 +8,7 @@ plan__result: { status: blocked, reason: "R3 needs an API the product does not h
 timing: { total: "6 min over 8 steps, $0.90", file: "/a/timing.md" }
 finish: { outcome: failed, pr_urls: [], document: "", summary: "Planning failed: R3 needs an API the product does not have" }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: archon/task }
 fixture:
   expect: completed
   authored: failed
