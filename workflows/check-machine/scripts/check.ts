@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input, packDir, refuse } from 'archon:script';
 import { loginProblem, playwrightDir, qaUsers } from '../../.shared/qa-app.ts';
-import { MCP_FILE, stepServers, writeStepMcp } from '../../.shared/mcp.ts';
+import { MCP_FILE, requiredMcp, writeStepMcp } from '../../.shared/mcp.ts';
 import { paced } from '../../.shared/pace.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 import { testerPathProblem } from '../../.shared/qa-tester-check.ts';
@@ -137,15 +137,11 @@ export async function failingChecks(commands: string[]): Promise<string[]> {
   });
 }
 
-/** The servers of required_mcp, each with a request that only reads: `<server>: <request>`, one per line. */
-export const requiredMcp = (setting: string) =>
-  setting.split('\n').map(line => /^\s*(\S+):\s+(.+?)\s*$/.exec(line)).filter(m => m !== null).map(m => ({ server: m[1] ?? '', request: m[2] ?? '' }));
-
 /** What is wrong with the MCP servers the project cannot do without: each gets its request, through a small model. */
-export async function mcpProblems(setting: string, servers: string[], without = ''): Promise<string[]> {
+export async function mcpProblems(setting: string, servers: string[], why = ''): Promise<string[]> {
   const asked = requiredMcp(setting).map(async ({ server, request }) => {
     const name = servers.find(s => s === server || s.endsWith(`:${server}`));
-    if (!name) return `The MCP server ${server}, which required_mcp names, is not connected on this machine: \`claude mcp list\` shows its state; sign in with \`claude\` (/mcp).${without && ` ${without}`}`;
+    if (!name) return `The MCP server ${server}, which required_mcp names, is not connected on this machine: \`claude mcp list\` shows its state; sign in with \`claude\` (/mcp).${why && ` ${why}`}`;
     const tools = `mcp__${name.replace(/[^A-Za-z0-9_-]/g, '_')}`;
     const prompt = `Use the tools of the MCP server ${name} for this request, which only reads: ${request}\nChange nothing. Answer with the one word WORKS when the server answered it with data, and otherwise with FAILED and what it said.`;
     const said = await probe('claude', ['-p', prompt, '--model', 'haiku', '--strict-mcp-config', '--mcp-config', MCP_FILE, '--allowedTools', tools, 'ToolSearch'], 180_000);
@@ -163,10 +159,8 @@ export const startChecks = (setting: string) =>
 
 if (import.meta.main) {
   const problems = [...(await machineProblems()), ...qaProblems()];
-  const required = requiredMcp(input('required_mcp'));
-  const without = await writeStepMcp('', required.map(each => each.server));
-  if (without) console.error(`Warning, not an error: ${without}`);
-  problems.push(...(await mcpProblems(input('required_mcp'), stepServers(), without)));
+  const { given, problem } = writeStepMcp();
+  problems.push(...(await mcpProblems(input('required_mcp'), given, problem)));
   // The slow part runs only on a machine whose tools and logins are ready.
   if (!problems.length) {
     const path = await qaTesterPathProblem();

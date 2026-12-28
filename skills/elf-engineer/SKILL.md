@@ -10,7 +10,8 @@ Starts the Engineering workflow. When the item has an approved specification, En
 from it; a bug or a technical task goes straight in. A feature too vague to plan is sent to
 Specification first, by the workflow itself. Engineering waits for no person: what the run cannot
 settle goes to the "Open remarks" section of its pull requests. It asks only for a sign-in when a
-login has expired, and after 48 hours whether to go on.
+login has expired, about an MCP server the work needs that does not answer, and after 48 hours whether to
+go on.
 
 Follow `references/run-and-follow.md` with:
 

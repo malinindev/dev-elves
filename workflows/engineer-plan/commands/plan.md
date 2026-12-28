@@ -130,8 +130,8 @@ requirements and its Key Decisions: treat every Key Decision as
    - An `MCP servers` section: the servers without which the change cannot be finished, each with
      what it is needed for, by the short name its tools carry: `figma` for a screen built from its
      design, `amplitude` for new analytics events. Most changes need none: then write `none`. One
-     that only helps, such as library documentation, is not needed. The run waits for a needed
-     server that does not answer, and goes on without any other.
+     that only helps, such as library documentation, is not needed. When a needed server does not
+     answer the run waits and then stops for a person, and it goes on without any other.
    - The Verification Contract names the tests a unit adds or changes, the existing test files of the
      files it changes, and the project's commit checks, which run once after a pull request's review
      and after a later fix, never before each commit (empty: none):

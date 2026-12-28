@@ -110,7 +110,7 @@ describe('the end of the plan review', () => {
   const major = { id: 'g-1', severity: 'major', title: 'U3 reads a missing table', file: '/runs/1/revmux/tasks/plan/01/input/context/doc.md', line: 7, body: 'Why it fails.', fix: 'Read the other one.' };
   const minor = { id: 's-1', severity: 'minor', title: 'Name the hook', file: 'a.ts', line: 3 };
   /** `said`: what the planner's step answered, null when it failed. */
-  function reviewed(rounds: (object[] | { degraded: object[] } | null)[], said: object | null, signedOut = false) {
+  function reviewed(rounds: (object[] | { degraded: object[] } | null)[], said: object | null, signedOut = false, question = '') {
     const root = scratch();
     const artifacts = join(root, 'artifacts');
     fakeTools(join(root, 'bin'), signedOut ? ['codex'] : []);
@@ -122,7 +122,7 @@ describe('the end of the plan review', () => {
       const lost = findings && 'degraded' in findings;
       if (findings) writeJson(join(round, 'findings.json'), { sources: { expected: 2, reported: lost ? 1 : 2, degraded: [] }, findings: lost ? findings.degraded : findings });
     });
-    const { output } = runScript('engineer-plan/scripts/reviewed.ts', {}, { artifacts, env });
+    const { output } = runScript('engineer-plan/scripts/reviewed.ts', { question }, { artifacts, env });
     const read = (...file: string[]) => (existsSync(join(artifacts, ...file)) ? readFileSync(join(artifacts, ...file), 'utf8') : '');
     return { output, handed: read('plan', 'open-findings.md'), remarks: read('remarks.json') };
   }
@@ -147,6 +147,9 @@ describe('the end of the plan review', () => {
     expect(reviewed([null], { ...over(), sign_in: 'Codex: run codex login' })).toEqual({ output: { done: false, sign_in: 'Codex: run codex login' }, handed: '', remarks: '' });
     // Also when the planner did not see that it was a login.
     expect(reviewed([[major], null], over(), true)).toEqual({ output: { done: false, sign_in: 'The Codex login has expired: run `codex login` on the machine of this run.' }, handed: '', remarks: '' });
+  });
+  test('a needed MCP server that does not answer leaves the review open, whatever its rounds say', () => {
+    expect(reviewed([[major]], null, false, 'figma does not answer')).toEqual({ output: { done: false, sign_in: 'figma does not answer' }, handed: '', remarks: '' });
   });
   test('what a round that lost a reviewer found is handed over with what the last whole round did', () => {
     const { handed } = reviewed([[major], { degraded: [] }, { degraded: [{ ...major, title: 'Another' }] }], over('01-round/g-1'));

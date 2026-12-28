@@ -1,5 +1,8 @@
 # The person stops at the brief: no approval hook, the run ends `stopped`.
 start: { base: abc123 }
+servers__check-servers: { question: "" }
+servers__ready-servers: { question: "" }
+draft-servers: { question: "" }
 draft: { summary: "stub", question: "", notes: "" }
 review: { decision: stop, text: "Not now" }
 message: { text: "stub: ready for approval" }

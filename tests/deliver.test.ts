@@ -41,9 +41,9 @@ function world(slices: Record<string, string[]>, settings: Record<string, string
   fakeGitHub(bin, state, origin);
   const all = {
     base: git('rev-parse', 'HEAD'), stack: 'auto', task_key: '', qa_devices: 'desktop', title_language: '', advisory_checks: '', commit_checks: '', final_checks: '',
-    qa_apps: '', qa_start_command: '', qa_ready_path: '/', qa_seed_command: '', qa_login_test: '', qa_users: '', review_bots: '', ...settings,
+    qa_apps: '', qa_start_command: '', qa_ready_path: '/', qa_seed_command: '', qa_login_test: '', qa_users: '', review_bots: '', required_mcp: '', ...settings,
   };
-  const env = { PATH: `${bin}:${process.env.PATH}`, BASE_BRANCH: 'main', CLAUDE_CONFIG_DIR: root, EW_POLL_MS: '100', EW_WAIT_MS: '500' };
+  const env = { PATH: `${bin}:${process.env.PATH}`, BASE_BRANCH: 'main', CLAUDE_CONFIG_DIR: root, EW_POLL_MS: '100', EW_WAIT_MS: '500', EW_MCP_WAIT_MS: '100' };
   const script = (name: string, inputs: Record<string, string> = {}, more: Record<string, string> = {}) => {
     const done = runScript(`engineer-deliver/scripts/${name}.ts`, { ...all, ...inputs }, { artifacts, cwd: dir, env: { ...env, ...more } });
     if (done.status !== 0) throw new Error(`${name} failed: ${done.stderr}`);
@@ -379,6 +379,21 @@ describe('a login that expired', () => {
     expect(w.pick()).toMatchObject({ kind: 'ask', question: expect.stringContaining('Blind QA could not sign in with its test accounts (qa_login_test): the password was refused') });
   }, 30_000);
 });
+
+test('a needed MCP server that does not answer stops the run before the author, who gets the same step once a person has answered', () => {
+  const w = world({ a: ['U1'] }, { required_mcp: 'figma: read a file' });
+  writeJson(join(w.artifacts, '..', '..', '..', '.claude.json'), { mcpServers: { figma: { type: 'http', url: 'http://127.0.0.1:9' } } });
+  const says = (state: string) => writeFileSync(join(w.bin, 'claude'), `#!/bin/sh\necho 'figma: http://127.0.0.1:9 (HTTP) - ${state}'\n`, { mode: 0o755 });
+  says('✗ Failed to connect');
+  const asks = { kind: 'ask', question: expect.stringContaining('they do not answer: figma.') };
+  expect(w.pick()).toMatchObject(asks);
+  expect(w.pick('continue')).toMatchObject(asks);
+  says('✔ Connected');
+  expect(w.pick('continue')).toMatchObject({ kind: 'author', step: 'unit U1' });
+  says('✗ Failed to connect');
+  expect(w.pick()).toMatchObject(asks);
+  expect(w.pick('without')).toMatchObject({ kind: 'author', step: 'unit U1' });
+}, 30_000);
 
 describe('what the author leaves in the checkout', () => {
   test('a dirty checkout or a stack out of order is not taken for done; the next try hears why', () => {

@@ -20,8 +20,9 @@ plain words, and put no history of versions, no runs and no times there.
   commit.
 - Engineering needs no person's judgement. What a run cannot settle within its limits becomes an
   open remark of its pull requests (`workflows/.shared/remarks.ts`); a dispute goes to Codex. It asks
-  a person two things only: to sign in again when a login has expired (`logins.ts`), never going on
-  without it, and whether to go on, 48 hours after the start. It ends `not-published` only when the push
+  a person three things only: to sign in again when a login has expired (`logins.ts`), never going on
+  without it; what to do about an MCP server the work needs that does not answer; and whether to go
+  on, 48 hours after the start. It ends `not-published` only when the push
   does not go through; a gate is fixed for, never got around, but for a hook that runs a check the
   owner made advisory and itself lets the same commits through the second time.
 - One author writes all the code of a run: the `author` node of `engineer-deliver`, one session kept
@@ -46,10 +47,11 @@ plain words, and put no history of versions, no runs and no times there.
   its default in `START` (`workflows/.shared/journal.ts`) and whoever reads a journal of another run
   reads it through `current`, a renamed or moved file is read under
   its old name too, and a file that only one run may use goes on the list take-over leaves behind.
-- An MCP server is never the reason a run fails: every server of an agent step is behind
-  `workflows/.shared/mcp-bridge.ts`, which always connects. Only one the bridge cannot serve (a sign-in
-  with OAuth, which Claude Code keeps, or the `sse` transport) is declared to Archon directly, and
-  only while Claude Code connects to it.
+- Archon fails a step when a server of its `mcp:` file does not connect. So before every step with
+  `mcp:` the script `servers` (`.shared/mcp.ts`) writes the file anew with the servers Claude Code
+  reaches now; in `engineer-deliver` `pick` does it. A needed server that is down is waited for, then
+  asked about. Archon lets a loop pause only at the end of its body: a stage asks in the block
+  `mcp-servers` before its loops, and a loop asks through the pause it ends in, if that fits.
 - The pack runs no lint, types or tests of the project: the author runs them once before its review,
   once after it and once after a later fix, and CI checks the published code. Between the rounds of a
   review it runs only the tests of what it changed and the linter on those files.

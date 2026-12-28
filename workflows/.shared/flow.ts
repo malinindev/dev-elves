@@ -184,9 +184,9 @@ export function finish(journal: Journal, outcome: Journal['outcome'], reason = '
   Object.assign(journal, { stage: 'finished', step: null, todo: [], outcome, reason });
 }
 
-/** The step that waited for a sign-in, to go on with once a person has renewed it. What a decision is asked about is its note, and stays as it is. */
+/** The step that waited for a person (a sign-in, an MCP server), to go on with once they have answered. What a decision is asked about is its note, and stays as it is. */
 const signedIn = (stuck: Step, note: string): Step =>
-  stuck.kind === 'consult' ? { ...stuck, attempt: 1 } : { ...stuck, attempt: 1, note: [stuck.note, `This step stopped for a sign-in (${note}), which a person has renewed. Go on from what is done already.`].filter(Boolean).join('\n\n') };
+  stuck.kind === 'consult' ? { ...stuck, attempt: 1 } : { ...stuck, attempt: 1, note: [stuck.note, `This step stopped for a person, who has seen to it: ${note} Go on from what is done already.`].filter(Boolean).join('\n\n') };
 
 /**
  * A person's answer to a pause. `goOn` works on: for as long again after the time ran out, or with
@@ -198,7 +198,6 @@ export function answer(journal: Journal, goOn: boolean, now: number): Leave[] {
   if (goOn) {
     if (stuck) journal.step = signedIn(stuck, note);
     else journal.deadline = now + LIMITS.hours * 3_600_000;
-    journal.mcp_down = [];
     return [];
   }
   journal.stopped = true;

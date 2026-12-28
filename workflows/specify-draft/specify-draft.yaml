@@ -30,10 +30,24 @@ nodes:
         revision: { type: boolean }
       required: [revision]
 
+  - id: servers
+    display: { label: "MCP servers" }
+    depends_on: [snapshot]
+    script: servers
+    runtime: bun
+    timeout: 900000
+    with: { answered: "", may_ask: "false" }
+    output_format: &servers
+      type: object
+      additionalProperties: false
+      properties:
+        question: { type: string }
+      required: [question]
+
   # A new draft or a new run: the full path.
   - id: requirements
     display: { label: "Requirements" }
-    depends_on: [snapshot]
+    depends_on: [snapshot, servers]
     when: "$snapshot.output.revision == 'false'"
     command: requirements
     model: ['@ew-author', opus]
@@ -42,17 +56,35 @@ nodes:
     skills: [compound-engineering:ce-brainstorm]
     mcp: { path: .ew-mcp.json, optional: true }
 
+  - id: servers-architecture
+    display: { label: "MCP servers" }
+    depends_on: [requirements]
+    script: servers
+    runtime: bun
+    timeout: 900000
+    with: { answered: "", may_ask: "false" }
+    output_format: *servers
+
   - id: architecture
     display: { label: "High-level architecture" }
-    depends_on: [requirements]
+    depends_on: [servers-architecture]
     command: architecture
     model: ['@ew-architect', opus]
     effort: high
     mcp: { path: .ew-mcp.json, optional: true }
 
+  - id: servers-doc-review
+    display: { label: "MCP servers" }
+    depends_on: [architecture]
+    script: servers
+    runtime: bun
+    timeout: 900000
+    with: { answered: "", may_ask: "false" }
+    output_format: *servers
+
   - id: doc-review
     display: { label: "Document review" }
-    depends_on: [architecture]
+    depends_on: [servers-doc-review]
     command: doc-review
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
@@ -85,7 +117,7 @@ nodes:
   # first version is not repeated, so the rounds converge.
   - id: revise
     display: { label: "Apply your changes" }
-    depends_on: [snapshot]
+    depends_on: [snapshot, servers]
     when: "$snapshot.output.revision == 'true'"
     command: revise
     model: ['@ew-author', opus]
@@ -113,9 +145,18 @@ nodes:
       change: { from: $recheck.output, if_skipped: null }
     output_format: *findings
 
+  - id: servers-finalize
+    display: { label: "MCP servers" }
+    depends_on: [findings]
+    script: servers
+    runtime: bun
+    timeout: 900000
+    with: { answered: "", may_ask: "false" }
+    output_format: *servers
+
   - id: finalize
     display: { label: "Apply findings" }
-    depends_on: [findings]
+    depends_on: [servers-finalize]
     command: finalize
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]

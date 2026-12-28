@@ -1,9 +1,8 @@
 // The MCP servers every agent step gets, except blind QA, which keeps its browser alone: the ones
-// the person has in Claude Code on this machine. Archon starts a step with none of them, so the run
-// writes one file before its first agent: those Claude Code itself reaches now, signed in as the
-// person, and a browser. Archon fails a step when a server in the file does not connect, so each is
-// behind mcp-bridge.ts, which always does. No server is needed until something says so: a link in
-// the task, `required_mcp`, or the plan (plan/mcp.json). A needed one is waited for before a step.
+// the person has in Claude Code on this machine. Archon starts a step with none of them, and fails one
+// whose server does not connect, so before each step (mcp-servers) a file is written with those Claude
+// Code itself reaches now, signed in as the person, and a browser. No server is needed until
+// something says so: a link in the task, `required_mcp`, or the plan (plan/mcp.json).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -11,12 +10,12 @@ import { dirname, join } from 'node:path';
 import { paced } from './pace.ts';
 
 export const MCP_FILE = '.ew-mcp.json';
-/** The servers the plan says the change cannot be finished without, in the run's artifacts. */
+/** In the run's artifacts: the servers the plan says the change cannot be finished without, those the task links to, and those a person let the run go on without. */
 export const PLANNED_MCP = 'plan/mcp.json';
-const BRIDGE = join(import.meta.dir, 'mcp-bridge.ts');
-/** How long a needed server is waited for before the run goes on without it. */
-const WAIT_MS = () => paced('EW_MCP_WAIT_MS', 10 * 60_000);
-const POLL_MS = () => paced('EW_POLL_MS', 15_000);
+const LINKED = 'mcp-linked.json';
+const WITHOUT = 'mcp-without.json';
+
+const artifact = (name: string) => join(process.env.ARTIFACTS_DIR ?? '', name);
 
 type Server = { type?: string; url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
 
@@ -78,73 +77,27 @@ export function linked(text: string, servers: string[]): string[] {
   return servers.filter(server => sites.has((server.split(':').at(-1) ?? '').toLowerCase()));
 }
 
-/** What an HTTP server answers to a handshake now: its status, 0 when it cannot be reached. */
-async function status(server: Server): Promise<number> {
-  const headers = { ...Object.fromEntries(Object.entries(server.headers ?? {}).map(([key, value]) => [key, expand(value)])), 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dev-elves', version: '1' } } });
-  try {
-    const response = await fetch(expand(server.url ?? ''), { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) });
-    await response.body?.cancel();
-    return response.status;
-  } catch {
-    return 0;
-  }
+/** Keeps for the steps which servers the task links to. */
+export function noteLinked(task: string) {
+  writeFileSync(artifact(LINKED), JSON.stringify(linked(task, Object.keys(machineServers()))));
 }
 
-const isBridged = (server: Server | undefined) => Boolean(server?.args?.includes(BRIDGE));
-/** The server asks for a sign-in the file does not have. */
-const REFUSED = [401, 403];
-const direct = (server: Server): Server => ({ ...server, url: expand(server.url ?? '') });
+/** The servers of required_mcp, each with a request that only reads: `<server>: <request>`, one per line. */
+export const requiredMcp = (setting: string) =>
+  setting.split('\n').map(line => /^\s*(\S+):\s+(.+?)\s*$/.exec(line)).filter(m => m !== null).map(m => ({ server: m[1] ?? '', request: m[2] ?? '' }));
 
-// The checkout's `.env` and `bunfig.toml` are the project's: Bun would load both into the bridge.
-const bridge = (...args: string[]) => ({ command: process.execPath, args: ['--no-env-file', '--config=/dev/null', BRIDGE, ...args] });
+/** What Claude Code said of its servers: those the steps get, those that ask for a sign-in, and why it could not say. */
+type Seen = { given: string[]; signedOut: string[]; problem: string };
 
-/**
- * The server behind the bridge. One that only Claude Code can sign in to (OAuth), or that speaks
- * another transport, stays as it is: Claude Code keeps that sign-in for itself.
- */
-async function bridged(name: string, server: Server): Promise<Server> {
-  const own = Object.keys(server).some(key => !['type', 'url', 'headers', 'command', 'args', 'env'].includes(key));
-  if (own || !['http', 'streamable-http', 'stdio', undefined].includes(server.type) || (server.url && !server.type)) return server;
-  if (!server.url) return { ...bridge(name, server.command ?? '', ...(server.args ?? [])), ...(server.env && { env: server.env }) };
-  // Only an answer tells: a server that is down for a moment is asked again.
-  let code = await status(server);
-  for (let again = 0; again < 2 && (code === 0 || code >= 500); again += 1) {
-    await Bun.sleep(Math.min(POLL_MS(), 2000));
-    code = await status(server);
-  }
-  if (REFUSED.includes(code)) return direct(server);
-  // Archon fills in the variables of `env` at each step, so no secret is on disk and a new address is seen.
-  const headers = Object.entries(server.headers ?? {}).map(([key, value], i) => [`EW_MCP_HEADER_${i}`, `${key}: ${value}`]);
-  return { ...bridge(name), env: { EW_MCP_URL: server.url, ...Object.fromEntries(headers) } };
-}
-
-/**
- * Writes the file, keeps it out of git, and returns a warning about what the agents go without, or
- * ''. A server the task links to or `required` names is waited for when it does not answer.
- */
-export async function writeStepMcp(task = '', required: string[] = []): Promise<string> {
+/** Writes the file for the next step and keeps it out of git. */
+export function writeStepMcp(): Seen {
   const servers = machineServers();
-  const names = Object.keys(servers);
-  const wanted = linked(task, names);
-  const needed = [...wanted, ...names.filter(name => required.some(each => goesBy(name, each)))];
-  const until = Date.now() + WAIT_MS();
-  let { text, problem } = listing();
-  // One that asks for a sign-in answers, and waiting signs nobody in.
-  const down = () => needed.filter(name => !connected(text).has(name) && !text.split('\n').some(line => line.startsWith(`${name}: `) && /authenticat/i.test(line)));
-  while (down().length && Date.now() < until) {
-    await Bun.sleep(POLL_MS());
-    ({ text, problem } = listing());
-  }
-  // The run refuses to start without one of `required` anyway.
-  const late = down().filter(name => wanted.includes(name));
-  const kept = [...names.filter(name => connected(text).has(name)), ...late];
-  const skipped = names.filter(name => !connected(text).has(name));
-  const entries = await Promise.all(kept.map(async name => [name, await bridged(name, servers[name] ?? {})] as const));
-  // Declared without the bridge, one that does not answer would fail the step.
-  const file: Record<string, Server> = Object.fromEntries(entries.filter(([name, server]) => isBridged(server) || !late.includes(name)));
+  const { text, problem } = listing();
+  const up = connected(text);
+  // Archon fills in the variables of `env` and `headers` at each step, but not those of an address.
+  const file = Object.fromEntries(Object.entries(servers).filter(([name]) => up.has(name)).map(([name, server]) => [name, server.url ? { ...server, url: expand(server.url) } : server]));
   const browser = Bun.which('playwright-mcp');
-  if (browser) file.playwright = await bridged('playwright', { command: browser, args: ['--headless', '--isolated', '--output-dir', join(process.env.ARTIFACTS_DIR ?? '', 'browser')] });
+  if (browser) file.playwright = { command: browser, args: ['--headless', '--isolated', '--output-dir', artifact('browser')] };
   writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: file }, null, 2));
 
   const exclude = join(execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim(), 'info', 'exclude');
@@ -152,53 +105,39 @@ export async function writeStepMcp(task = '', required: string[] = []): Promise<
     mkdirSync(dirname(exclude), { recursive: true });
     appendFileSync(exclude, `\n${MCP_FILE}\n`);
   }
-  if (!skipped.length) return '';
-  const tried = late.filter(name => file[name]);
-  const why = problem ? `\`claude mcp list\` failed, which says which servers work (${problem.slice(0, 300)})` : 'Claude Code does not reach them now';
-  return `The agents go without these MCP servers: ${skipped.join(', ')}. ${why}.${tried.length ? ` The task needs ${tried.join(', ')}: the steps go on trying to reach it.` : ''}`;
+  const signedOut = text.split('\n').filter(line => /authenticat/i.test(line)).map(line => line.slice(0, line.indexOf(': ')));
+  return { given: Object.keys(file), signedOut, problem: problem && `\`claude mcp list\`, which says which servers work, failed: ${problem.slice(0, 300)}` };
 }
 
-const written = () => (readJson(MCP_FILE).mcpServers as Record<string, Server> | undefined) ?? {};
-/** The servers the steps get, by the name each has in the file. */
-export const stepServers = (): string[] => Object.keys(written());
+const list = (file: string) => (existsSync(artifact(file)) ? (JSON.parse(readFileSync(artifact(file), 'utf8')) as string[]) : []);
+/** The needed servers the steps do not get, but those a person let the run go on without: `down`, or asking for a sign-in. */
+function missing(required: string, { given, signedOut }: Seen) {
+  const without = list(WITHOUT);
+  const needed = [...new Set([...list(LINKED), ...list(PLANNED_MCP), ...requiredMcp(required).map(each => each.server)])];
+  const lost = needed.filter(name => !without.includes(name) && !given.some(server => goesBy(server, name)));
+  const asks = (name: string) => signedOut.some(server => goesBy(server, name));
+  return { down: lost.filter(name => !asks(name)), refused: lost.filter(asks) };
+}
 
-/**
- * Waits for the servers the plan needs before a step; returns those that still do not answer
- * (`down`), and those whose sign-in is gone (`refused`), which only a person can renew. One in
- * `givenUp` was waited for before an earlier step: it is asked once. One that was down when the
- * run began is not in the file yet, and gets there. A local server is not asked: it starts with
- * the step, and its bridge starts it again.
- */
-export async function awaitPlanned(givenUp: string[]): Promise<{ down: string[]; refused: string[] }> {
-  const planned = readJson(join(process.env.ARTIFACTS_DIR ?? '', PLANNED_MCP)) as unknown as string[];
-  if (!Array.isArray(planned) || !planned.length) return { down: [], refused: [] };
-  const servers = machineServers();
-  const file = written();
-  const until = Date.now() + WAIT_MS();
-  const refused: string[] = [];
-  const wait = async (name: string): Promise<string> => {
-    const server = servers[name] ?? {};
-    let code = server.url ? await status(server) : 200;
-    // 0 is no answer and a 5xx a gateway whose server is down; a refused sign-in is an answer too.
-    while ((code === 0 || code >= 500) && !givenUp.includes(name) && Date.now() < until) {
-      await Bun.sleep(POLL_MS());
-      code = await status(server);
-    }
-    const now = file[name];
-    const entry = REFUSED.includes(code) ? direct(server) : isBridged(now) && now ? now : await bridged(name, server);
-    // Declared without the bridge, one that does not connect fails the step: Claude Code says whether it does.
-    if (!isBridged(entry) && !connected(listing().text).has(name)) {
-      delete file[name];
-      if (REFUSED.includes(code)) refused.push(name);
-      return REFUSED.includes(code) ? '' : name;
-    }
-    file[name] = entry;
-    return isBridged(entry) && (code === 0 || code >= 500) ? name : '';
-  };
-  const names = planned.map(each => Object.keys(servers).find(name => goesBy(name, each)));
-  const answers = await Promise.all([...new Set(names)].map(name => (name ? wait(name) : '')));
-  writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: file }, null, 2));
-  // The browser is the pack's own; any other name the machine does not have cannot be waited for.
-  const unknown = planned.filter((each, i) => !names[i] && !Object.keys(file).some(name => goesBy(name, each)));
-  return { down: [...answers.filter(Boolean), ...unknown], refused };
+/** Writes the file, waiting for the needed servers that do not answer; returns what to ask a person about those still missing, or ''. */
+export async function giveServers(required: string): Promise<string> {
+  const until = Date.now() + paced('EW_MCP_WAIT_MS', 10 * 60_000);
+  let seen = writeStepMcp();
+  let { down, refused } = missing(required, seen);
+  // One that asks for a sign-in answers, and waiting signs nobody in.
+  while (down.length && !refused.length && Date.now() < until) {
+    await Bun.sleep(paced('EW_POLL_MS', 15_000));
+    seen = writeStepMcp();
+    ({ down, refused } = missing(required, seen));
+  }
+  return [
+    refused.length ? `The work needs these MCP servers, and they ask for a sign-in: ${refused.join(', ')}. Sign in on the machine of this run: \`claude\`, then \`/mcp\`.` : '',
+    down.length ? `The work needs these MCP servers, and they do not answer: ${down.join(', ')}. ${seen.problem || '`claude mcp list` on the machine of this run shows their state.'}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+/** A person said to go on without the needed servers that do not answer now. */
+export function goOnWithout(required: string) {
+  const { down, refused } = missing(required, writeStepMcp());
+  writeFileSync(artifact(WITHOUT), JSON.stringify([...list(WITHOUT), ...down, ...refused]));
 }

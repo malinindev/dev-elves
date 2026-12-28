@@ -1,6 +1,9 @@
 # A small bug from scratch to a pull request, with no remark: the author writes the one unit and has
 # it reviewed until clean, Codex finds every requirement met, and CI is green.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
+plan__servers__check-servers: { question: "" }
+plan__servers__ready-servers: { question: "" }
+review-servers: { question: "" }
 plan__plan: { status: planned, reason: "", sign_in: "" }
 ask-review: { sign_in: "", fixed: [], summary: "Two rounds, clean." }
 reviewed: { done: true, sign_in: "" }

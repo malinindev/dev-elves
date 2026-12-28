@@ -1,6 +1,12 @@
 # Approvals off, but the writer needs an answer: the run pauses with the question, and the
 # answer reaches the second draft.
 start: { base: abc123, has_brief: true, has_spec: false }
+servers__check-servers: { question: "" }
+servers__ready-servers: { question: "" }
+draft__servers: { question: "" }
+draft__servers-architecture: { question: "" }
+draft__servers-doc-review: { question: "" }
+draft__servers-finalize: { question: "" }
 route: { enough: true }
 draft__requirements: "stub: spec.md written"
 draft__architecture: "stub: KTD1 added"

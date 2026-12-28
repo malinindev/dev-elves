@@ -1,16 +1,15 @@
 // Records the commit the run started on and lays out the inputs Specification reads from disk:
-// the approved brief and, on a revision, the item's current specification. Gives the agent
-// steps their MCP servers.
+// the approved brief and, on a revision, the item's current specification. Notes the MCP
+// servers the task links to.
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { writeStepMcp } from '../../.shared/mcp.ts';
+import { noteLinked } from '../../.shared/mcp.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
 const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const without = await writeStepMcp(`${input('task')}\n${input('brief')}`);
-if (without) console.error(`Warning, not an error: ${without}`);
+noteLinked(`${input('task')}\n${input('brief')}`);
 
 type StageResult = { outcome?: string; brief?: string; document?: string } | null;
 const parse = (text: string): StageResult => (text ? (JSON.parse(text) as StageResult) : null);

@@ -117,8 +117,6 @@ export type Journal = {
   stopped: boolean;
   /** The next step's author did not write what is there: the run goes on from an earlier one. */
   new_author: boolean;
-  /** Needed MCP servers that did not answer while a step waited for them: the next steps wait no more. */
-  mcp_down: string[];
   /** Pull requests published, bottom first: all, or those ready when a person stopped the run. */
   publish_count: number;
   /** failed: a lite run given up before its first pull request. */
@@ -131,7 +129,7 @@ export const START = {
   lite: false, stage: 'build', todo: [], step: null, number: 0, applied: 0, looks: [],
   requirements: {}, requirements_checked: false, fix_rounds: 0,
   pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0, red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unreviewed: [],
-  stopped: false, new_author: false, mcp_down: [], outcome: '', reason: '',
+  stopped: false, new_author: false, outcome: '', reason: '',
 } satisfies Partial<Journal>;
 
 const STEPS = ['unit', 'review', 'fix-validation', 'publish', 'fix-delivery', 'consult', 'validate', 'watch', 'finish'];

@@ -1,5 +1,5 @@
 // Begins a run: records the commit it started on, writes down what the agents work with (the MCP
-// servers they get, the rules reviews go by, the test files QA has), and lays out the specification
+// servers the task links to, the rules reviews go by, the test files QA has), and lays out the specification
 // as the document the plan is written into. A specification from a run that did not end well is not
 // used. An item keyed by a tracker issue (PDF-123) gives the task key that branch names and PR titles
 // carry. A run that goes on from an earlier one (`--adopt`, .shared/take-over.ts) gets that run's plan
@@ -11,7 +11,7 @@ import { basename, join, relative } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
 import { earlierRun, isTooOld, TOO_OLD } from '../../.shared/earlier-run.ts';
 import { layOutTask } from '../../.shared/lite.ts';
-import { writeStepMcp } from '../../.shared/mcp.ts';
+import { noteLinked } from '../../.shared/mcp.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
 import { prepareReviewRules } from '../../.shared/review.ts';
 import { takeOver } from '../../.shared/take-over.ts';
@@ -45,8 +45,7 @@ else {
   if (lite) layOutTask(artifacts, input('task'), usable ? (spec?.document ?? '') : '', input('branch').trim());
   else listFixtures();
   prepareReviewRules(taken.base || base);
-  const without = await writeStepMcp(`${input('task')}\n${text}`);
-  if (without) console.error(`Warning, not an error: ${without}`);
+  noteLinked(`${input('task')}\n${text}`);
   const key = item()?.item.key ?? '';
   emit({
     base: taken.base || base,

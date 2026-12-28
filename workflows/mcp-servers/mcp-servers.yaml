@@ -1,0 +1,49 @@
+name: mcp-servers
+description: |
+  Building block of every stage; not for a standalone run. Gives the agent steps the MCP servers that
+  answer now: Archon fails a step whose server does not connect. One the work needs (linked in the task,
+  named in the plan or in required_mcp) is waited for up to 10 minutes; then the run asks a person, and
+  goes on from the same place after the answer. Stands where a stage begins: Archon has no pause in the
+  middle of a loop, so a step in one is preceded by the script `servers` alone.
+
+provider: claude
+
+returns: ready-servers
+
+nodes:
+  - id: check-servers
+    display: { label: "MCP servers" }
+    script: servers
+    runtime: bun
+    # The wait for a needed server, and the questions to Claude Code around it.
+    timeout: 900000
+    with: { answered: "", may_ask: "true" }
+    output_format: &question
+      type: object
+      additionalProperties: false
+      properties:
+        question: { type: string }
+      required: [question]
+
+  - id: ask-servers
+    display: { label: "A needed MCP server does not answer" }
+    depends_on: [check-servers]
+    when: "$check-servers.output.question != ''"
+    wait:
+      attention: $check-servers.output.question
+      form: select
+      options:
+        - { id: continue, label: It works again, does: Checks it and goes on from the same place. }
+        - { id: without, label: Go on without it, does: The agents do what they can without it and say what they left out. }
+
+  - id: ready-servers
+    display: { label: "MCP servers after the answer" }
+    depends_on: [check-servers, ask-servers]
+    trigger_rule: none_failed_min_one_success
+    script: servers
+    runtime: bun
+    timeout: 900000
+    with:
+      answered: { from: $ask-servers.output.decision, if_skipped: not-asked }
+      may_ask: "false"
+    output_format: *question

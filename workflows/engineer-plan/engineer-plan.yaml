@@ -20,8 +20,12 @@ inputs:
 returns: result
 
 nodes:
+  - id: servers
+    include: mcp-servers
+
   - id: plan
     display: { label: "Plan (Opus)" }
+    depends_on: [servers]
     command: plan
     mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-architect', opus]
@@ -48,7 +52,7 @@ nodes:
         - { id: continue, label: Signed in, does: Goes on from the same place. }
 
   # The planner's own session asks for the review and answers it: it knows the code it planned
-  # against. The loop is there for a login that expires meanwhile.
+  # against. The loop is there for a login that expires meanwhile and for a needed MCP server that does not answer.
   - id: review
     display: { label: "Plan review (revmux)" }
     depends_on: [plan, sign-in]
@@ -59,8 +63,25 @@ nodes:
       max_iterations: 10
       until_bash: 'd=$reviewed.output.done; [ "$d" = true ]'
       nodes:
+        - id: review-servers
+          display: { label: "MCP servers" }
+          script: servers
+          runtime: bun
+          timeout: 900000
+          with:
+            answered: $LOOP_PREV.sign-in-review.output.decision
+            may_ask: "true"
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              question: { type: string }
+            required: [question]
+
         - id: ask-review
           display: { label: "Review the plan until clean" }
+          depends_on: [review-servers]
+          when: "$review-servers.output.question == ''"
           context: { resume: plan }
           command: review
           mcp: { path: .ew-mcp.json, optional: true }
@@ -85,11 +106,13 @@ nodes:
 
         - id: reviewed
           display: { label: "What the review left" }
-          depends_on: [ask-review]
+          depends_on: [review-servers, ask-review]
           # Also after a review that failed, so the loop's end condition always has its answer.
           trigger_rule: all_done
           script: reviewed
           runtime: bun
+          with:
+            question: $review-servers.output.question
           output_format:
             type: object
             additionalProperties: false
@@ -99,14 +122,15 @@ nodes:
             required: [done, sign_in]
 
         - id: sign-in-review
-          display: { label: "Sign in again" }
+          display: { label: "A person's word" }
           depends_on: [reviewed]
           when: "$reviewed.output.done == 'false'"
           wait:
             attention: $reviewed.output.sign_in
             form: select
             options:
-              - { id: continue, label: Signed in, does: Goes on from the same place. }
+              - { id: continue, label: Done, does: "Goes on from the same place: signed in, or the MCP server works again." }
+              - { id: without, label: Go on without the server, does: Only for a question about an MCP server. }
 
   # A review that failed fails its loop: the plan goes on as it is, and the pull request says so.
   - id: extract
@@ -115,7 +139,6 @@ nodes:
     when: *has-plan
     trigger_rule: all_done
     command: extract
-    mcp: { path: .ew-mcp.json, optional: true }
     model: ['@ew-assistant', sonnet]
     output_format:
       type: object

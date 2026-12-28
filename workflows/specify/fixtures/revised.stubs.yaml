@@ -1,6 +1,10 @@
 # A round after the person asked for a change (a dry run plays one round): only that change is
 # made and checked by Codex, the full review does not run again, and the version is approved.
 start: { base: abc123, has_brief: true, has_spec: false }
+servers__check-servers: { question: "" }
+servers__ready-servers: { question: "" }
+draft__servers: { question: "" }
+draft__servers-finalize: { question: "" }
 route: { enough: true }
 draft__snapshot: { revision: true }
 draft__revise: "stub: R2 rounds to cents"
