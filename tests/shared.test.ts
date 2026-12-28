@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checksOf } from '../workflows/.shared/pull-request-view.ts';
 import { outcomes, PACK, runScript, scratch, writeJson } from './helpers.ts';
 
 describe('approval decision', () => {
@@ -243,4 +244,13 @@ describe('prompts', () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter(call => !call.endsWith(' </dev/null`'))).toEqual([]);
   });
+});
+
+test('a check counts by its latest run, and what a later run of the workflow cancelled does not count', () => {
+  const check = (name: string, conclusion: string, run: number, workflowName = 'CI') => ({ __typename: 'CheckRun', workflowName, name, status: 'COMPLETED', conclusion, detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/1`, startedAt: `2026-01-01T00:00:0${run}Z` });
+  const red = (...rollup: ReturnType<typeof check>[]) => checksOf(rollup).filter(c => c.red).map(c => c.name);
+  // A matrix cancelled before it began leaves a name that no later run repeats.
+  expect(red(check('test (${{ matrix.os }})', 'CANCELLED', 1), check('lint', 'FAILURE', 1), check('lint', 'SUCCESS', 2), check('test (linux)', 'SUCCESS', 2))).toEqual([]);
+  expect(red(check('test', 'CANCELLED', 2), check('lint', 'SUCCESS', 2), check('test', 'SUCCESS', 3, 'Nightly'))).toEqual(['CI / test']);
+  expect(red(check('types', 'FAILURE', 1), check('lint', 'SUCCESS', 2))).toEqual(['CI / types']);
 });

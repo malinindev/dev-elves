@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACK_ID="malinindev/dev-elves/workflows"
 PACK_KEY="malinindev.dev-elves"
 BIN_DIR="${EW_BIN_DIR:-$HOME/.local/bin}"
-SKILLS=(elf-setup-repo elf-discovery elf-specify elf-engineer elf-engineer-lite elf-feature)
+SKILLS=(elf-setup-repo elf-discovery elf-specify elf-engineer elf-engineer-lite elf-feature elf-pr elf-pr-watch)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -144,7 +144,7 @@ link_skills() {
       ln -sfn "$ROOT/skills/$name" "$dir/$name"
     done
   done
-  say "Linked the skills: /elf-setup-repo /elf-feature /elf-discovery /elf-specify /elf-engineer /elf-engineer-lite (Codex: \$elf-setup-repo …)"
+  say "Linked the skills: /elf-setup-repo /elf-feature /elf-discovery /elf-specify /elf-engineer /elf-engineer-lite /elf-pr /elf-pr-watch (Codex: \$elf-setup-repo …)"
 }
 
 report() {

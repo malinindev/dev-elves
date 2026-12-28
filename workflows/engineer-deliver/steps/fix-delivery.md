@@ -18,17 +18,9 @@ locally on commit `{{base}}`.
 - `conflict with <branch>`: `git fetch origin {{base_branch}}`, then move the whole stack onto it once,
   with `git rebase --update-refs origin/{{base_branch}} <top branch>`.
 
-**Comments.** Judge each against the code as it is now.
+**Comments.** {{comments}}
 
-- Right: fix it, look for the same mistake elsewhere in the change, answer in one line what you did.
-- Wrong, by the evidence and with Codex's agreement: answer with that evidence.
-- Settled before, or the same point in another place: one decision for all; answer that it is settled
-  and link it.
-- Asks for a decision only a person can make: answer so, leave the thread open, add it to `remarks`.
-
-Answer in the thread, in the language it is written in, and resolve it (`gh api graphql` with
-`addPullRequestReviewThreadReply` and `resolveReviewThread`, by the thread's ID). A comment that says
-there is nothing to fix needs no answer.
+`<reply.ts>` is `{{reply}}`. What only a person can decide goes into `remarks` too.
 
 **After your fixes**, run only the tests of what you changed, commit, and answer the threads once the
 push has gone through. {{push}}

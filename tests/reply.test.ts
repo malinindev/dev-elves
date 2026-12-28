@@ -1,0 +1,67 @@
+// workflows/.shared/reply.ts: which answers it lets into a pull request, and how it sends one.
+import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { MAX_LENGTH, problemsOf } from '../workflows/.shared/reply.ts';
+import { PACK, scratch } from './helpers.ts';
+
+describe('an answer', () => {
+  test('of one short phrase passes', () => {
+    for (const text of [
+      'Fixed',
+      'Fixed, renamed to isSidebarOpen',
+      'Kept, the page itself decides that the editor stays open',
+      'Not a bug, headless-tree 1.8.1 spreads getDragHandleProps into getProps',
+      'Kept, `{ a: 1; b: 2 }` is what the parser prints',
+      'Needs a decision, the two mockups disagree',
+      'Исправлено, проверка теперь в parseConfig',
+    ]) expect([text, problemsOf(text)]).toEqual([text, []]);
+  });
+  test('that is long, argues, quotes, links or thanks does not', () => {
+    const wrong: [string, string][] = [
+      ['', 'empty'],
+      [`Kept, ${'x'.repeat(MAX_LENGTH)}`, 'the limit is'],
+      ['Fixed.\nThe lookup checks for null now', 'one line'],
+      ['Fixed — the lookup checks for null now', 'long dash'],
+      ['Fixed in 8456a87', 'commit hash'],
+      ['Fixed in https://github.com/o/r/pull/3', 'a link'],
+      ['Fixed in #42', 'a link'],
+      ['Addressed: the lookup checks for null now', 'a colon'],
+      ['Kept, it is on purpose. The page decides that', 'one sentence'],
+      ['Kept, it is on purpose; the page decides that', 'one sentence'],
+      ['> why this?', 'a quote'],
+      ['Good catch, fixed', 'politeness'],
+      ["You're right, fixed", 'politeness'],
+      ['Fixed 🎉', 'politeness'],
+    ];
+    for (const [text, why] of wrong) expect([text, problemsOf(text).join()]).toEqual([text, expect.stringContaining(why)]);
+  });
+});
+
+describe('sending', () => {
+  /** Runs it with a gh that writes down each call and ends with `status`. */
+  function send(args: string[], status = 0) {
+    const bin = scratch();
+    const log = join(bin, 'calls');
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ ${status} = 0 ] || echo 'connection lost' >&2\nexit ${status}\n`, { mode: 0o755 });
+    const done = spawnSync('bun', [join(PACK, '.shared', 'reply.ts'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    return { status: done.status, said: done.stdout + done.stderr, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+  }
+  test('answers in the thread and resolves it in one call, or leaves it open', () => {
+    const settled = send(['T1', 'Fixed, renamed to a.']);
+    expect(settled).toMatchObject({ status: 0, said: 'Sent, resolved: Fixed, renamed to a\n' });
+    expect(settled.calls).toEqual([expect.stringMatching(/addPullRequestReviewThreadReply.*resolveReviewThread.*id=T1 -f body=Fixed, renamed to a$/)]);
+    expect(send(['T1', 'Needs a decision, two ways fit', '--open']).calls).toEqual([expect.not.stringContaining('resolveReviewThread')]);
+  });
+  test('a pull request itself gets a comment', () => {
+    expect(send(['https://github.com/o/r/pull/1', 'Fixed']).calls).toEqual(['pr comment https://github.com/o/r/pull/1 --body Fixed']);
+  });
+  test('a wrong answer is not sent, and a failed call is not repeated', () => {
+    expect(send(['T1', 'Thanks, fixed'])).toMatchObject({ status: 1, calls: [] });
+    const failed = send(['T1', 'Fixed'], 1);
+    expect(failed).toMatchObject({ status: 1, said: expect.stringContaining('look at the thread before you send it again: connection lost') });
+    expect(failed.calls).toHaveLength(1);
+    expect(send(['T1', 'Fixed', '--resolve'])).toMatchObject({ status: 2, calls: [] });
+  });
+});

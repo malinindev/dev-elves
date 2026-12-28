@@ -1,7 +1,7 @@
 # Working on dev-elves
 
-An Archon 0.19 workflow pack (`workflows/`) plus five launch skills (`skills/`) that take a task
-to a reviewed pull request. The README (Russian) is the pack's only documentation, one
+An Archon 0.19 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
+to a reviewed pull request, and two skills for a pull request that is open already. The README (Russian) is the pack's only documentation, one
 file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
 stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in
 plain words, and put no history of versions, no runs and no times there.
@@ -57,6 +57,13 @@ plain words, and put no history of versions, no runs and no times there.
 - A tester's answer is QA's result. After a later change QA checks again what the change touched,
   and only that.
 - Everything the pack writes in a pull request is in English, short, and about the finished code.
+- `/elf-pr` and `/elf-pr-watch` are plain skills, without Archon: one session does the pass. Why not
+  Compound Engineering's `ce-resolve-pr-feedback` and `ce-babysit-pr`, which cover the same: they quote each comment
+  and answer in long templates, and the first one does it inside the second. The watch has one rule: look, call
+  `/elf-pr` when something waits, look again in 20 minutes.
+- How a comment is judged and answered is written once, in `workflows/.shared/comments.md`, for
+  `/elf-pr` and the author's step `fix-delivery` alike; `reply.ts` beside it refuses a long answer. What GitHub shows of
+  a pull request is read in one place too, `pull-request-view.ts`.
 - A version is judged by a real run: minutes and tokens per step (`timing.md`), not passing
   checks. A change that adds a model call or a loop says what it costs.
 
@@ -69,6 +76,9 @@ plain words, and put no history of versions, no runs and no times there.
   `<workflow>/scripts/<step>.ts`; shared ones in `workflows/.shared/`. The author's prompt is one,
   `engineer-deliver/commands/author.md`; the text of each task it gets is a template in
   `engineer-deliver/steps/`, filled by `.shared/step-text.ts`.
+- What a skill shares with the workflows lives in `workflows/.shared/`, because Archon installs that folder
+  alone, and reaches the skill by a link in its `references/` or `scripts/`. What only skills share is in
+  `skills/_shared/`.
 - A script reads only `input('<literal name>')`; Archon checks at load that every name is bound.
   Inline `script:` bodies cannot import modules: use a named script for that. A knob for the tests
   (a poll, a time limit) goes through `.shared/pace.ts`.
