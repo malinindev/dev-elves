@@ -1,10 +1,10 @@
 // What the pack does around a review its author runs: the rules it lays out, and what it reads of how it ended.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { configDir, prepareReviewRules, reviewEnd, reviewTask, tasksDir } from '../workflows/.shared/review.ts';
-import { scratch, writeJson } from './helpers.ts';
+import { PACK, scratch, writeJson } from './helpers.ts';
 
 const major = { id: 'b-1', severity: 'major', title: 'Lost write', file: 'src/a.ts', line: 12 };
 const minor = { id: 'b-2', severity: 'minor', title: 'Name the hook' };
@@ -79,5 +79,20 @@ describe('the rules a review goes by', () => {
     expect(existsSync(tasksDir(artifacts))).toBe(true);
     // Only a listing that ran says the project has none.
     expect(() => prepareReviewRules('no-such-commit', artifacts, dir)).toThrow('git ls-tree no-such-commit failed');
+  });
+  test('are laid out again from the pack as Archon keeps it, read-only', () => {
+    const dir = scratch();
+    const pack = join(dir, 'pack');
+    cpSync(PACK, pack, { recursive: true });
+    execFileSync('chmod', ['-R', 'a-w', pack]);
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
+    const again = `const { prepareReviewRules } = await import(${JSON.stringify(join(pack, '.shared', 'review.ts'))}); for (const _ of [1, 2]) prepareReviewRules('HEAD', ${JSON.stringify(join(dir, 'artifacts'))}, ${JSON.stringify(dir)});`;
+    try {
+      execFileSync('bun', ['-e', again], { stdio: 'pipe' });
+    } finally {
+      execFileSync('chmod', ['-R', 'u+w', pack]);
+    }
+    expect(existsSync(join(configDir(join(dir, 'artifacts')), 'prompts', 'profiles', 'ew-plan.md'))).toBe(true);
   });
 });
