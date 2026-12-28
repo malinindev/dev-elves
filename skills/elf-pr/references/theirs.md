@@ -7,12 +7,14 @@ a pull request holds: the worktree, `--workdir`, the round's files, the cleanup.
 
 - The review goes by the `.revmux/` rules of the base branch, never by those the pull request brings:
   agents with a shell carry them out. `git fetch origin <base>` first. When the current checkout is on the pull
-  request's branch, or `git diff --quiet origin/<base> -- .revmux` says that its rules differ, run revmux from a detached worktree of
-  `origin/<base>`, with `--tasks-dir` in the user's checkout, and remove that worktree at the end.
+  request's branch, or `git diff --quiet origin/<base> -- .revmux` says that its rules differ, run revmux from
+  a detached worktree of `origin/<base>`, with `--tasks-dir` in the user's checkout, and remove that
+  worktree at the end.
 - The profile is the one the repository's `.revmux/config` names. For a change of up to 100 lines
   (`size.lines`) take `focused`.
 - A draft is reviewed too; it is only not approved.
-- Start the round in the background and wait for that command to end, nothing else.
+- Start the round in the background and wait for that command to end, nothing else. Never list processes to
+  look for it: their command lines can hold tokens.
 - A round that failed or lost a reviewer (`sources.degraded`): run it once more. When that is partial
   too, go on with what there is; it is not an approval.
 - Where it would ask what to do with the findings, the answer is: report only. No fix, no loop, no
@@ -38,7 +40,8 @@ thread without a word: `bun <the skill's folder>/scripts/reply.ts <thread id>`. 
 Approve, unless one of these is true:
 
 - a critical or major finding held when you checked it, also one you do not post because it was said already;
-- such a point still stands in a thread the user's account opened earlier;
+- such a point still stands in a thread the user's account opened earlier, also one the author has resolved
+  (`resolved: true`: read the code, and leave the thread as it is);
 - the review stayed partial;
 - a check is red (`red`); checks that still run do not count;
 - it is a draft.

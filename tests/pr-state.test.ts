@@ -8,7 +8,7 @@ import { PACK, scratch, writeJson } from './helpers.ts';
 
 const SCRIPT = resolve(PACK, '..', 'skills', 'elf-pr', 'scripts', 'pr-state.ts');
 const LINK = 'https://github.com/o/r/pull/7';
-type State = { status: string; why: string[]; fork: string; asked_for_changes: string[]; threads: { id: string; waits: boolean }[]; notes: { id: string; body: string }[]; red: { id: string; settled: boolean }[]; conflict: string; ask_again?: { people: string[]; bots: string[] } };
+type State = { status: string; why: string[]; fork: string; asked_for_changes: string[]; threads: { id: string; resolved: boolean; waits: boolean }[]; notes: { id: string; body: string }[]; red: { id: string; settled: boolean }[]; conflict: string; ask_again?: { people: string[]; bots: string[] } };
 
 let at = 0;
 const by = (login: string, id: string, body: string, more: object = {}) => ({ id, author: { login, __typename: /bot|codex|cursor/.test(login) ? 'Bot' : 'User' }, createdAt: new Date(Date.UTC(2026, 0, 1, 0, at++)).toISOString(), body, url: `https://c/${id}`, ...more });
@@ -108,7 +108,7 @@ describe('what waits', () => {
   test('every open thread but one that was left open for a decision, until somebody writes in it', () => {
     const p = pull({}, { threads });
     p.run(LINK, '--settled', '3');
-    expect(p.state().threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['open', false], ['told', true], ['own', true]]);
+    expect(p.state().threads.map(t => [t.id, t.waits])).toEqual([['theirs@1', true], ['open@3', false], ['told@5', true], ['own@6', true]]);
     p.put({}, { threads: [thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision'))] });
     expect(p.state()).toMatchObject({ status: 'blocked', why: ['threads still open that a pass is done with: 1'] });
     p.put({}, { threads: [thread('open', by('ann', '2', 'Which?'), by('me', '3', 'Needs a decision'), by('ann', '7', 'The first'))] });
@@ -120,9 +120,12 @@ describe('what waits', () => {
     // Answered and resolved by hand: over.
     expect(p.state()).toMatchObject({ status: 'ready', threads: [] });
     p.run(LINK, '--settled', '2');
-    expect(p.state()).toMatchObject({ status: 'work', threads: [{ id: 'T1', waits: true }] });
+    expect(p.state()).toMatchObject({ status: 'work', threads: [{ id: 'T1@3', resolved: true, waits: true }] });
     p.run(LINK, '--settled', '3');
     expect(p.state()).toMatchObject({ status: 'ready', threads: [] });
+    // Also one it resolved without a word, where the user's account never wrote.
+    p.put({}, { threads: [{ ...thread('T2', by('ann', '3', 'Nice'), by('ann', '4', 'But it breaks on b')), isResolved: true }] });
+    expect(p.state()).toMatchObject({ status: 'work', threads: [{ id: 'T2@4' }] });
     p.put({}, { threads: [resolved()] });
     expect(p.state().status).toBe('ready');
   });
@@ -137,7 +140,10 @@ describe('what waits', () => {
     expect(p.state().status).toBe('ready');
   });
   test('in somebody else’s pull request, the threads whose last word is not the user’s', () => {
-    expect(pull({ author: { login: 'ann' } }, { threads }).state().threads.map(t => [t.id, t.waits])).toEqual([['theirs', true], ['open', false], ['told', false], ['own', false]]);
+    expect(pull({ author: { login: 'ann' } }, { threads }).state().threads.map(t => [t.id, t.waits])).toEqual([['theirs@1', true], ['open@3', false], ['told@5', false], ['own@6', false]]);
+    // The author may resolve what the user began; what others began and resolved is over.
+    const done = [thread('mine', by('me', '1', 'A crash'), by('ann', '2', 'Fixed')), thread('others', by('bob', '3', 'A crash'))].map(t => ({ ...t, isResolved: true }));
+    expect(pull({ author: { login: 'ann' } }, { threads: done }).state().threads).toEqual([expect.objectContaining({ id: 'mine@2', resolved: true })]);
   });
   test('of the comments outside threads those of people and review bots that ask for something', () => {
     const { notes } = pull({}, {

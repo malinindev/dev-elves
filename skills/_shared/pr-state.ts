@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { paced } from '../../workflows/.shared/pace.ts';
 import { type Bot, botsOf, type Check, checksOf, type Note, openNotes, plain, said, type Said, sumsUpThreads, type Thread } from '../../workflows/.shared/pull-request-view.ts';
 import { gh } from '../../workflows/.shared/pull-requests.ts';
-import { LINK, settle, settledOf } from '../../workflows/.shared/settled.ts';
+import { keyOf, LINK, settle, settledOf } from '../../workflows/.shared/settled.ts';
 
 const LOOK_MS = paced('EW_POLL_MS', 20 * 60_000);
 /** Below the two hours after which Claude Code stops a command in the background. */
@@ -83,8 +83,6 @@ function verdict(notes: Note[], state: 'APPROVED' | 'CHANGES_REQUESTED'): string
   return [...last].filter(([, given]) => given === state).map(([login]) => login);
 }
 
-/** What a comment is settled by: once it is edited it is another one. */
-const keyOf = (n: Note) => (n.edited ? `${n.id}@${n.edited}` : n.id);
 const shown = (n: Note) => ({ id: keyOf(n), author: n.author, person: n.human, url: n.url, body: n.body.replace(/<!--[\s\S]*?-->/g, '').trim() });
 
 function stateOf(link: string, { view, found, me }: { view: View; found: Said; me: string }) {
@@ -102,9 +100,11 @@ function stateOf(link: string, { view, found, me }: { view: View; found: Said; m
     const last = comments.at(-1);
     return mine ? !last || !settled.has(keyOf(last)) : last?.author !== me;
   };
-  // Somebody went on in a thread a pass had answered and resolved; one the user resolved by hand is over.
-  const reopened = found.resolved.filter(t => mine && t.comments.at(-1)?.author !== me && t.comments.some(n => n.author === me && settled.has(n.id)) && waits(t));
-  const threads = [...found.threads, ...reopened].map(t => ({ id: t.id, path: t.path, line: t.line, waits: waits(t), comments: t.comments.map(shown) }));
+  // Of the resolved ones: in the user's own, those a pass had dealt with and somebody went on in, while one resolved
+  // by hand is over; in somebody else's, those the user began, for the author may have resolved them.
+  const resolved = found.resolved.filter(t => (mine ? t.comments.some(n => settled.has(n.id)) && waits(t) : t.comments[0]?.author === me));
+  const thread = (t: Thread, isResolved: boolean) => ({ id: `${t.id}@${t.comments.map(keyOf).at(-1)}`, path: t.path, line: t.line, resolved: isResolved, waits: waits(t), comments: t.comments.map(shown) });
+  const threads = [...found.threads.map(t => thread(t, false)), ...resolved.map(t => thread(t, true))];
   const notes = openNotes(found.notes, new Set(), mine ? me : '', bots).filter(n => !sumsUpThreads(n) && !(mine && settled.has(keyOf(n))));
   const approved = verdict(found.notes, 'APPROVED');
   const refused = verdict(found.notes, 'CHANGES_REQUESTED');

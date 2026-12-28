@@ -40,7 +40,8 @@ no "word: explanation". A reason that does not fit is not argued in the thread: 
 conclusion and keep the rest for your report.
 
 `reply.ts` sends the answer and resolves the thread, whoever opened it. It refuses an answer that
-breaks these rules; then make it shorter, and never send it another way.
+breaks these rules; then make it shorter, and never send it another way. When somebody wrote in the thread
+while you worked, it sends nothing and shows you what they wrote.
 
 ```bash
 bun <reply.ts> <thread id> '<answer>'            # answer and resolve

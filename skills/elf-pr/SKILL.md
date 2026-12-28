@@ -30,9 +30,10 @@ the link. When it says that this is no link to a pull request, tell the user so 
 It prints what GitHub has now:
 
 - `status`: `closed` (merged or closed: say so and stop), `theirs` (somebody else's), otherwise the user's own;
-- `threads`: the open ones, with every comment, and those an earlier pass resolved and somebody has written in
-  since. In the user's own pull request one with `waits: false` was left open by an earlier pass, for a decision
-  or for a reviewer, so leave it, unless the user has decided since;
+- `threads`: the open ones, with every comment. With `resolved: true` come those an earlier pass had resolved and
+  somebody went on in, and in somebody else's pull request those the user began. In the user's own, one with
+  `waits: false` was left open by an earlier pass, for a decision or for a reviewer, so leave it, unless the user
+  has decided since;
 - `notes`: reviews and comments outside threads; `asked_for_changes`: who did and has not taken it back;
 - `red`: failed checks, `settled` those an earlier pass left as they are; `running`; `conflict`;
 - `fork`: the repository of the branch, when it is not the pull request's own;
