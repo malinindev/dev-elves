@@ -1,6 +1,6 @@
 # Working on dev-elves
 
-An Archon 0.19 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
+An Archon 0.20 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
 to a reviewed pull request, and two skills for a pull request that is open already. The README (Russian) is the pack's only documentation, one
 file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
 stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in
@@ -47,6 +47,8 @@ plain words, and put no history of versions, no runs and no times there.
   its default in `START` (`workflows/.shared/journal.ts`) and whoever reads a journal of another run
   reads it through `current`, a renamed or moved file is read under
   its old name too, and a file that only one run may use goes on the list take-over leaves behind.
+- Archon fails a run that ends on another branch than the one it gave it: the last step, `leave-checkout`,
+  goes back to it, after the hook of the end.
 - Archon fails a step when a server of its `mcp:` file does not connect. So before every step with
   `mcp:` the script `servers` (`.shared/mcp.ts`) writes the file anew with the servers Claude Code
   reaches now; in `engineer-deliver` `pick` does it. A needed server that is down is waited for, then
@@ -106,5 +108,6 @@ plain words, and put no history of versions, no runs and no times there.
 
 ## Versions
 
-Pinned in `toolchain/versions.env` and `.claude-plugin/marketplace.json`. Upgrading Archon past
-0.19 changes the launch flags and the HTTP API: re-read the Archon changelog and rerun the demo.
+Pinned in `toolchain/versions.env` and `.claude-plugin/marketplace.json`. A minor version of Archon
+changes its commands and what a workflow may do: before raising it, read its page `archon.diy/upgrading/<version>`
+and rerun the demo.

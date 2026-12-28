@@ -5,7 +5,7 @@
 // skills/_shared/continue-run.ts readies the checkout for Archon and starts such a run.
 import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { EARLIER_RUNS, HEAD_FILE, hasPlan } from './earlier-run.ts';
+import { EARLIER_RUNS, HEAD_FILE, hasPlan, OWN_BRANCH_FILE } from './earlier-run.ts';
 import { goOn, leftovers } from './flow.ts';
 import { cleanUp, commitOf, currentBranch, git, keepUndone } from './git-stack.ts';
 import { branchesOf, current, type Journal } from './journal.ts';
@@ -14,7 +14,7 @@ import { putBack, type Round } from './qa-lanes.ts';
 
 // Not taken over: Archon's own files, what the browser and the apps left, the lines told to the
 // person who waits, and what is written anew at the end. `review-copy` is what 0.17 and before left.
-const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'progress.md', 'report.md', join('ship', 'told.json'), 'timing.md', HEAD_FILE];
+const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'progress.md', 'report.md', join('ship', 'told.json'), 'timing.md', HEAD_FILE, OWN_BRANCH_FILE];
 
 /** Keeps what is not committed, or committed on no branch, and gives the next step a clean checkout of the top branch. */
 function startClean(from: string, to: string, branches: string[]) {

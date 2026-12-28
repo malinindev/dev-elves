@@ -13,8 +13,12 @@ export const videoOf = (scenario: Named, dir = QA_DIR()) => join(dir, 'videos', 
 /** The video as its tester records it, in the lane's folder. */
 export const rawVideo = (scenario: Named, lane: number, dir = QA_DIR()) => join(laneDir(lane, dir), 'raw', `${keyOf(scenario).replace('@', '-')}.webm`);
 
-/** Frames that repeat the one before are dropped, but for the first 30 of a stretch: a little over a second of it stays. */
-const CUT = 'mpdecimate=hi=64*6:lo=64*2:frac=0:keep=30,setpts=N/25/TB';
+/**
+ * Only the frames where something changed are taken, and each shows until the next change, 1.2 s at most;
+ * the last one longer. Not the filter's own `keep`: it overlooks a change right after another, and
+ * the result of a click could show for a single frame.
+ */
+const CUT = "mpdecimate=hi=64*6:lo=64*2:frac=0,setpts='if(eq(N,0),0,PREV_OUTPTS+min(PTS-PREV_INPTS,1.2/TB))',fps=25,tpad=stop_mode=clone:stop=30";
 
 /** Cuts the pauses out of a recording into `out`; a recording ffmpeg cannot cut is kept whole. */
 async function cut(raw: string, out: string): Promise<void> {

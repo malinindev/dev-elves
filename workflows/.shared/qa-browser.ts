@@ -23,6 +23,8 @@ export const DEVICES: Record<string, { args: string[]; video: { width: number; h
 };
 /** The limit of one call, kept by Claude Code: above a sign-in with the page load (50 s) after it. */
 const CALL_MS = 90_000;
+/** The limit of the first sign-in, on an app that may still be building its pages. */
+const FIRST_SIGN_IN_MS = 180_000;
 /**
  * A browser with no completed call for this long is closed, and the next call starts it again: the
  * only way out of a page that hangs. Above the longest call and what a tester thinks between two.
@@ -140,8 +142,8 @@ export function writeTesterConfig(lane: number, device: string, checks: number, 
 type Reply = { result?: { content?: { text?: string }[]; isError?: boolean }; error?: { message?: string } };
 export type Browser = { tool: (name: string, args?: object) => Promise<string>; close: () => void };
 
-/** Starts a tester's browser and speaks to it as Claude Code does. */
-export async function openBrowser({ command, args, env }: Server): Promise<Browser> {
+/** Starts a tester's browser and speaks to it as Claude Code does; `limit` is that of one call. */
+export async function openBrowser({ command, args, env }: Server, limit = CALL_MS): Promise<Browser> {
   const server: ChildProcess = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, ...env } });
   const waiting = new Map<number, (reply: Reply) => void>();
   let [buffer, id] = ['', 0];
@@ -163,7 +165,7 @@ export async function openBrowser({ command, args, env }: Server): Promise<Brows
   const request = (method: string, params: object) => {
     const own = ++id;
     const reply = new Promise<Reply>(resolve => waiting.set(own, resolve));
-    const late = new Promise<Reply>(resolve => setTimeout(() => resolve({ error: { message: `no answer in ${CALL_MS / 1000} s` } }), CALL_MS).unref());
+    const late = new Promise<Reply>(resolve => setTimeout(() => resolve({ error: { message: `no answer in ${limit / 1000} s` } }), limit).unref());
     send({ id: own, method, params });
     return Promise.race([reply, stopped, late]);
   };
@@ -193,7 +195,7 @@ export async function signInProblem(settings: Settings, url: string, dir = QA_DI
   const attempt = async (lane: number, second: boolean, user: string) => {
     let browser: Browser | undefined;
     try {
-      browser = await openBrowser(testerBrowser(settings, url, { lane, device: 'desktop', second, user, minutes: 5 }, name => process.env[name] ?? '', dir));
+      browser = await openBrowser(testerBrowser(settings, url, { lane, device: 'desktop', second, user, minutes: 5 }, name => process.env[name] ?? '', dir), FIRST_SIGN_IN_MS);
       await browser.tool('browser_navigate', { url });
       return '';
     } catch (error) {

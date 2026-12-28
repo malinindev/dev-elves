@@ -13,5 +13,7 @@ export const isTooOld = (run: string) => existsSync(join(run, 'build', 'state.js
 export const TOO_OLD = 'is of a version of the pack before 0.13.0, whose progress this one cannot read: let it end on its own version, or start a new run.';
 /** The runs this one goes on from, the first one first, for the table of time and cost. Written once the work is taken over. */
 export const EARLIER_RUNS = 'earlier-runs.json';
-/** Where the checkout stood before continue-run.ts put it on the branch Archon asks for. */
+/** The branch Archon gave the run, on which it has to end. */
+export const OWN_BRANCH_FILE = 'own-branch';
+/** Where the checkout stood before it was put on that branch with work not committed: by continue-run.ts, or at the end of a run. */
 export const HEAD_FILE = 'checkout-head';

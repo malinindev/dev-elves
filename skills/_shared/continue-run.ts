@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Goes on with an Engineering run on the version of the pack installed now:
 //
-//   bun continue-run.ts <run-id> [flags of `archon workflow run`]
+//   bun continue-run.ts <run-id> [flags of `archon workflow run`, or `--source <checkout of the pack>`]
 //
 // `archon workflow resume` keeps the version a run began with, so a run that met a fault of the
 // pack goes on in a new run instead, which Archon gives the earlier one's checkout and artifacts
@@ -20,6 +20,7 @@ type Run = {
   status: string;
   started_at: string;
   workflow_name: string;
+  codebase_id: string;
   output_root: string;
   adopted_from_run_id: string | null;
   leave_behind?: { worktree?: string; worktreeLive?: boolean; branch?: string | null; adopted_by?: string[] };
@@ -41,7 +42,7 @@ const ENDED = ['completed', 'failed', 'cancelled'];
 const ended = (each: Run) => ENDED.includes(each.status);
 
 const [id = '', ...flags] = process.argv.slice(2);
-if (!id || id.startsWith('-')) fail('usage: bun continue-run.ts <run-id> [flags of `archon workflow run`]');
+if (!id || id.startsWith('-')) fail('usage: bun continue-run.ts <run-id> [flags of `archon workflow run`, or --source <checkout of the pack>]');
 
 /** The run whose checkout this one took over; one that only replaced another (`--supersedes`) has its own. */
 const parent = (each: Run) => (each.metadata?.continuation?.mode === 'supersede' ? null : each.adopted_from_run_id);
@@ -64,14 +65,16 @@ function carries(each: Run): boolean {
  */
 function stop(each: Run) {
   const cancelled = () => {
-    spawnSync('archon', ['workflow', 'cancel', each.id]);
+    spawnSync('archon', ['workflow', 'cancel', '--run', each.id]);
     return ended(get(each.id));
   };
   if (cancelled()) return;
   const waits = JSON.parse(spawnSync('archon', ['workflow', 'wait', each.id, '--json', '--timeout', '1'], { encoding: 'utf8' }).stdout || '{}') as { attention?: { occurrence?: string } };
   const occurrence = each.status === 'paused' ? waits.attention?.occurrence : undefined;
-  if (occurrence) run('archon', ['workflow', 'respond', each.id, 'continue', '--occurrence', occurrence, '--detach'], each.leave_behind?.worktree);
-  else run('archon', ['workflow', 'resume', each.id, '--detach'], each.leave_behind?.worktree);
+  if (occurrence) run('archon', ['workflow', 'answer', '--ref', `${each.id}:${occurrence}`, '--choose', 'continue']);
+  // After an answer another process of Archon may have set it going by now, and refuses this one.
+  const resumed = spawnSync('archon', ['workflow', 'resume', '--run', each.id], { encoding: 'utf8' });
+  if (resumed.status !== 0 && !occurrence) fail(`Run ${each.id} could not be set going to be stopped: ${(resumed.stderr || resumed.stdout).trim()}`);
   for (let tries = 0; tries < 60; tries += 1) {
     if (cancelled()) return;
     Bun.sleepSync(1000);
@@ -121,7 +124,7 @@ const given = flags.flatMap((flag, at) => (flags[at - 1] === '--input' || flags[
 /** What the workflow of this version takes: Archon refuses a setting that is gone since the earlier run. */
 const known = ['.pack/pack.yaml', 'engineer/engineer.yaml'].flatMap(file => Object.keys((Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../workflows', file), 'utf8')) as { inputs: object }).inputs));
 const inputs = (metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => known.includes(name) && !given.includes(name)).flatMap(name => ['--input', `${name}=${metadata?.inputs?.[name] ?? ''}`]);
-// From a checkout of the pack (`--workflow-source`) its workflows have no publisher in their names.
-const workflow = flags.includes('--workflow-source') ? 'engineer' : 'malinindev/dev-elves:engineer';
+// From a checkout of the pack its workflows have no publisher in their names.
+const start = flags.includes('--source') ? ['try', '--workflow', 'engineer'] : ['run', '--workflow', 'malinindev/dev-elves:engineer'];
 const key = item?.key ? ['--item', item.key] : [];
-console.log(run('archon', ['workflow', 'run', workflow, '--cwd', repository, ...key, '--adopt', from.id, ...inputs, ...flags, '--detach', '--json'], repository));
+console.log(run('archon', ['workflow', ...start, '--project', asked.codebase_id, ...key, '--adopt', from.id, ...inputs, ...flags, '--no-follow', '--json'], repository));

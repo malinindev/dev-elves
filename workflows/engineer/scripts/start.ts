@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { emit, input, item, refuse } from 'archon:script';
-import { earlierRun, isTooOld, TOO_OLD } from '../../.shared/earlier-run.ts';
+import { earlierRun, isTooOld, OWN_BRANCH_FILE, TOO_OLD } from '../../.shared/earlier-run.ts';
+import { currentBranch } from '../../.shared/git-stack.ts';
 import { layOutTask } from '../../.shared/lite.ts';
 import { noteLinked } from '../../.shared/mcp.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
@@ -33,6 +34,7 @@ function listFixtures() {
 
 if (from && isTooOld(from)) refuse(`Run ${basename(from)} ${TOO_OLD}`);
 else {
+  writeFileSync(join(artifacts, OWN_BRANCH_FILE), `${currentBranch()}\n`);
   // Before anything else: until the checkout stands where that run left it, its HEAD is that run's start.
   const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const taken = from ? takeOver(from, artifacts, usable ? (spec?.document ?? '') : '', Date.now()) : { planned: false, base: '' };
