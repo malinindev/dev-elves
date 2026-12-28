@@ -3,6 +3,9 @@
 # The author fixes what QA's one lane saw fail, Codex decides one the author is stuck on, QA rechecks
 # the scenario the fix touches, and the pull request carries an open remark.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
+plan__servers__check-servers: { question: "" }
+plan__servers__ready-servers: { question: "" }
+review-servers: { question: "" }
 plan__plan: { status: blocked, reason: "The design cannot be opened.", sign_in: "Figma asks to sign in again" }
 plan__sign-in: { decision: continue, text: "" }
 sign-in-review: { decision: continue, text: "" }

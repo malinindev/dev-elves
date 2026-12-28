@@ -42,8 +42,6 @@ nodes:
     display: { label: "Start" }
     script: start
     runtime: bun
-    # A needed MCP server is waited for up to 10 minutes; Archon ends a script after 5 by default.
-    timeout: 1800000
     output_format:
       type: object
       additionalProperties: false
@@ -54,9 +52,13 @@ nodes:
       required: [base, has_brief, has_spec]
 
   # Without a brief or an earlier version, check that the task is enough to specify.
+  - id: servers
+    depends_on: [start]
+    include: mcp-servers
+
   - id: sufficiency
     display: { label: "Is the task enough to specify" }
-    depends_on: [start]
+    depends_on: [start, servers]
     when: "$start.output.has_brief == 'false' && $start.output.has_spec == 'false'"
     command: sufficiency
     mcp: { path: .ew-mcp.json, optional: true }
@@ -71,7 +73,7 @@ nodes:
 
   - id: route
     display: { label: "Route" }
-    depends_on: [start, sufficiency]
+    depends_on: [start, servers, sufficiency]
     trigger_rule: none_failed_min_one_success
     runtime: bun
     script: |

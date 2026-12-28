@@ -1,5 +1,7 @@
 # A raw problem with no brief: Specification sends the item to Discovery and writes nothing.
 start: { base: abc123, has_brief: false, has_spec: false }
+servers__check-servers: { question: "" }
+servers__ready-servers: { question: "" }
 sufficiency: { enough: false, missing: "Which problem to solve first is open" }
 route: { enough: false }
 decision: { decision: auto, text: "" }

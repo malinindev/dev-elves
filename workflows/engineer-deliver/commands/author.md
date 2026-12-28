@@ -45,10 +45,10 @@ once: `git rebase --update-refs --onto <branch> <the tip you noted> <top branch>
 so that each branch keeps its own purpose. Gather all the fixes of a branch before you move the
 rest.
 
-**MCP servers.** One that does not answer has a single tool, `reconnect`. Leave it alone until the
-step comes to work that needs that server; then call it. When the server still does not answer, or
-you have none of its tools, do all that can be done without it, and name in `remarks` what was left
-out or not checked, and why. One that asks for a sign-in is a login that no longer works, see below.
+**MCP servers.** You have those that answered as this step began. When you have none of the tools of
+one the work calls for, or it stops answering, do all that can be done without it, and name in
+`remarks` what was left out or not checked, and why. One that asks for a sign-in is a login that no
+longer works, see below.
 
 **When you finish.** Commit everything, naming the files; never the plan, nor anything under
 `docs/plans/`, `docs/brainstorms/` or `docs/ideation/`. Leave the checkout clean, on the top

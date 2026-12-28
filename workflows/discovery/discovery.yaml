@@ -34,8 +34,6 @@ nodes:
     display: { label: "Start" }
     script: start
     runtime: bun
-    # A needed MCP server is waited for up to 10 minutes; Archon ends a script after 5 by default.
-    timeout: 1800000
     output_format:
       type: object
       additionalProperties: false
@@ -43,17 +41,34 @@ nodes:
         base: { type: string }
       required: [base]
 
+  - id: servers
+    depends_on: [start]
+    include: mcp-servers
+
   # Approvals off: write the brief, and pause only when the writer needs an answer.
   - id: brief-auto
     display: { label: "Brief (no approval)" }
-    depends_on: [start]
+    depends_on: [servers]
     when: "$INPUTS.approve_brief == 'false'"
     loop_group:
       max_iterations: 3
       until_bash: 'q=$draft.output.question; [ -z "$q" ]'
       nodes:
+        - id: draft-servers
+          display: { label: "MCP servers" }
+          script: servers
+          runtime: bun
+          timeout: 900000
+          with: { answered: "", may_ask: "false" }
+          output_format: &servers
+            type: object
+            additionalProperties: false
+            properties:
+              question: { type: string }
+            required: [question]
         - id: draft
           display: { label: "Draft" }
+          depends_on: [draft-servers]
           command: brief
           model: ['@ew-author', opus]
           effort: high
@@ -80,15 +95,23 @@ nodes:
   # Approvals on: a person approves the brief, or asks for changes, or stops.
   - id: brief-approval
     display: { label: "Brief and approval" }
-    depends_on: [start, brief-auto]
+    depends_on: [servers, brief-auto]
     trigger_rule: none_failed_min_one_success
     when: "$INPUTS.approve_brief == 'true'"
     loop_group:
       max_iterations: 10
       until_bash: 'd=$review.output.decision; [ "$d" = approve ] || [ "$d" = stop ]'
       nodes:
+        - id: draft-servers
+          display: { label: "MCP servers" }
+          script: servers
+          runtime: bun
+          timeout: 900000
+          with: { answered: "", may_ask: "false" }
+          output_format: *servers
         - id: draft
           display: { label: "Draft" }
+          depends_on: [draft-servers]
           command: brief
           model: ['@ew-author', opus]
           effort: high

@@ -12,7 +12,7 @@ function journal(units: string[][] = [['U1', 'U2'], ['U3']], scenarios: [string,
     scenarios: scenarios.map(([id, of]) => ({ id, device: 'desktop', title: id, main: true, units: of, status: 'pending' as const, observed: '' })),
     looks: [], requirement_ids: ['R1', 'R2'], requirements: {}, requirements_checked: false, fix_rounds: 0, pushes: 0, open: 0, delivery_bug_fixed: false, reruns: 0,
     red: [], not_ours: [], known_red: [], ci_unsure: [], comments_left: 0, unreviewed: [],
-    stopped: false, new_author: false, mcp_down: [], publish_count: units.length, outcome: '', reason: '',
+    stopped: false, new_author: false, publish_count: units.length, outcome: '', reason: '',
   };
 }
 const said = (over: Partial<AuthorResult> = {}): AuthorResult => ({ status: 'done', summary: 'did it', sign_in: '', fixed: [], affected: [], unconfirmed: [], older: [], not_ours: [], rerun: false, settled: [], remarks: [], ...over });

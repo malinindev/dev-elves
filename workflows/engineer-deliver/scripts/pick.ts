@@ -1,5 +1,5 @@
 // Chooses the next step (.shared/flow.ts holds the rules) and gets the checkout ready for it: makes
-// the branch of a pull request that starts, waits for the MCP servers the plan needs, starts QA's
+// the branch of a pull request that starts, gives the author the MCP servers that answer, starts QA's
 // app while the last pull request is reviewed, and writes down the step before it runs. A step the
 // run was cut off in is given again.
 import { emit, input } from 'archon:script';
@@ -7,7 +7,7 @@ import { answer, lookFirst, needsLook, nextStep } from '../../.shared/flow.ts';
 import { cleanUp, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
-import { awaitPlanned } from '../../.shared/mcp.ts';
+import { giveServers, goOnWithout } from '../../.shared/mcp.ts';
 import { appendProgress } from '../../.shared/progress.ts';
 import { hasReport } from '../../.shared/pull-requests.ts';
 import { startAhead } from '../../.shared/qa-ahead.ts';
@@ -33,7 +33,7 @@ function prepare(journal: Journal, step: Step) {
 
 const journal = read();
 if (journal.step?.kind === 'ask' && input('answered')) {
-  for (const { scope, text } of answer(journal, input('answered') === 'continue', Date.now())) addRemarks(scope, [text]);
+  for (const { scope, text } of answer(journal, input('answered') !== 'stop', Date.now())) addRemarks(scope, [text]);
 }
 // A step still written down was given to a step of Archon that never recorded its result.
 const interrupted = Boolean(journal.step) && journal.step?.kind !== 'ask' && journal.number > journal.applied;
@@ -41,10 +41,9 @@ let step = nextStep(journal, Date.now());
 if (needsLook(journal, step)) step = lookFirst(step);
 if (AUTHOR.includes(step.kind)) {
   prepare(journal, step);
-  const { down, refused } = await awaitPlanned(journal.mcp_down);
-  journal.mcp_down = [...new Set([...journal.mcp_down, ...down])];
-  if (down.length) console.error(`Warning, not an error: the plan needs these MCP servers, and they do not answer: ${down.join(', ')}. The author goes on and tries them again.`);
-  if (refused.length) step = { kind: 'ask', attempt: 1, consulted: false, note: `The plan needs these MCP servers, and their sign-in has expired: ${refused.join(', ')}. Sign in on the machine of this run: \`claude\`, then \`/mcp\`.`, stuck: step };
+  if (input('answered') === 'without') goOnWithout(input('required_mcp'));
+  const question = await giveServers(input('required_mcp'));
+  if (question) step = { kind: 'ask', attempt: 1, consulted: false, note: question, stuck: step };
 }
 const judges = (each: Step) => each.kind === 'validate' && (each.requirements === null || (each.requirements ?? []).length > 0);
 // Codex does these itself, and Archon ends the whole loop when it cannot: its login is asked for before.

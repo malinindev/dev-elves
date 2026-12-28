@@ -87,6 +87,11 @@ Keep the current run's ID; it changes when one stage starts the next.
    respond <runId> continue --occurrence <occ> --detach` and wait again: the step is done again from
    where it was. When Claude's own login expired, the run fails instead; after the sign-in,
    `archon workflow resume <runId> --detach`.
+   **Paused for an MCP server** (any stage; `form` is `select` with `continue` and `without`): a server
+   the work needs does not answer or asks for a sign-in. Show the message. `continue` once the user has
+   seen to it (`claude mcp list` shows it connected), `without` when they want the work done as far as it
+   goes without it: `archon workflow respond <runId> <continue|without> --occurrence <occ> --detach`.
+   Then wait again on the same run.
    **Paused with a question** (`form` is `message`): put the question to the user and answer with
    `archon workflow approve <runId> "<their answer>" --occurrence <occ> --detach`.
 4. **Finished**: read the result with `archon workflow get <runId> --json`
@@ -125,7 +130,7 @@ Keep the current run's ID; it changes when one stage starts the next.
      - A tool or a login is missing on the machine: the message names it. It is the user's to fix, and
        `/elf-setup-repo` checks the whole machine; then `archon workflow resume <runId> --detach`.
      - A step failed on the infrastructure (the model's service, the network, a timeout, a restart
-       of the machine, an MCP server that "could not connect", also when the message says that
+       of the machine, an MCP server that "could not connect" or does not answer, also when the message says that
        retrying will not help): continue it yourself with `archon workflow resume <runId> --detach`, say so in one
        line, and wait again on the same run. The run keeps its journal and does nothing twice.
        When it fails again at the same place, resume once more after 10 minutes; a third time,
@@ -138,7 +143,7 @@ Keep the current run's ID; it changes when one stage starts the next.
 
 Never approve on the user's behalf, and never answer a question yourself, unless the user told you
 to run without approvals (then the run was started with the approval settings off). Engineering
-asks only for a sign-in, and whether to go on after 48 hours: once it starts, follow it to its result.
+asks only for a sign-in, about a needed MCP server, and whether to go on after 48 hours: once it starts, follow it to its result.
 
 ## 5. When the pack is at fault
 

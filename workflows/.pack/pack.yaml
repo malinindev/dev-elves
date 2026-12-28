@@ -64,8 +64,9 @@ inputs:
     description: >-
       The MCP servers the project's tasks cannot do without, one per line as `<server>: <a request that
       only reads>`, such as `amplitude: list the events of project 123456`. The check of a machine
-      (/elf-setup-repo) makes each request once, through a small model. The agents get every MCP server Claude
-      Code reaches on the machine either way. Empty: none.
+      (/elf-setup-repo) makes each request once, through a small model. A run waits for one that does not
+      answer, then asks a person. The agents get every other MCP server Claude Code reaches on the machine
+      too. Empty: none.
 
   qa_start_command:
     default: ""

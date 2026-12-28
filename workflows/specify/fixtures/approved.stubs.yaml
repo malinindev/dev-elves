@@ -1,5 +1,11 @@
 # With an approved brief: no sufficiency check, one draft, the person approves.
 start: { base: abc123, has_brief: true, has_spec: false }
+servers__check-servers: { question: "" }
+servers__ready-servers: { question: "" }
+draft__servers: { question: "" }
+draft__servers-architecture: { question: "" }
+draft__servers-doc-review: { question: "" }
+draft__servers-finalize: { question: "" }
 route: { enough: true }
 draft__snapshot: { revision: false }
 draft__requirements: "stub: spec.md written"

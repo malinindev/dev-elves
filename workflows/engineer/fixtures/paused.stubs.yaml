@@ -1,6 +1,11 @@
-# After 48 hours the run asks a person whether to go on. The answer is no, before a pull request was
+# A needed MCP server does not answer: a person says it works again, and the plan is made. After 48
+# hours the run asks whether to go on. The answer is no, before a pull request was
 # ready: the run ends stopped.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
+plan__servers__check-servers: { question: "figma does not answer" }
+plan__servers__ask-servers: { decision: continue, text: "" }
+plan__servers__ready-servers: { question: "" }
+review-servers: { question: "" }
 plan__plan: { status: planned, reason: "", sign_in: "" }
 ask-review: { sign_in: "", fixed: [], summary: "Two rounds, clean." }
 reviewed: { done: true, sign_in: "" }
@@ -29,6 +34,6 @@ fixture:
       - { finished: false }
       - { finished: true }
   authored: stopped
-  reached: [author, ask, deliver__settle, finish]
+  reached: [plan__servers__ask-servers, plan__plan, author, ask, deliver__settle, finish]
   inputs:
     task: Fix the rounding of the split total

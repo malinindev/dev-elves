@@ -9,8 +9,8 @@ description: |
   each may have touched; the push of the stack; a wait for CI and the review bots, with the report
   written meanwhile, and one fix of all they said, pushed at once. Limits end every circle; what
   stays open becomes an open remark. The author of a lite run is on Opus and splits the task
-  into pull requests itself, one after another; there is neither QA nor a requirements check. It asks a person only when a login has expired, and after 48
-  hours whether to go on.
+  into pull requests itself, one after another; there is neither QA nor a requirements check. It asks a person only when a login has expired or a needed
+  MCP server does not answer, and after 48 hours whether to go on.
 
 provider: claude
 
@@ -284,7 +284,8 @@ nodes:
             attention: $pick.output.question
             form: select
             options:
-              - { id: continue, label: Go on, does: "Goes on from the same place: signed in again, or for 48 hours more." }
+              - { id: continue, label: Go on, does: "Goes on from the same place: signed in again, the MCP server works again, or for 48 hours more." }
+              - { id: without, label: Go on without the server, does: Only for a question about an MCP server. }
               - { id: stop, label: Stop here, does: Publishes the pull requests that are ready and writes the report. }
 
   - id: settle

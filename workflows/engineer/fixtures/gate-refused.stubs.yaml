@@ -1,6 +1,9 @@
 # A hook keeps refusing the push after the author fixed what it could: the run ends not published,
 # with the reason, and the code stays on its local branch.
 start: { base: abc123, planned: false, has_spec: false, spec_approved: false, task_key: PPW-1 }
+plan__servers__check-servers: { question: "" }
+plan__servers__ready-servers: { question: "" }
+review-servers: { question: "" }
 plan__plan: { status: planned, reason: "", sign_in: "" }
 ask-review: { sign_in: "", fixed: [], summary: "Two rounds, clean." }
 reviewed: { done: true, sign_in: "" }

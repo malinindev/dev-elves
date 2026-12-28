@@ -7,8 +7,8 @@ description: |
   running app and records the main ones, while Codex checks the requirements, with up to three
   rounds of fixes; the pull requests are published, and the author answers CI and the review bots.
   Every circle has a limit, and what the run cannot settle becomes an open remark of the pull
-  requests. It asks a person only to sign in again when a login has expired, and after 48 hours
-  whether to go on. A run that failed on the machine's or the network's fault goes on from where it
+  requests. It asks a person only to sign in again when a login has expired, about an MCP server the
+  work needs that does not answer, and after 48 hours whether to go on. A run that failed on the machine's or the network's fault goes on from where it
   was with `archon workflow resume`; one that met a fault of the pack goes on in a new run on a fixed
   version (`--adopt <run>`, through the /elf-engineer skill), which keeps its plan, code, reviews and
   results. Ends with a table of time and tokens by step.
@@ -58,8 +58,6 @@ nodes:
     display: { label: "Start" }
     script: start
     runtime: bun
-    # A server the task links to is waited for up to 10 minutes; Archon ends a script after 5 by default.
-    timeout: 1800000
     output_format:
       type: object
       additionalProperties: false

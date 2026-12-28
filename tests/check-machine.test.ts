@@ -1,9 +1,9 @@
-// Whether the machine can run Engineering, and what a run's agents get from it.
+// Whether the machine can run Engineering.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakePlaywright, fakeTools, PACK, runScript, scratch, writeJson } from './helpers.ts';
+import { fakePlaywright, fakeTools, runScript, scratch, writeJson } from './helpers.ts';
 
 describe('the check of a machine', () => {
   function machine(broken: string[] = []) {
@@ -14,7 +14,7 @@ describe('the check of a machine', () => {
     const bin = join(dir, 'bin');
     fakeTools(bin, broken);
     mkdirSync(join(dir, 'claude'));
-    const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude'), EW_MCP_WAIT_MS: '0', EW_POLL_MS: '10' };
+    const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'claude') };
     fakePlaywright(bin);
     const settings = { commit_checks: '', final_checks: '', qa_start_command: '', qa_apps: '', qa_login_test: '', qa_users: '', qa_fixtures: '', qa_seed_command: '', qa_ready_path: '/', start_checks: '', required_mcp: '' };
     const run = (commitChecks: string, extra: Record<string, string> = {}, inputs: Record<string, string> = {}) =>
@@ -75,7 +75,7 @@ describe('the check of a machine', () => {
     expect(check('', {}, { required_mcp: 'docs: list the pages' }).stderr).toContain('The MCP server docs, which required_mcp names, is not connected on this machine');
     // Which servers work is then unknown, not that this one does not.
     writeFileSync(claude, fake.replace('esac', `"mcp list") echo 'not signed in' >&2; exit 1;; esac`));
-    expect(check('', {}, setting).stderr).toContain('`claude mcp list` failed, which says which servers work (not signed in)');
+    expect(check('', {}, setting).stderr).toContain('`claude mcp list`, which says which servers work, failed: not signed in');
     says('FAILED: 401 from the tracker');
     expect(check('', {}, setting).stderr).toContain('The MCP server tracker did not answer the request of required_mcp (“read issue ABC-1”): FAILED: 401 from the tracker');
   });
@@ -137,75 +137,4 @@ describe('the check of a machine', () => {
     expect(missing.output).toBeNull();
     expect(missing.stderr).toContain('playwright-mcp, and the Playwright test runner it brings, is not installed on this machine');
   }, 60_000);
-});
-
-describe('MCP servers of the agent steps', () => {
-  test('those Claude Code reaches now, and a browser; never a secret on disk, nothing for git', () => {
-    const dir = scratch();
-    const config = join(dir, 'claude');
-    const plugin = (name: string, servers: unknown) => {
-      writeJson(join(config, 'skills', name, '.claude-plugin', 'plugin.json'), { name });
-      writeJson(join(config, 'skills', name, '.mcp.json'), { mcpServers: servers });
-    };
-    plugin('Linear', { linear: { type: 'http', url: '${HUB_URL}/linear', headers: { Authorization: 'Bearer ${HUB_TOKEN}' } } });
-    plugin('Slack', { slack: { type: 'http', url: 'https://slack.example' } });
-    plugin('Local', { tool: { command: '${CLAUDE_PLUGIN_ROOT}/run.sh', args: ['serve'] } });
-    const bin = join(dir, 'bin');
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'playwright-mcp'), '#!/bin/sh\n', { mode: 0o755 });
-    // It checks no local server in a folder the person has not trusted, so it is asked at home.
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh
-[ "$PWD" = "$HOME" ] || exit 1
-echo 'Checking MCP server health…'
-echo 'plugin:Linear:linear: https://hub.example/linear (HTTP) - ✔ Connected'
-echo 'plugin:Slack:slack: https://slack.example (HTTP) - ! Needs authentication'
-echo 'plugin:Local:tool: run.sh serve - ✔ Connected'
-`, { mode: 0o755 });
-    execFileSync('git', ['init', '-q'], { cwd: dir });
-    const home = scratch();
-    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, CLAUDE_CONFIG_DIR: config, HUB_URL: 'https://hub.example', HUB_TOKEN: 'secret-token' };
-    const started = runScript('discovery/scripts/start.ts', {}, { artifacts: join(dir, 'artifacts'), cwd: dir, env });
-    const written = readFileSync(join(dir, '.ew-mcp.json'), 'utf8');
-    const servers = JSON.parse(written).mcpServers;
-    expect(Object.keys(servers).sort()).toEqual(['playwright', 'plugin:Linear:linear', 'plugin:Local:tool']);
-    // Behind the bridge, which connects whatever the server does; Archon fills in the variables.
-    const bridge = join(PACK, '.shared', 'mcp-bridge.ts');
-    expect(servers['plugin:Linear:linear']).toEqual({ command: process.execPath, args: ['--no-env-file', '--config=/dev/null', bridge, 'plugin:Linear:linear'], env: { EW_MCP_URL: '${HUB_URL}/linear', EW_MCP_HEADER_0: 'Authorization: Bearer ${HUB_TOKEN}' } });
-    expect(servers['plugin:Local:tool'].args).toEqual(['--no-env-file', '--config=/dev/null', bridge, 'plugin:Local:tool', join(config, 'skills', 'Local', 'run.sh'), 'serve']);
-    expect(written).not.toContain('secret-token');
-    expect(started.stderr).toContain('plugin:Slack:slack');
-    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).not.toContain('.ew-mcp.json');
-  });
-
-  test('a server the task links to is waited for, and kept when it stays down; any other is left out at once', () => {
-    const run = (task: string, upFrom: number, type = 'http') => {
-      const dir = scratch();
-      const config = join(dir, 'claude');
-      for (const name of ['figma', 'slack']) {
-        writeJson(join(config, 'skills', name, '.claude-plugin', 'plugin.json'), { name });
-        writeJson(join(config, 'skills', name, '.mcp.json'), { mcpServers: { [name]: { type, url: 'http://127.0.0.1:9' } } });
-      }
-      const bin = join(dir, 'bin');
-      mkdirSync(bin);
-      writeFileSync(join(bin, 'claude'), `#!/bin/sh
-echo asked >> "${dir}/asked"
-[ "$(wc -l < "${dir}/asked")" -ge ${upFrom} ] && state='✔ Connected' || state='✗ Failed to connect'
-echo "plugin:figma:figma: http://127.0.0.1:9 (HTTP) - $state"
-echo 'plugin:slack:slack: http://127.0.0.1:9 (HTTP) - ✗ Failed to connect'
-`, { mode: 0o755 });
-      execFileSync('git', ['init', '-q'], { cwd: dir });
-      const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: config, EW_POLL_MS: '10', EW_MCP_WAIT_MS: '400' };
-      const { stderr } = runScript('discovery/scripts/start.ts', { task }, { artifacts: join(dir, 'artifacts'), cwd: dir, env });
-      const asked = readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n').length;
-      return { stderr, asked, servers: Object.keys(JSON.parse(readFileSync(join(dir, '.ew-mcp.json'), 'utf8')).mcpServers).filter(name => name !== 'playwright') };
-    };
-    const linked = 'Build https://www.figma.com/design/1';
-    expect(run(linked, 3)).toMatchObject({ asked: 3, servers: ['plugin:figma:figma'] });
-    const down = run(linked, 10_000);
-    expect(down.servers).toEqual(['plugin:figma:figma']);
-    expect(down.stderr).toContain('The task needs plugin:figma:figma: the steps go on trying to reach it.');
-    // Without the bridge it would fail the step.
-    expect(run(linked, 10_000, 'sse').servers).toEqual([]);
-    expect(run('Fix the total', 10_000)).toMatchObject({ asked: 1, servers: [] });
-  }, 30_000);
 });
