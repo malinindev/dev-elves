@@ -129,6 +129,14 @@ install_playwright_mcp() {
 install_ffmpeg() {
   # An old build has no `keep` in the filter that cuts the pauses out.
   if have ffmpeg && ffmpeg -hide_banner -h filter=mpdecimate 2>/dev/null | grep -q '^ *keep '; then say "ffmpeg is installed"; return; fi
+  if [ "$(uname -s)" = Darwin ]; then
+    # npm's build for Apple silicon is one of the old ones. The link is from an earlier version of this script.
+    case "$(readlink "$BIN_DIR/ffmpeg" || true)" in *@ffmpeg-installer*) rm "$BIN_DIR/ffmpeg" ;; esac
+    have brew || die "install a current ffmpeg first: it cuts the pauses out of the QA videos"
+    say "Installing ffmpeg with Homebrew (it cuts the pauses out of the QA videos)"
+    brew install ffmpeg >/dev/null
+    return
+  fi
   say "Installing ffmpeg into $BIN_DIR (it cuts the pauses out of the QA videos)"
   local prefix
   prefix="$(dirname "$BIN_DIR")"
