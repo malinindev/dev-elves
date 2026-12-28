@@ -193,7 +193,19 @@ describe('the watch', () => {
     expect(p.state('--watch').status).toBe('ready');
     expect(p.looks()).toBe(4);
   });
-  test('ends with `wait` when its time is over, and says when GitHub cannot be asked', () => {
+  test('goes on for the time it is given, over several commands', () => {
+    const p = pull({ reviewDecision: 'REVIEW_REQUIRED' });
+    const look = (...time: string[]) => JSON.parse(p.run(LINK, '--watch', ...time).stdout) as { status: string; until: string; time_over: boolean };
+    const hours = (until: string) => Math.round((Date.parse(until) - Date.now()) / 3_600_000);
+    expect(hours(look().until)).toBe(4);
+    const first = look('2d');
+    expect([first.time_over, hours(first.until)]).toEqual([false, 48]);
+    // The next command goes by the moment, not by the length once more.
+    expect(look(first.until)).toMatchObject({ status: 'wait', until: first.until, time_over: false });
+    expect(look('2026-01-01T00:00:00.000Z')).toMatchObject({ status: 'wait', time_over: true });
+    for (const time of ['tomorrow', '4', '-1h']) expect(p.run(LINK, '--watch', time)).toMatchObject({ status: 2, stderr: expect.stringContaining('Not a time to watch for') });
+  });
+  test('ends with `wait` when its command has run long enough, and says when GitHub cannot be asked', () => {
     const p = pull({ reviewDecision: 'REVIEW_REQUIRED' });
     expect(p.state('--watch').status).toBe('wait');
     writeFileSync(`${p.file}.down`, '');

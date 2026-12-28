@@ -2,8 +2,11 @@
 // What a pull request needs now, for /elf-pr and /elf-pr-watch: one JSON, without a model.
 //
 //   bun pr-state.ts [<link>]                  this pull request, or the one of the current branch
-//   bun pr-state.ts <link> --watch            looks every 20 minutes and ends once there is something
-//                                             to do or to say, or after two hours
+//   bun pr-state.ts <link> --watch [<time>]   looks every 20 minutes and ends once there is something
+//                                             to do or to say, when the time is over (`time_over`), or
+//                                             after two hours, to be started again. The time is a
+//                                             length (4h, the usual one, 90m, 2d) or the moment a look
+//                                             printed as `until`
 //   bun pr-state.ts <link> --settled <id>...  what a pass is done with, by its `id`: a comment, a red
 //                                             check, a conflict (see workflows/.shared/settled.ts)
 import { spawnSync } from 'node:child_process';
@@ -17,6 +20,8 @@ import { keyOf, LINK, settle, settledOf } from '../../workflows/.shared/settled.
 const LOOK_MS = paced('EW_POLL_MS', 20 * 60_000);
 /** Below the two hours after which Claude Code stops a command in the background. */
 const WATCH_MS = paced('EW_WAIT_MS', 110 * 60_000);
+/** How long a watch goes on when nobody says otherwise. */
+const USUAL_TIME = '4h';
 /** How long after its last change a pull request without checks may still get some. */
 const APPEAR_MS = 5 * 60_000;
 const FIELDS = 'url,number,title,state,isDraft,author,updatedAt,headRefName,headRefOid,headRepository,baseRefName,isCrossRepository,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,autoMergeRequest,additions,deletions,changedFiles';
@@ -155,26 +160,37 @@ function stateOf(link: string, { view, found, me }: { view: View; found: Said; m
   };
 }
 
+/** The moment a watch ends, from a length of time or from that moment itself. */
+function endOf(time: string, now: number): number {
+  const [, count, unit] = /^(\d+(?:\.\d+)?)\s*(m|h|d)$/.exec(time) ?? [];
+  const end = count ? now + Number(count) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[unit as 'm' | 'h' | 'd'] : /^\d{4}-\d\d-\d\dT/.test(time) ? Date.parse(time) : NaN;
+  return Number.isNaN(end) ? fail(`Not a time to watch for: ${time}. It looks like 4h, 90m or 2d.`, 2) : end;
+}
+
 function main(args: string[]) {
   const flag = args.findIndex(arg => arg.startsWith('--'));
   const [positional, flags] = flag < 0 ? [args, []] : [args.slice(0, flag), args.slice(flag)];
-  if (positional.length > 1 || (flags.length && !['--watch', '--settled'].includes(flags[0] ?? ''))) fail('usage: pr-state.ts [<link>] [--watch | --settled <id>...]', 2);
+  if (positional.length > 1 || (flags.length && !['--watch', '--settled'].includes(flags[0] ?? '')) || (flags[0] === '--watch' && flags.length > 2)) fail('usage: pr-state.ts [<link>] [--watch [<time>] | --settled <id>...]', 2);
+  const started = Date.now();
+  const watching = flags[0] === '--watch';
+  const end = watching ? endOf(flags[1] ?? USUAL_TIME, started) : started;
   const link = linkOf(positional[0]);
   if (flags[0] === '--settled') return settle(link, flags.slice(1));
 
-  const started = Date.now();
   for (let failures = 0; ; ) {
     const got = look(link);
     if (typeof got === 'string') {
       failures += 1;
-      if (flags[0] !== '--watch' || failures === 5) fail(`GitHub could not be asked about ${link}: ${got}`);
+      if (!watching || failures === 5) fail(`GitHub could not be asked about ${link}: ${got}`);
       Bun.sleepSync(paced('EW_POLL_MS', 60_000));
       continue;
     }
     failures = 0;
     const state = stateOf(link, got);
-    if (flags[0] !== '--watch' || state.status !== 'wait' || Date.now() - started + LOOK_MS > WATCH_MS) return console.log(JSON.stringify(state, null, 1));
-    Bun.sleepSync(LOOK_MS);
+    if (!watching) return console.log(JSON.stringify(state, null, 1));
+    const isOver = Date.now() >= end;
+    if (state.status !== 'wait' || isOver || Date.now() - started + LOOK_MS > WATCH_MS) return console.log(JSON.stringify({ until: new Date(end).toISOString(), time_over: isOver, ...state }, null, 1));
+    Bun.sleepSync(Math.min(LOOK_MS, Math.max(0, end - Date.now())));
   }
 }
 
