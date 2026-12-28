@@ -95,11 +95,11 @@ export function runScript(
 
 /**
  * Puts stand-ins for the tools the check of a machine calls into `bin`: logged in, with the pack's
- * Claude Code plugins. `broken` names tools that fail instead.
+ * Claude Code plugins, Compound Engineering off as setup.sh leaves it. `broken` names tools that fail instead.
  */
 export function fakeTools(bin: string, broken: string[] = []) {
   mkdirSync(bin, { recursive: true });
-  const plugins = JSON.stringify([{ id: 'compound-engineering@dev-elves', enabled: true }, { id: 'revmux@dev-elves', enabled: true }]);
+  const plugins = JSON.stringify([{ id: 'compound-engineering@dev-elves', enabled: false }, { id: 'revmux@dev-elves', enabled: true }]);
   const tools: Record<string, string> = {
     gh: 'exit 0',
     codex: 'exit 0',
