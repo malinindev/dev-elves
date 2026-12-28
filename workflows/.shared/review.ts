@@ -36,6 +36,8 @@ export function prepareReviewRules(base: string, artifacts = process.env.ARTIFAC
     execFileSync('tar', ['-x', '-C', dir, '--strip-components=1'], { input: archive });
   }
   cpSync(join(import.meta.dir, 'revmux'), dir, { recursive: true });
+  // Archon keeps the pack read-only, and so would be the copy: a step done again, or the run after this one, replaces it.
+  execFileSync('chmod', ['-R', 'u+w', dir]);
 }
 
 /** The rounds of a review in the order they began. */

@@ -141,8 +141,9 @@ nodes:
 
   - id: leave-checkout
     display: { label: "Leave the checkout" }
-    depends_on: [on-workflow-completed]
-    trigger_rule: all_done
+    # Not after a failure: `archon workflow resume` goes on where the checkout stood.
+    depends_on: [finish, on-workflow-completed]
+    trigger_rule: none_failed_min_one_success
     script: leave-checkout
     runtime: bun
     output_format:

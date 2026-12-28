@@ -18,6 +18,7 @@ deliver__result: { status: not-published, pr_urls: [], remarks: 0, reason: "The 
 timing: { total: "40 min over 30 steps, $3.10 + not reported", file: "/a/timing.md" }
 finish: { outcome: not-published, pr_urls: [], document: "", summary: "The push hook refuses: a rule needs a person" }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: archon/task }
 exec-code: true
 fixture:
   expect: completed
