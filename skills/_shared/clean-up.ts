@@ -5,19 +5,17 @@
 //   bun clean-up.ts
 //
 // Archon judges a checkout by the branch it made for the run. The pack works on the branches of the pull
-// requests, so that one has no commits, and to Archon work that has only begun looks merged. So each
-// checkout is looked at here first: one still needed is locked for as long as Archon deletes, and one whose
-// pull requests are merged or closed goes back to the run's branch, where nothing holds it.
+// requests, so that one has no commits, and to Archon work that has only begun looks merged. Its server deletes
+// such checkouts too, every few hours. So a checkout is locked for git from the start of its run, and the lock
+// comes off here: once its pull requests are merged or closed, or nothing came of it.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitDir, readBranches } from '../../workflows/.shared/checkout.ts';
+import { gitDir, lock, readBranches, unlock } from '../../workflows/.shared/checkout.ts';
 import { commitOf, currentBranch, git, isClean, within } from '../../workflows/.shared/git-stack.ts';
 
 type Run = { workflow_name: string; working_path: string | null; files_retired_at: string | null };
 type Project = { environments: { branchName: string; workingPath: string }[] };
-const LOCK = 'dev-elves: its work is not over';
 
 const warn = (what: string, why: unknown) => console.error(`Warning, not an error: ${what} failed: ${String(why).trim().slice(-500)}`);
 /** What a command prints, or null and a warning. No time limit: deleting some gigabytes takes minutes, and a checkout deleted by half is worse than an old one. */
@@ -47,12 +45,6 @@ function isNeeded(own: string, hasFailed: boolean): boolean {
   return false;
 }
 
-const lockFile = () => join(gitDir(), 'locked');
-/** Takes this script's lock off the current checkout; one somebody else put there stays. */
-function unlock() {
-  if (existsSync(lockFile()) && readFileSync(lockFile(), 'utf8').trim() === LOCK) git('worktree', 'unlock', '.');
-}
-
 function deleteCheckouts() {
   const live = json<{ runs: Run[] }>('archon', 'workflow', 'status', '--all', '--json');
   const failed = json<{ runs: Run[] }>('archon', 'workflow', 'runs', '--all', '--status', 'failed', '--limit', '1000', '--json');
@@ -62,7 +54,6 @@ function deleteCheckouts() {
   const has = ({ runs }: { runs: Run[] }, path: string) => runs.some(run => run.working_path === path);
   // `archon workflow resume` goes on with a failed run while its files are there. The check of a machine is run anew.
   const resumable = { runs: failed.runs.filter(run => !run.files_retired_at && !run.workflow_name.endsWith('check-machine')) };
-  const seen: string[] = [];
   let isAnyOver = false;
   for (const { branchName, workingPath } of listed.projects.flatMap(project => project.environments)) {
     if (!existsSync(workingPath)) continue;
@@ -71,9 +62,8 @@ function deleteCheckouts() {
       // Archon's own mark of a checkout it made. It deletes no other, and a chat's is not touched here.
       if (!existsSync(join(gitDir(), 'archon-creation-id'))) continue;
       if (has(live, workingPath)) continue;
-      seen.push(workingPath);
-      // Locked until it is known to be over: an error on the way leaves it so.
-      if (!existsSync(lockFile())) git('worktree', 'lock', '--reason', LOCK, '.');
+      // One that was started without start-run.ts has no lock yet. An error on the way leaves it locked.
+      lock();
       if (isNeeded(branchName, has(resumable, workingPath))) continue;
       unlock();
       isAnyOver ||= isClean();
@@ -84,39 +74,14 @@ function deleteCheckouts() {
   }
   // Archon asks GitHub about every checkout there is, for seconds each.
   if (isAnyOver) read('archon', 'isolation', 'cleanup', '--merged');
-  for (const path of seen.filter(existsSync)) {
-    process.chdir(path);
-    unlock();
-  }
-}
-
-/** The ID of the process that cleans up now: a second one would take the locks off under the first. */
-const TURN = join(process.env.ARCHON_HOME || join(homedir(), '.archon'), 'dev-elves-clean-up.pid');
-function takeTurn(): boolean {
-  if (existsSync(TURN)) {
-    try {
-      process.kill(Number(readFileSync(TURN, 'utf8')), 0);
-      return false;
-    } catch {
-      // That process was cut off.
-      rmSync(TURN, { force: true });
-    }
-  }
-  writeFileSync(TURN, String(process.pid), { flag: 'wx' });
-  return true;
 }
 
 /** What stays old is no reason to stop the work: nothing here fails a start. */
 export function cleanUp() {
   const start = process.cwd();
   try {
-    if (!takeTurn()) return;
-    try {
-      read('archon', 'workflow', 'cleanup', '--retention', '--yes');
-      deleteCheckouts();
-    } finally {
-      rmSync(TURN, { force: true });
-    }
+    read('archon', 'workflow', 'cleanup', '--retention', '--yes');
+    deleteCheckouts();
   } catch (error) {
     warn('deleting what old runs left', error);
   }

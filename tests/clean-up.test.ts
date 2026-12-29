@@ -2,7 +2,7 @@
 // Archon deletes as the real one does: a checkout with no commits but those of the base branch, without force.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratch, writeJson } from './helpers.ts';
 
@@ -51,7 +51,7 @@ type Work = {
   chat?: boolean;
 };
 
-function clean(work: Record<string, Work>, state: { broken?: string; offline?: boolean; turn?: number } = {}) {
+function clean(work: Record<string, Work>, state: { broken?: string; offline?: boolean } = {}) {
   const root = realpathSync(scratch());
   const gitIn = (dir: string) => (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   gitIn(root)('init', '-q', '--bare', '-b', 'main', 'origin.git');
@@ -86,11 +86,8 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
     return { branchName: `run/${name}`, workingPath: place(name) };
   });
   for (const [name, text] of [['archon', ARCHON], ['gh', GH]]) writeFileSync(join(root, name ?? ''), text ?? '', { mode: 0o755 });
-  mkdirSync(join(root, 'home'));
-  const turn = join(root, 'home', 'dev-elves-clean-up.pid');
-  if (state.turn) writeFileSync(turn, String(state.turn));
   writeJson(join(root, 'state.json'), { pulls, live, failed, ...state, environments: [...environments, { branchName: 'run/gone', workingPath: place('gone') }] });
-  const done = spawnSync('bun', [CLEAN_UP], { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FAKE: root, ARCHON_HOME: join(root, 'home') } });
+  const done = spawnSync('bun', [CLEAN_UP], { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FAKE: root } });
   const left = Object.keys(work).filter(name => existsSync(place(name)));
   return {
     status: done.status,
@@ -98,19 +95,19 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
     calls: existsSync(join(root, 'calls')) ? readFileSync(join(root, 'calls'), 'utf8').trim().split('\n') : [],
     left,
     on: Object.fromEntries(left.filter(name => work[name]?.broken !== 'git').map(name => [name, gitIn(place(name))('branch', '--show-current')])),
-    locks: main('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('locked')),
-    turn: existsSync(turn),
-  };
+    /** The checkouts this script keeps from being deleted, and those somebody else does. */
+    ...Object.fromEntries(Object.entries({ locked: LOCK, lockedByOthers: 'mine' }).map(([kind, reason]) => [kind, main('worktree', 'list', '--porcelain').split('\n\n').filter(each => each.includes(`\nlocked ${reason}`)).map(each => /worktrees\/(\S+)/.exec(each)?.[1] ?? '').sort((a, b) => Object.keys(work).indexOf(a) - Object.keys(work).indexOf(b))])),
+  } as { status: number | null; said: string; calls: string[]; left: string[]; on: Record<string, string>; locked: string[]; lockedByOthers: string[] };
 }
 
 test('it asks Archon for the files of old runs first, and for the checkouts once it knows what is needed', () => {
-  const { calls, said, turn } = clean({ over: { prs: { 'feature/a': ['MERGED'] } } });
+  const { calls, said } = clean({ over: { prs: { 'feature/a': ['MERGED'] } } });
   expect(calls).toEqual(['workflow cleanup --retention --yes', 'workflow status --all --json', 'workflow runs --all --status failed --limit 1000 --json', 'isolation list --json', 'isolation cleanup --merged']);
-  expect([said, turn]).toEqual(['', false]);
+  expect(said).toBe('');
 });
 
 test('a checkout goes once the pull requests of its work are merged or closed, wherever its run left it', () => {
-  const { left, on, locks, said } = clean({
+  const { left, on, locked, said } = clean({
     merged: { prs: { 'a/1': ['MERGED'] } }, closed: { prs: { 'a/2': ['CLOSED'] } }, 'closed-on-own': { prs: { 'a/3': ['CLOSED'] }, own: true }, stack: { prs: { 'a/4': ['MERGED'], 'a/5': ['CLOSED'] } },
     // Before 0.27 no run noted its branches: the one that is checked out counts.
     'not-noted': { prs: { 'a/6': ['CLOSED'] }, noted: [] },
@@ -120,23 +117,24 @@ test('a checkout goes once the pull requests of its work are merged or closed, w
   });
   expect(left).toEqual(['open', 'open-on-own', 'opened-again', 'half-a-stack']);
   expect(on).toEqual({ open: 'b/1', 'open-on-own': 'run/open-on-own', 'opened-again': 'b/3', 'half-a-stack': 'run/half-a-stack' });
-  expect([locks, said]).toEqual([[], '']);
+  // Archon's own cleanup, by hand or in its server, cannot take them either.
+  expect([locked, said]).toEqual([left, '']);
 });
 
 test('work that is only here stays: commits GitHub does not have, changes that are not committed', () => {
   const work = { ahead: { prs: { 'a/1': ['CLOSED'] }, ahead: true }, 'ahead-on-own': { prs: { 'a/2': ['MERGED'] }, ahead: true, own: true }, 'not-published': { prs: { 'a/3': [] }, own: true }, dirty: { prs: { 'a/4': ['MERGED'] }, dirty: true }, loose: { prs: { 'a/5': ['MERGED'] }, loose: true } };
-  const { left, on, locks } = clean(work);
+  const { left, on, locked } = clean(work);
   expect(left).toEqual(Object.keys(work));
-  expect([on.dirty, on.loose, locks]).toEqual(['a/4', '', []]);
+  expect([on.dirty, on.loose, locked]).toEqual(['a/4', '', ['ahead', 'ahead-on-own', 'not-published']]);
 });
 
 test('the checkout of a failed run stays while the run can be resumed, and one with a live run is not touched', () => {
-  const { left, on, locks } = clean({
+  const { left, on, locked } = clean({
     failed: { runs: [{}] }, 'and-again': { runs: [{ retired: '2026-12-01T00:00:00Z' }, {}] }, live: { prs: { 'a/1': ['CLOSED'] }, runs: [{ live: true }] },
     'files-gone': { runs: [{ retired: '2026-12-01T00:00:00Z' }] }, check: { runs: [{ workflow: 'check-machine' }] }, completed: {},
   });
   expect(left).toEqual(['failed', 'and-again', 'live']);
-  expect([on.live, locks]).toEqual(['a/1', []]);
+  expect([on.live, locked]).toEqual(['a/1', ['failed', 'and-again']]);
 });
 
 test('Archon is not asked to delete when nothing is over: it looks at every checkout for seconds', () => {
@@ -145,19 +143,18 @@ test('Archon is not asked to delete when nothing is over: it looks at every chec
 });
 
 test('a checkout that cannot be looked at stops nothing for the others', () => {
-  const { left, locks, said } = clean({ 'repository-gone': { broken: 'git' }, over: { prs: { 'a/1': ['MERGED'] } }, 'bad-note': { prs: { 'a/2': ['MERGED'] }, broken: 'note' }, needed: { runs: [{}] } });
-  expect([left, locks]).toEqual([['repository-gone', 'bad-note', 'needed'], []]);
+  const { left, locked, said } = clean({ 'repository-gone': { broken: 'git' }, over: { prs: { 'a/1': ['MERGED'] } }, 'bad-note': { prs: { 'a/2': ['MERGED'] }, broken: 'note' }, needed: { runs: [{}] } });
+  expect([left, locked]).toEqual([['repository-gone', 'bad-note', 'needed'], ['bad-note', 'needed']]);
   expect(said.split('\n').filter(line => line.startsWith('Warning, not an error: looking at '))).toEqual([expect.stringMatching(/repository-gone failed.*not a git repository/), expect.stringContaining('bad-note failed')]);
 });
 
-test('a lock a cut-off cleanup left goes, one of the user\'s stays', () => {
-  const { left, locks } = clean({ 'cut-off': { prs: { 'a/1': ['MERGED'] }, lock: LOCK }, needed: { runs: [{}], lock: LOCK }, theirs: { prs: { 'a/2': ['OPEN'] }, lock: 'mine' } });
-  expect(left).toEqual(['needed', 'theirs']);
-  expect(locks).toEqual(['locked mine']);
+test('the lock a start put on a checkout comes off when its work is over; one of the user\'s stays', () => {
+  const { left, locked, lockedByOthers } = clean({ over: { prs: { 'a/1': ['MERGED'] }, lock: LOCK }, needed: { runs: [{}], lock: LOCK }, theirs: { prs: { 'a/2': ['MERGED'] }, lock: 'mine' } });
+  expect([left, locked, lockedByOthers]).toEqual([['needed', 'theirs'], ['needed'], ['theirs']]);
 });
 
 test('a checkout Archon did not make is a chat\'s: its branch stays checked out', () => {
-  expect(clean({ chat: { prs: { 'a/1': ['MERGED'] }, chat: true } }).on).toEqual({ chat: 'a/1' });
+  expect(clean({ chat: { prs: { 'a/1': ['MERGED'] }, chat: true } })).toMatchObject({ on: { chat: 'a/1' }, locked: [] });
 });
 
 describe('nothing that is needed goes when', () => {
@@ -174,10 +171,4 @@ describe('nothing that is needed goes when', () => {
       expect(said.trim().split('\n')).toEqual([expect.stringContaining(`Warning, not an error: \`archon ${broken} `)]);
     });
   }
-  test('another cleanup is at work, which it leaves alone', () => {
-    expect(clean({ ...work, over: {} }, { turn: process.pid })).toMatchObject({ status: 0, said: '', calls: [], left: ['failed', 'published', 'over'], turn: true });
-    // One that was cut off is not at work.
-    const { pid } = spawnSync('true');
-    expect(clean({ ...work, over: {} }, { turn: pid })).toMatchObject({ status: 0, said: '', left: ['failed', 'published'], turn: false });
-  });
 });

@@ -62,8 +62,9 @@ plain words, and put no history of versions, no runs and no times there.
   `follow-run.ts` then puts the checkout on the branch of the pull request.
 - Old files go before each start (`skills/_shared/clean-up.ts`), never by a timer: Archon's own also goes on with
   paused runs, and may have no access to Claude's login. Archon judges a checkout by the branch it gave the run,
-  which has no commits here, so work that goes on looks merged to it. The script looks at the branches the runs
-  noted in the checkout (`noteBranches`) and locks one that is still needed while Archon deletes.
+  which has no commits here, so work that goes on looks merged to it, also to its server, which deletes every few
+  hours. So a checkout Archon makes is locked for git from its start. The script takes the lock off once the
+  branches the runs noted in the checkout (`noteBranches`) are merged or closed.
 - Archon fails a step when a server of its `mcp:` file does not connect. So before every step with
   `mcp:` the script `servers` (`.shared/mcp.ts`) writes the file anew with the servers Claude Code
   reaches now; in `engineer-deliver` `pick` does it. A needed server that is down is waited for, then

@@ -83,3 +83,14 @@ type Branches = { own: string; made: string[] };
 const branchesFile = () => join(gitDir(), 'dev-elves.json');
 export const readBranches = (): Branches => (existsSync(branchesFile()) ? (JSON.parse(readFileSync(branchesFile(), 'utf8')) as Branches) : { own: '', made: [] });
 export const noteBranches = (own: string, made: string[]) => writeFileSync(branchesFile(), JSON.stringify({ own, made: [...new Set([...readBranches().made, ...made])] } satisfies Branches));
+
+const LOCK = 'dev-elves: its work is not over';
+const lockFile = () => join(gitDir(), 'locked');
+/** Keeps git, and so Archon, from deleting the checkout, until clean-up.ts finds its work over. */
+export function lock() {
+  if (!existsSync(lockFile())) git('worktree', 'lock', '--reason', LOCK, '.');
+}
+/** Takes that lock off; one somebody else put there stays. */
+export function unlock() {
+  if (existsSync(lockFile()) && readFileSync(lockFile(), 'utf8').trim() === LOCK) git('worktree', 'unlock', '.');
+}

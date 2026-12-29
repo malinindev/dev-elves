@@ -29,6 +29,7 @@ else if (action === 'run' || action === 'try') {
   const branch = args[args.indexOf('--branch') + 1];
   const place = join(state.worktrees, branch);
   const made = join(state.worktrees, 'made', branch);
+  if (branch.startsWith('dev-elves/') && !existsSync(place)) execFileSync('git', ['-C', state.projects[0].path, 'worktree', 'add', '-q', '-b', branch, made]);
   writeFileSync(process.env.FAKE_ARCHON + '.run', JSON.stringify({ id: 'run-1', status: state.status ?? 'running', working_path: state.status === 'queued' ? null : existsSync(place) ? realpathSync(place) : made }));
   console.log(JSON.stringify({ runId: 'run-1' }));
 } else console.log(readFileSync(process.env.FAKE_ARCHON + '.run', 'utf8'));
@@ -54,7 +55,6 @@ function project(config = '') {
   writeFileSync(join(main, '.archon', 'config.yaml'), config);
   writeFileSync(join(main, '.git', 'info', 'exclude'), '.archon/\n.env\ninstalled\nlocal/\n');
   writeFileSync(join(root, 'archon'), ARCHON, { mode: 0o755 });
-  mkdirSync(join(root, 'home'));
   const now: Record<string, unknown> = { projects: [{ id: 'project-1', key: 'me/app', path: main, baseBranch: null }], runs: [], worktrees };
   const chat = (name: string, ...args: string[]) => {
     const dir = join(root, 'chats', name, 'app');
@@ -247,7 +247,8 @@ test('a chat in the main checkout gets a worktree of Archon, on a new branch tha
   const { main, worktrees, git, start } = project('worktree:\n  postCreate: ["touch installed"]\n');
   writeFileSync(join(main, 'README.md'), 'work of the user');
   expect(start(main).run).toMatchObject({ branch: 'dev-elves/ABC-1', checkout: join(worktrees, 'made', 'dev-elves/ABC-1') });
-  git('branch', 'dev-elves/ABC-1');
+  // Locked for git from the start, or Archon would take work with no commits yet for merged and delete it.
+  expect(git('worktree', 'list', '--porcelain')).toContain('branch refs/heads/dev-elves/ABC-1\nlocked dev-elves: its work is not over');
   expect(start(main).run.branch).toBe('dev-elves/ABC-1-2');
   expect([git('branch', '--show-current'), existsSync(join(main, 'installed'))]).toEqual(['main', false]);
 });
