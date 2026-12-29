@@ -21,7 +21,7 @@ const AUTHOR = ['unit', 'review', 'fix-validation', 'publish', 'fix-delivery'];
 /** The checkout an author's step starts from: clean, on its pull request's branch or the top one. */
 function prepare(journal: Journal, step: Step) {
   if (step.before) return;
-  if (midOperation() || !isClean()) clearAway(`${runId()}/${journal.number + 1}`, process.env.ARTIFACTS_DIR ?? '', 'before a step of the author');
+  if (midOperation() || !isClean()) clearAway(`${runId()}/before-${journal.number + 1}`, process.env.ARTIFACTS_DIR ?? '', 'before a step of the author');
   const branches = branchesOf(journal);
   if (step.kind === 'unit') {
     const at = step.pr ?? 0;

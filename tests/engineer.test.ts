@@ -136,6 +136,20 @@ describe('the checkout Engineering starts in, left by the stage before', () => {
     expect(git('status', '--porcelain')).toBe('');
     expect(readFileSync(join(artifacts, 'undone.md'), 'utf8')).toContain('refs/ew/undone/run-1/start/uncommitted');
   });
+  test('gets its dependencies when the run is resumed after an install that failed, whatever that left', () => {
+    const { dir, artifacts, git, newest, start } = stage();
+    const config = join(dir, '..', 'app', '.archon', 'config.yaml');
+    const works = readFileSync(config, 'utf8');
+    writeFileSync(config, 'worktree:\n  postCreate: ["echo half > base.txt; exit 1"]\n');
+    expect(start()).toMatchObject({ status: 1, stderr: expect.stringContaining('of worktree.postCreate failed') });
+    expect(git('rev-parse', 'HEAD')).toBe(newest);
+    writeFileSync(config, works);
+    expect(start().output).toMatchObject({ base: newest });
+    expect([readFileSync(join(dir, 'installed'), 'utf8'), git('status', '--porcelain'), existsSync(join(artifacts, 'setup-due'))]).toEqual(['later.txt', '', false]);
+    // Once it is ready it is not made ready again, and changes in it are a person's.
+    writeFileSync(join(dir, 'base.txt'), 'mine');
+    expect(start().stderr).toContain('has changes that are not committed');
+  });
   test('is the one the stage before worked in, on every edge of the chain', () => {
     const { bindings } = Bun.YAML.parse(readFileSync(join(PACK, '.pack', 'pack.yaml'), 'utf8')) as { bindings: Record<string, { run_ended: { checkout?: string } }> };
     expect(Object.values(bindings).map(({ run_ended }) => run_ended.checkout)).toEqual(['ended-run', 'ended-run', 'ended-run', 'ended-run']);

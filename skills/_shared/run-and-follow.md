@@ -48,9 +48,9 @@ worktree, which stays until the pull request is merged or closed. The JSON has t
 `checkout`; tell the user the run started, with the item key. A warning in the output is no error, but pass on
 the one about commits that go into the pull request without a review.
 
-When it refuses, nothing has started: show the user why. Changes that are not committed are theirs: never
-commit, stash or delete them on your own to get past it. After a run that was stopped they may be its
-unfinished work: say so.
+When it ends with an error, show the user why. Nothing runs then, but for a run the message tells you to
+end. Changes that are not committed are the user's: never commit, stash or delete them on your own to get past
+it. After a run that was stopped they may be its unfinished work: say so.
 
 **Until the run has ended, its checkout is the run's**, also while it waits for an answer, and in
 `/elf-feature` until the last stage has ended: change no file there, commit nothing, switch no branch. A change
@@ -183,8 +183,8 @@ the run's work by hand.
    only are read anew from `<repo>/.archon/packs/`; one that is committed is changed with
    `--input <setting>=<value>` at the end.
 4. Take the new `runId` from the JSON it prints, say in one line that the run goes on in it, and
-   follow it from section 4. When it says the checkout is gone, the run had published: go on in its
-   pull requests.
+   follow it from section 4. When it says that the run has published, go on in its pull requests (section 6).
+   When it says that the checkout is gone, start a new run on the same item.
 
 Only Engineering runs move this way. A Discovery or Specification run is started again on its item.
 
@@ -199,7 +199,7 @@ to it with `archon workflow runs --item <key>`.
    fix belongs to. Never in the main checkout. Take in what came meanwhile: `git pull --ff-only origin <branch>`.
 2. Make the fix, run the tests of what you changed and the linter on those files, commit, and
    `git push origin <branch>`.
-3. In a stack, move the pull requests above onto it (`git rebase --update-refs` from the top branch) and push them
-   with `--force-with-lease`.
+3. In a stack, move the pull requests above onto it, `git rebase --update-refs <the fixed branch> <the top branch>`,
+   and push each of their branches with `--force-with-lease`.
 
 The next run in this chat goes back to the chat's own branch by itself.

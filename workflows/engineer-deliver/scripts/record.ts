@@ -3,7 +3,7 @@
 // and does what they ask: undoes a step, amends the plan, leaves open remarks.
 import { appendFileSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { emit, input } from 'archon:script';
+import { emit, input, runId } from 'archon:script';
 import { branchFor, localBranches, remoteBranches } from '../../.shared/branches.ts';
 import { applyAuthor, applyDecision, applyValidation, applyWatch, reviewReopened, type Applied, type AuthorResult, type Decision, type Facts, type Leave, type Validation, type Watched } from '../../.shared/flow.ts';
 import { changedFiles, cleanUp, commitOf, currentBranch, forkPoint, git, keepUndone, refsOf, restore, stackProblem } from '../../.shared/git-stack.ts';
@@ -76,7 +76,7 @@ function apply(journal: Journal, step: Step): Leave[] {
     if (!applied.undo) return applied.remarks;
     const before = undone.before ?? {};
     const top = Object.keys(before).at(-1) ?? '';
-    const kept = keepUndone(`refs/ew/undone/${number}`, before);
+    const kept = keepUndone(`refs/ew/undone/${runId()}/${number}`, before);
     if (kept.length) appendFileSync(join(process.env.ARTIFACTS_DIR ?? '', 'undone.md'), `- The step ${undone.kind} ${undone.unit ?? ''} was cut short; what it had made is kept in the run's repository: ${kept.join(', ')}\n`);
     cleanUp();
     // A checkout left on another branch is no reason to take back what is committed.

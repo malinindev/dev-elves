@@ -18,6 +18,7 @@ const [area, action] = args;
 if (area === 'project') console.log(JSON.stringify({ projects: state.projects }));
 else if (action === 'status') console.log(JSON.stringify({ runs: state.runs }));
 else if (action === 'cleanup') process.exit(state.cleanup ?? 0);
+else if (action === 'get' && state.blind) { console.error('the database is locked'); process.exit(1); }
 else if (action === 'list') console.log(JSON.stringify({ projects: [] }));
 else if (action === 'runs') console.log(JSON.stringify({ runs: [] }));
 else if (action === 'run' || action === 'try') {
@@ -50,6 +51,7 @@ function project(config = '') {
   writeFileSync(join(main, '.archon', 'config.yaml'), config);
   writeFileSync(join(main, '.git', 'info', 'exclude'), '.archon/\n.env\ninstalled\nlocal/\n');
   writeFileSync(join(root, 'archon'), ARCHON, { mode: 0o755 });
+  mkdirSync(join(root, 'home'));
   const now: Record<string, unknown> = { projects: [{ id: 'project-1', key: 'me/app', path: main, baseBranch: null }], runs: [], worktrees };
   const chat = (name: string, ...args: string[]) => {
     const dir = join(root, 'chats', name, 'app');
@@ -74,7 +76,8 @@ describe('a chat with a worktree of its own', () => {
     const { run, calls, started } = start(dir);
     expect(run).toEqual({ runId: 'run-1', status: 'running', checkout: dir, branch: 'bb/one' });
     expect(started).toBe('workflow run --workflow malinindev/dev-elves:engineer --project project-1 --branch bb/one --item ABC-1 --input task=x --no-follow --json');
-    expect(calls.slice(2, 5)).toEqual(['workflow cleanup --retention --yes', 'workflow runs --all --limit 200 --json', 'isolation cleanup --merged']);
+    expect(calls.slice(0, 3)).toEqual(['project list --json', 'workflow status --all --json', 'workflow cleanup --retention --yes']);
+    expect(calls.indexOf('isolation cleanup --merged')).toBeLessThan(calls.indexOf(started));
     // Archon knows the checkout from now on, and a link left there would stop a later chat with this branch.
     expect(link('bb/one')).toBeUndefined();
   });
@@ -119,12 +122,30 @@ describe('a chat with a worktree of its own', () => {
     // A copy of the main checkout's own file, as copyFiles makes it, is nobody's work.
     writeFileSync(join(main, 'new file.txt'), 'mine');
     expect(start(dir).run.checkout).toBe(dir);
+    // Staged, with the file put back since: only the index has it.
+    writeFileSync(join(dir, 'README.md'), 'staged');
+    git('add', 'README.md');
+    writeFileSync(join(dir, 'README.md'), 'x');
+    expect(start(dir)).toMatchObject({ started: '', said: expect.stringContaining('README.md. Commit') });
+    expect(git('show', ':README.md')).toBe('staged');
+  });
+
+  test('gets no run when the newest base branch would write over a local file of the chat', () => {
+    const { push, chat, start, git: main } = project();
+    const { dir, git } = chat('one');
+    writeFileSync(join(dir, '.env'), 'A=chat');
+    writeFileSync(join(dir, '..', '..', '..', 'app', '.env'), 'A=base');
+    main('add', '--force', '.env');
+    const before = git('rev-parse', 'HEAD');
+    push('later.md', 'x');
+    expect(start(dir)).toMatchObject({ started: '', said: expect.stringMatching(/would be overwritten by merge:\s+\.env/) });
+    expect([readFileSync(join(dir, '.env'), 'utf8'), git('rev-parse', 'HEAD')]).toEqual(['A=chat', before]);
   });
 
   test('gets no second run while one has its checkout, or in the middle of a rebase', () => {
     const { chat, start } = project();
     const { dir, git } = chat('one');
-    for (const status of ['running', 'paused']) expect(start(dir, { runs: [{ id: 'other', status, working_path: dir }] })).toMatchObject({ started: '', said: expect.stringContaining(`Run other has this checkout and is ${status}`) });
+    for (const [status, way] of [['running', 'cancel'], ['paused', 'abandon']]) expect(start(dir, { runs: [{ id: 'other', status, working_path: dir }] })).toMatchObject({ started: '', said: expect.stringContaining(`Run other has this checkout and is ${status}. Follow that one, or end it with \`archon workflow ${way} --run other\``) });
     writeFileSync(join(git('rev-parse', '--absolute-git-dir'), 'MERGE_HEAD'), git('rev-parse', 'HEAD'));
     expect(start(dir)).toMatchObject({ started: '', said: expect.stringContaining('is not finished') });
   });
@@ -142,6 +163,24 @@ describe('a chat with a worktree of its own', () => {
     expect(behind.git('rev-parse', 'HEAD')).toBe(newest);
     expect(start(ahead.dir).said).toContain('that are not on main: 1. The work starts on top of them');
     expect(ahead.git('rev-parse', 'HEAD')).toBe(mine);
+  });
+
+  test('starts on the base branch it is told, not the usual one', () => {
+    const { chat, start, git: main } = project('worktree:\n  baseBranch: main\n');
+    const { dir, git } = chat('one');
+    main('checkout', '-q', '-b', 'release');
+    main('commit', '-q', '--allow-empty', '-m', 'of the release');
+    main('push', '-q', 'origin', 'release');
+    const { run, started } = start(dir, {}, '--base', 'release');
+    expect([run.checkout, started]).toEqual([dir, expect.stringContaining('--base release')]);
+    expect(git('log', '-1', '--format=%s')).toBe('of the release');
+  });
+
+  test('has a run whose ID is said, also when Archon cannot say more of it', () => {
+    const { chat, start } = project();
+    const { run, said } = start(chat('one').dir, { blind: true });
+    expect(run).toEqual({ runId: 'run-1', status: 'pending', checkout: '', branch: 'bb/one' });
+    expect(said).toContain('Warning, not an error: the run could not be looked at. Error: `archon workflow get` failed: the database is locked');
   });
 
   test('goes back to its own branch from one a run made, and only from there', () => {

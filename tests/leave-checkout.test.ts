@@ -37,6 +37,14 @@ test('the checkout goes back to the branch of the run, and what a tool left in i
   expect([git('show', `${ref}:app.ts`), git('show', `${ref}:new.txt`)]).toEqual(['rewritten by the dev server', 'x']);
 });
 
+test('every stage notes the branch it begins on', () => {
+  for (const script of ['discovery/scripts/start.ts', 'specify/scripts/start.ts']) {
+    const { dir, artifacts } = checkout();
+    expect(runScript(script, { task: 'x', brief: '', previous: '' }, { artifacts, cwd: dir, env: { CLAUDE_CONFIG_DIR: dir } }).status).toBe(0);
+    expect([script, readFileSync(join(artifacts, 'own-branch'), 'utf8')]).toEqual([script, 'bb/chat\n']);
+  }
+});
+
 test('a stage without branches of its own leaves the checkout clean for the next one', () => {
   const { dir, git, artifacts } = checkout();
   writeFileSync(join(dir, 'notes.md'), 'x');

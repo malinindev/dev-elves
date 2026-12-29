@@ -516,9 +516,9 @@ describe('what the author leaves in the checkout', () => {
     expect([w.git('rev-parse', 'feature/a'), w.git('branch', '--show-current')]).toEqual([before, 'feature/a']);
     expect(w.remarks()[0]).toContain('not worth it');
     // Nothing the author made is lost: a person may still want it.
-    const kept = `refs/ew/undone/${asked.number}/feature/a`;
+    const kept = `refs/ew/undone/run-1/${asked.number}/feature/a`;
     expect(w.git('log', '-1', '--format=%s', kept)).toBe('bad.txt: bad.txt');
-    expect(w.git('log', '-1', '--format=%s', `refs/ew/undone/${asked.number}/head`)).toBe('loose.txt: loose.txt');
+    expect(w.git('log', '-1', '--format=%s', `refs/ew/undone/run-1/${asked.number}/head`)).toBe('loose.txt: loose.txt');
     expect(readFileSync(join(w.artifacts, 'undone.md'), 'utf8')).toContain(kept);
   }, 30_000);
 });

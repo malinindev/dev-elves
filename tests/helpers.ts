@@ -235,6 +235,7 @@ const id = ref || (args.includes('--run') ? flag('--run') : args[2]);
 const set = change => { Object.assign(runs[id], change); writeFileSync(file, JSON.stringify(runs)); };
 if (action === 'get') console.log(JSON.stringify(runs[id]));
 else if (action === 'runs') console.log(JSON.stringify({ item: { key: 'PDF-7' }, runs: [] }));
+else if (action === 'status') console.log(JSON.stringify({ runs: Object.values(runs).filter(run => ['running', 'paused'].includes(run.status)).map(run => ({ ...run, working_path: run.leave_behind.worktree })) }));
 else if (action === 'wait') console.log(JSON.stringify(runs[id].asks ? { attention: { occurrence: runs[id].asks } } : {}));
 else if (action === 'cancel' && runs[id].status === 'running' && !runs[id].dead) set({ status: 'cancelled' });
 else if (action === 'answer' && flag('--choose') === 'continue' && asked === runs[id].asks) set({ asks: undefined });

@@ -13,7 +13,7 @@ const COMMAND_MS = 300_000;
 
 type Worktree = { baseBranch?: string; path?: string; copyFiles?: string[]; postCreate?: string[]; postCreateTimeout?: number };
 
-const gitDir = () => git('rev-parse', '--absolute-git-dir');
+export const gitDir = () => git('rev-parse', '--absolute-git-dir');
 const commonDir = () => git('rev-parse', '--path-format=absolute', '--git-common-dir');
 /** The repository's main checkout, where a person's settings and local files are. */
 export const mainCheckout = () => dirname(commonDir());
@@ -31,10 +31,15 @@ const isSame = (one: string, other: string) => existsSync(one) && statSync(one).
 /** The files whose changes are nowhere but here. A new file the main checkout has just the same is a copy of it. */
 export function uncommitted(main: string): string[] {
   const files = (...args: string[]) => git(...args).split('\0').filter(Boolean);
-  return [...files('diff', '-z', '--name-only', 'HEAD'), ...files('ls-files', '-z', '--others', '--exclude-standard').filter(file => !isSame(join(main, file), file))];
+  // The index apart: a staged change whose file was put back since is in nothing else.
+  const changed = new Set([...files('diff', '-z', '--name-only', 'HEAD'), ...files('diff', '-z', '--name-only', '--cached')]);
+  return [...changed, ...files('ls-files', '-z', '--others', '--exclude-standard').filter(file => !isSame(join(main, file), file))];
 }
 
-/** Moves the branch to the newest commit of the base branch, unless it has commits of its own; says whether it moved. */
+/**
+ * Moves the branch to the newest commit of the base branch, unless it has commits of its own; says whether it moved.
+ * Throws when that would write over a local file git ignores here and the base branch now has.
+ */
 export function catchUp(base: string): boolean {
   try {
     git('fetch', '--quiet', 'origin', base);
@@ -44,7 +49,7 @@ export function catchUp(base: string): boolean {
   }
   const newest = commitOf('FETCH_HEAD');
   if (commitOf('HEAD') === newest || !within('HEAD', newest)) return false;
-  git('merge', '--quiet', '--ff-only', newest);
+  git('merge', '--quiet', '--ff-only', '--no-overwrite-ignore', newest);
   return true;
 }
 

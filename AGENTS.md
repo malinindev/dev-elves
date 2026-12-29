@@ -57,11 +57,13 @@ plain words, and put no history of versions, no runs and no times there.
 - So a checkout can hold a person's work. A start is refused while something in it is not committed, and nothing
   the pack takes away is lost: `clearAway` (`git-stack.ts`) keeps it under `refs/ew/undone/`. What Archon does
   only in a checkout it makes (the local files, the dependencies, the newest base) is in `.shared/checkout.ts`.
-- Archon fails a run that ends on another branch than the one it gave it: the last step of every stage,
-  `leave-checkout`, goes back to it, after the hook of the end. `follow-run.ts` then puts the checkout on the
-  branch of the pull request.
+- Archon fails a run that ends on another branch than the one it gave it: every stage notes that one as it begins
+  (`noteOwnBranch`), and its last step, `leave-checkout`, goes back to it, after the hook of the end.
+  `follow-run.ts` then puts the checkout on the branch of the pull request.
 - Old files go before each start (`skills/_shared/clean-up.ts`), never by a timer: Archon's own also goes on with
-  paused runs, and may have no access to Claude's login.
+  paused runs, and may have no access to Claude's login. Archon judges a checkout by the branch it gave the run,
+  which has no commits here, so work that goes on looks merged to it. The script looks at the branches the runs
+  noted in the checkout (`noteBranches`) and locks one that is still needed while Archon deletes.
 - Archon fails a step when a server of its `mcp:` file does not connect. So before every step with
   `mcp:` the script `servers` (`.shared/mcp.ts`) writes the file anew with the servers Claude Code
   reaches now; in `engineer-deliver` `pick` does it. A needed server that is down is waited for, then
