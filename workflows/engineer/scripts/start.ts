@@ -10,10 +10,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { emit, input, item, refuse } from 'archon:script';
+import { emit, input, item, refuse, runId } from 'archon:script';
 import { catchUp, mainCheckout, setUp, uncommitted } from '../../.shared/checkout.ts';
 import { earlierRun, isTooOld, OWN_BRANCH_FILE, TOO_OLD } from '../../.shared/earlier-run.ts';
-import { currentBranch } from '../../.shared/git-stack.ts';
+import { clearAway, currentBranch } from '../../.shared/git-stack.ts';
 import { layOutTask } from '../../.shared/lite.ts';
 import { noteLinked } from '../../.shared/mcp.ts';
 import { fixtureFiles } from '../../.shared/qa-env.ts';
@@ -36,11 +36,15 @@ function listFixtures() {
 }
 
 const main = mainCheckout();
-// An earlier run's own work is not committed yet when it was cut off.
+// An earlier run that was cut off has its own work here, not committed yet.
 const left = from ? [] : uncommitted(main);
+// The stage before left the checkout clean, so these are a person's. A run a person starts finds it clean too
+// (start-run.ts), but for what `postCreate` wrote.
+const isNextStage = item()?.runs.find(run => run.id === runId())?.cause?.kind === 'run_ended';
 if (from && isTooOld(from)) refuse(`Run ${basename(from)} ${TOO_OLD}`);
-else if (left.length) refuse(`${process.cwd()} has changes that are not committed, and the run would work over them: ${left.slice(0, 20).join(', ')}. Commit, stash or delete them, then set the run going again with \`archon workflow resume\`.`);
+else if (left.length && isNextStage) refuse(`${process.cwd()} has changes that are not committed, and the run would work over them: ${left.slice(0, 20).join(', ')}. Commit, stash or delete them, then set the run going again with \`archon workflow resume --run ${runId()}\`.`);
 else {
+  if (left.length) clearAway(`${runId()}/start`, artifacts, 'when the run began');
   if (!from && catchUp(process.env.BASE_BRANCH ?? '')) setUp(main);
   writeFileSync(join(artifacts, OWN_BRANCH_FILE), `${currentBranch()}\n`);
   // Before anything else: until the checkout stands where that run left it, its HEAD is that run's start.

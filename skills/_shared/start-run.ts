@@ -45,14 +45,18 @@ const main = mainCheckout();
 const project = json<{ projects: Project[] }>('project', 'list').projects.find(each => each.path === realpathSync(main));
 if (!project) fail(`${main} is not set up for dev-elves: run /elf-setup-repo first.`);
 
-/** Gets the chat's checkout ready for a run and returns its branch. Nothing changes before it is known that nothing in it can be lost. */
-function prepare(): string {
-  const here = process.cwd();
+const here = process.cwd();
+/** Refuses a chat's checkout in which a run could lose something. */
+function assertFree() {
   const busy = json<{ runs: Run[] }>('workflow', 'status', '--all').runs.find(run => run.working_path === here);
   if (busy) fail(`Run ${busy.id} has this checkout and is ${busy.status}. Follow that one, or stop it with \`archon workflow cancel --run ${busy.id}\` first.`);
   if (midOperation()) fail(`A rebase, merge or cherry-pick is not finished in ${here}. Finish or abort it, then start again.`);
   const files = uncommitted(main);
   if (files.length) fail(`${here} has changes that are not committed, and a run would work over them: ${files.slice(0, 20).join(', ')}${files.length > 20 ? ` and ${files.length - 20} more` : ''}. Commit, stash or delete them, then start again.`);
+}
+
+/** Gets a chat's checkout ready for a run and returns its branch. */
+function prepare(): string {
   const base = worktreeSettings(main).baseBranch ?? project?.baseBranch ?? /^ref: refs\/heads\/(\S+)/.exec(git('ls-remote', '--symref', 'origin', 'HEAD'))?.[1] ?? '';
   // The last run left the chat on its pull request; this one is another piece of work.
   const last = readOwn();
@@ -76,9 +80,9 @@ function placeOf(branch: string) {
   return join(folder, branch);
 }
 
+if (!isMain()) assertFree();
 cleanUp();
 const own = isMain() ? '' : prepare();
-const here = process.cwd();
 const branch = own || branchFor({ name: key, branch: `dev-elves/${key.replace(/[^\w-]+/g, '-')}` }, '', new Set(localBranches()));
 const place = own ? placeOf(own) : here;
 let waits = false;

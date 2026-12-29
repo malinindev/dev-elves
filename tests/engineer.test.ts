@@ -90,6 +90,8 @@ describe('the checkout Engineering starts in, left by the stage before', () => {
     };
     git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
     git(root, 'clone', '-q', 'origin.git', 'app');
+    // What is put aside is a commit, and a machine of CI has nobody to make it.
+    for (const [key, value] of [['user.email', 't@t'], ['user.name', 't']]) git(main, 'config', key ?? '', value ?? '');
     mkdirSync(join(main, '.archon'));
     writeFileSync(join(main, '.archon', 'config.yaml'), 'worktree:\n  copyFiles: [.env]\n  postCreate: [cat later.txt > installed]\n');
     writeFileSync(join(main, '.env'), 'A=1');
@@ -99,9 +101,10 @@ describe('the checkout Engineering starts in, left by the stage before', () => {
     git(main, 'worktree', 'add', '-q', '-b', 'bb/chat', dir);
     const newest = commit(main, 'later.txt');
     git(main, 'push', '-q', 'origin', 'main');
-    writeFileSync(join(root, 'archon'), '#!/bin/sh\necho \'{"item":{"key":"ABC-1"},"runs":[]}\'\n', { mode: 0o755 });
+    const startedBy = (kind: string) => writeFileSync(join(root, 'archon'), `#!/bin/sh\necho '${JSON.stringify({ item: { key: 'ABC-1' }, runs: [{ id: 'run-1', cause: { kind } }] })}'\n`, { mode: 0o755 });
+    startedBy('run_ended');
     const start = () => runScript('engineer/scripts/start.ts', { spec: 'null', task: 'x' }, { artifacts, cwd: dir, env: { BASE_BRANCH: 'main', CLAUDE_CONFIG_DIR: root, ARCHON_CLI_COMMAND: JSON.stringify([join(root, 'archon')]) } });
-    return { dir, first, newest, start, commit, git: (...args: string[]) => git(dir, ...args) };
+    return { dir, artifacts, first, newest, start, startedBy, commit, git: (...args: string[]) => git(dir, ...args) };
   }
 
   test('is brought to the newest commit of the base branch, with its dependencies', () => {
@@ -121,13 +124,17 @@ describe('the checkout Engineering starts in, left by the stage before', () => {
     expect(output).toMatchObject({ base: alone.first });
     expect(stderr).toContain('Warning, not an error');
   });
-  test('is refused with the changes a person made in it meanwhile, and they stay', () => {
-    const { dir, git, first, start } = stage();
+  test('is refused with the changes a person made in it meanwhile, and they stay; what postCreate wrote before a start of a person\'s own is put aside', () => {
+    const { dir, artifacts, git, first, newest, start, startedBy } = stage();
     writeFileSync(join(dir, 'base.txt'), 'mine');
     const { status, stderr } = start();
     expect(status).not.toBe(0);
     expect(stderr).toContain('has changes that are not committed, and the run would work over them: base.txt.');
     expect([readFileSync(join(dir, 'base.txt'), 'utf8'), git('rev-parse', 'HEAD')]).toEqual(['mine', first]);
+    startedBy('operator_start');
+    expect(start().output).toMatchObject({ base: newest });
+    expect(git('status', '--porcelain')).toBe('');
+    expect(readFileSync(join(artifacts, 'undone.md'), 'utf8')).toContain('refs/ew/undone/run-1/start/uncommitted');
   });
   test('is the one the stage before worked in, on every edge of the chain', () => {
     const { bindings } = Bun.YAML.parse(readFileSync(join(PACK, '.pack', 'pack.yaml'), 'utf8')) as { bindings: Record<string, { run_ended: { checkout?: string } }> };

@@ -18,6 +18,7 @@ const [area, action] = args;
 if (area === 'project') console.log(JSON.stringify({ projects: state.projects }));
 else if (action === 'status') console.log(JSON.stringify({ runs: state.runs }));
 else if (action === 'cleanup') process.exit(state.cleanup ?? 0);
+else if (action === 'list') console.log(JSON.stringify({ projects: [] }));
 else if (action === 'runs') console.log(JSON.stringify({ runs: [] }));
 else if (action === 'run' || action === 'try') {
   if (state.refuse) { console.error(state.refuse); process.exit(1); }
@@ -73,7 +74,7 @@ describe('a chat with a worktree of its own', () => {
     const { run, calls, started } = start(dir);
     expect(run).toEqual({ runId: 'run-1', status: 'running', checkout: dir, branch: 'bb/one' });
     expect(started).toBe('workflow run --workflow malinindev/dev-elves:engineer --project project-1 --branch bb/one --item ABC-1 --input task=x --no-follow --json');
-    expect(calls.slice(1, 4)).toEqual(['workflow cleanup --retention --yes', 'workflow runs --all --limit 200 --json', 'isolation cleanup --merged --include-closed']);
+    expect(calls.slice(2, 5)).toEqual(['workflow cleanup --retention --yes', 'workflow runs --all --limit 200 --json', 'isolation cleanup --merged']);
     // Archon knows the checkout from now on, and a link left there would stop a later chat with this branch.
     expect(link('bb/one')).toBeUndefined();
   });

@@ -40,8 +40,8 @@ bun <this skill's folder>/scripts/start-run.ts <chat> <workflow> --item <key> \
 ```
 
 Keep the task text complete: the problem, why it matters, the expected outcome and any
-constraint the user stated. Give the command the longest time limit your shell has: it deletes what old runs
-left and installs the project's dependencies first.
+constraint the user stated. Run the command in the background if your shell tool can, with the longest time
+limit it has: it first deletes what old runs left and installs the project's dependencies.
 
 A chat with a git worktree of its own gets the run in it. For a chat in the main checkout Archon makes a
 worktree, which stays until the pull request is merged or closed. The JSON has the `runId` and the run's
