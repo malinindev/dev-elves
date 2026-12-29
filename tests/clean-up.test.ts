@@ -145,7 +145,7 @@ test('Archon is not asked to delete when nothing is over: it looks at every chec
 test('a checkout that cannot be looked at stops nothing for the others', () => {
   const { left, locked, said } = clean({ 'repository-gone': { broken: 'git' }, over: { prs: { 'a/1': ['MERGED'] } }, 'bad-note': { prs: { 'a/2': ['MERGED'] }, broken: 'note' }, needed: { runs: [{}] } });
   expect([left, locked]).toEqual([['repository-gone', 'bad-note', 'needed'], ['bad-note', 'needed']]);
-  expect(said.split('\n').filter(line => line.startsWith('Warning, not an error: looking at '))).toEqual([expect.stringMatching(/repository-gone failed.*not a git repository/), expect.stringContaining('bad-note failed')]);
+  expect(said.split('\n').filter(line => line.startsWith('Warning, not an error: looking at '))).toEqual([expect.stringContaining('repository-gone failed: Error: git rev-parse'), expect.stringContaining('bad-note failed')]);
 });
 
 test('the lock a start put on a checkout comes off when its work is over; one of the user\'s stays', () => {
