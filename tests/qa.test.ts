@@ -270,6 +270,8 @@ describe('blind QA lanes', () => {
     // Each has a browser of its own for each user, which signs in with secrets Archon fills in, and the pack's tools.
     const servers = browser(1);
     expect(Object.keys(servers)).toEqual(['playwright', 'second_user', 'qa_tools']);
+    // By name: `process.execPath` is Archon itself in a step, and Bun only here.
+    expect(servers.qa_tools.command).toBe('bun');
     expect([servers.playwright, servers.second_user].map(({ env }) => [env.EW_QA_USER, env.QA_PASSWORD])).toEqual([['ann@example.com', '${QA_PASSWORD}'], ['bob@example.com', '${QA_PASSWORD}']]);
     filmed(dir, 'AE1');
     // The videos lose the time between the tester's actions.

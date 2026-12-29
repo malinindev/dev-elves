@@ -5,7 +5,7 @@ here names the workflow and its inputs. Talk to the user in their language; keep
 
 ## 1. Check the machine and the project
 
-- `archon --version` prints 0.20.x. If `archon` is missing, tell the user to install
+- `archon --version` prints 0.21.x. If `archon` is missing, tell the user to install
   dev-elves with the command from its README, and stop.
 - The current directory is inside the product repository. `<repo>` is the repository's main
   checkout: `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git

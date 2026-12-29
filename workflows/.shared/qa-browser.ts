@@ -134,7 +134,8 @@ export function writeTesterConfig(lane: number, device: string, checks: number, 
     mcpServers: {
       playwright: browser(first, false),
       ...(settings.login.trim() && other && { second_user: browser(other, true) }),
-      qa_tools: { command: process.execPath, args: ['--no-env-file', '--config=/dev/null', tools, QA_DIR(), folder] },
+      // Not process.execPath: a script step runs on the Bun inside Archon, and that path is Archon's.
+      qa_tools: { command: 'bun', args: ['--no-env-file', '--config=/dev/null', tools, QA_DIR(), folder] },
     },
   }));
 }
