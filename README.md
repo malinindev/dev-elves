@@ -797,12 +797,14 @@ bun install && toolchain/validate.sh
 
 `validate.sh` проверяет типы, unit-тесты, `archon validate`, фикстуры, имена навыков и marketplace. Моделей он не вызывает и идёт в CI на каждый PR.
 
-Живой прогон идёт на [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo), маленьком веб-приложении с CI:
+Живой прогон идёт на любом подключённом проекте:
 
 ```bash
 archon workflow try --workflow engineer --source ~/.dev-elves \
-  --project malinindev/engineering-workflows-demo --item DEMO-1 --input task="…"
+  --project <owner>/<repo> --item <ключ> --input task="…"
 ```
+
+`try` не читает настройки проекта из `.archon/packs/`. Без `qa_start_command` не будет проверки в браузере, поэтому нужные настройки передайте флагами `--input имя=значение`.
 
 ### Что где лежит
 

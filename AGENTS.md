@@ -103,11 +103,10 @@ plain words, and put no history of versions, no runs and no times there.
 - A change to a script comes with a test in `tests/`; a change to routing comes with a fixture.
   `tests/flow.test.ts` drives the rules alone, `tests/deliver.test.ts` the real scripts on a real
   repository with stand-ins for GitHub and revmux.
-- A behaviour change is proven by a live run on
-  [engineering-workflows-demo](https://github.com/malinindev/engineering-workflows-demo).
+- A behaviour change is proven by a live run on a real project.
 
 ## Versions
 
 Pinned in `toolchain/versions.env` and `.claude-plugin/marketplace.json`. A minor version of Archon
 changes its commands and what a workflow may do: before raising it, read its page `archon.diy/upgrading/<version>`
-and rerun the demo.
+and make a live run.
