@@ -804,6 +804,8 @@ archon workflow try --workflow engineer --source ~/.dev-elves \
   --project <owner>/<repo> --item <ключ> --input task="…"
 ```
 
+`try` не читает настройки проекта из `.archon/packs/`. Без `qa_start_command` не будет проверки в браузере, поэтому нужные настройки передайте флагами `--input имя=значение`.
+
 ### Что где лежит
 
 ```text
