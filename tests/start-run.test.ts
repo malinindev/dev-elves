@@ -8,7 +8,6 @@ import { scratch, writeJson } from './helpers.ts';
 
 const START = resolve(import.meta.dir, '..', 'skills', '_shared', 'start-run.ts');
 const ARCHON = `#!/usr/bin/env bun
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const state = JSON.parse(readFileSync(process.env.FAKE_ARCHON, 'utf8'));
@@ -29,7 +28,6 @@ else if (action === 'run' || action === 'try') {
   const branch = args[args.indexOf('--branch') + 1];
   const place = join(state.worktrees, branch);
   const made = join(state.worktrees, 'made', branch);
-  if (branch.startsWith('dev-elves/') && !existsSync(place)) execFileSync('git', ['-C', state.projects[0].path, 'worktree', 'add', '-q', '-b', branch, made]);
   writeFileSync(process.env.FAKE_ARCHON + '.run', JSON.stringify({ id: 'run-1', status: state.status ?? 'running', working_path: state.status === 'queued' ? null : existsSync(place) ? realpathSync(place) : made }));
   console.log(JSON.stringify({ runId: 'run-1' }));
 } else console.log(readFileSync(process.env.FAKE_ARCHON + '.run', 'utf8'));
@@ -247,8 +245,7 @@ test('a chat in the main checkout gets a worktree of Archon, on a new branch tha
   const { main, worktrees, git, start } = project('worktree:\n  postCreate: ["touch installed"]\n');
   writeFileSync(join(main, 'README.md'), 'work of the user');
   expect(start(main).run).toMatchObject({ branch: 'dev-elves/ABC-1', checkout: join(worktrees, 'made', 'dev-elves/ABC-1') });
-  // Locked for git from the start, or Archon would take work with no commits yet for merged and delete it.
-  expect(git('worktree', 'list', '--porcelain')).toContain('branch refs/heads/dev-elves/ABC-1\nlocked dev-elves: its work is not over');
+  git('branch', 'dev-elves/ABC-1');
   expect(start(main).run.branch).toBe('dev-elves/ABC-1-2');
   expect([git('branch', '--show-current'), existsSync(join(main, 'installed'))]).toEqual(['main', false]);
 });

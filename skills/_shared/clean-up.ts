@@ -6,12 +6,11 @@
 //
 // Archon judges a checkout by the branch it made for the run. The pack works on the branches of the pull
 // requests, so that one has no commits, and to Archon work that has only begun looks merged. Its server deletes
-// such checkouts too, every few hours. So a checkout is locked for git from the start of its run, and the lock
-// comes off here: once its pull requests are merged or closed, or nothing came of it.
+// such checkouts too, every few hours. So every stage locks its checkout for git (`beginOnOwnBranch`), and the
+// lock comes off here: once its pull requests are merged or closed, or nothing came of it.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { gitDir, lock, readBranches, unlock } from '../../workflows/.shared/checkout.ts';
+import { isArchons, lock, readBranches, unlock } from '../../workflows/.shared/checkout.ts';
 import { commitOf, currentBranch, git, isClean, within } from '../../workflows/.shared/git-stack.ts';
 
 type Run = { workflow_name: string; working_path: string | null; files_retired_at: string | null };
@@ -46,27 +45,29 @@ function isNeeded(own: string, hasFailed: boolean): boolean {
 }
 
 function deleteCheckouts() {
+  // The checkouts first: the run of one that is made meanwhile is then among the live ones.
+  const listed = json<{ projects: Project[] }>('archon', 'isolation', 'list', '--json');
   const live = json<{ runs: Run[] }>('archon', 'workflow', 'status', '--all', '--json');
   const failed = json<{ runs: Run[] }>('archon', 'workflow', 'runs', '--all', '--status', 'failed', '--limit', '1000', '--json');
-  const listed = json<{ projects: Project[] }>('archon', 'isolation', 'list', '--json');
   // Without one of them nobody knows what is needed.
   if (!live || !failed || !listed) return;
   const has = ({ runs }: { runs: Run[] }, path: string) => runs.some(run => run.working_path === path);
   // `archon workflow resume` goes on with a failed run while its files are there. The check of a machine is run anew.
   const resumable = { runs: failed.runs.filter(run => !run.files_retired_at && !run.workflow_name.endsWith('check-machine')) };
+  const others: string[] = [];
   let isAnyOver = false;
   for (const { branchName, workingPath } of listed.projects.flatMap(project => project.environments)) {
     if (!existsSync(workingPath)) continue;
     try {
       process.chdir(workingPath);
-      // Archon's own mark of a checkout it made. It deletes no other, and a chat's is not touched here.
-      if (!existsSync(join(gitDir(), 'archon-creation-id'))) continue;
-      if (has(live, workingPath)) continue;
-      // One that was started without start-run.ts has no lock yet. An error on the way leaves it locked.
+      // A chat's is not touched here.
+      if (!isArchons() || has(live, workingPath)) continue;
+      // An error on the way leaves it locked.
       lock();
-      if (isNeeded(branchName, has(resumable, workingPath))) continue;
-      unlock();
-      isAnyOver ||= isClean();
+      if (!isNeeded(branchName, has(resumable, workingPath))) {
+        unlock();
+        isAnyOver ||= isClean();
+      } else if (!readBranches().own) others.push(workingPath);
     } catch (error) {
       // Such as one whose repository was deleted.
       warn(`looking at ${workingPath}`, error);
@@ -74,6 +75,11 @@ function deleteCheckouts() {
   }
   // Archon asks GitHub about every checkout there is, for seconds each.
   if (isAnyOver) read('archon', 'isolation', 'cleanup', '--merged');
+  // One of another workflow, or of an older version, is Archon's to release once its run is given up.
+  for (const path of others) {
+    process.chdir(path);
+    unlock();
+  }
 }
 
 /** What stays old is no reason to stop the work: nothing here fails a start. */

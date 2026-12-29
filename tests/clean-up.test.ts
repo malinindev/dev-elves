@@ -38,8 +38,8 @@ type Work = {
   ahead?: boolean;
   /** Archon's own branch is checked out, as the last step of a run leaves it. */
   own?: boolean;
-  /** Which branches the run noted; all by default. */
-  noted?: string[];
+  /** The run is of another workflow, or of a version before 0.27: it noted no branch and locked nothing. */
+  other?: boolean;
   runs?: { live?: boolean; retired?: string; workflow?: string }[];
   dirty?: boolean;
   /** A commit on no branch is checked out. */
@@ -61,7 +61,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
   main('push', '-q', 'origin', 'HEAD:main');
   const [pulls, live, failed]: [object[], object[], object[]] = [[], [], []];
   const place = (name: string) => join(root, 'worktrees', name);
-  const environments = Object.entries(work).map(([name, { prs = {}, ahead, own, noted = Object.keys(prs), runs = [], dirty, loose, lock, broken, chat }]) => {
+  const environments = Object.entries(work).map(([name, { prs = {}, ahead, own, other, runs = [], dirty, loose, lock, broken, chat }]) => {
     main('worktree', 'add', '-q', '-b', `run/${name}`, place(name), 'origin/main');
     const git = gitIn(place(name));
     const dir = git('rev-parse', '--absolute-git-dir');
@@ -75,7 +75,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
       }
       if (ahead) git('commit', '-q', '--allow-empty', '-m', 'a fix nobody pushed');
     }
-    if (noted.length) writeJson(join(dir, 'dev-elves.json'), { own: `run/${name}`, made: noted });
+    if (!other) writeJson(join(dir, 'dev-elves.json'), { own: `run/${name}`, made: Object.keys(prs) });
     if (own) git('checkout', '-q', `run/${name}`);
     if (loose) git('checkout', '-q', '--detach'), git('commit', '-q', '--allow-empty', '-m', 'on no branch');
     if (dirty) writeFileSync(join(place(name), 'mine.txt'), 'x');
@@ -102,15 +102,15 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
 
 test('it asks Archon for the files of old runs first, and for the checkouts once it knows what is needed', () => {
   const { calls, said } = clean({ over: { prs: { 'feature/a': ['MERGED'] } } });
-  expect(calls).toEqual(['workflow cleanup --retention --yes', 'workflow status --all --json', 'workflow runs --all --status failed --limit 1000 --json', 'isolation list --json', 'isolation cleanup --merged']);
+  expect(calls).toEqual(['workflow cleanup --retention --yes', 'isolation list --json', 'workflow status --all --json', 'workflow runs --all --status failed --limit 1000 --json', 'isolation cleanup --merged']);
   expect(said).toBe('');
 });
 
 test('a checkout goes once the pull requests of its work are merged or closed, wherever its run left it', () => {
   const { left, on, locked, said } = clean({
     merged: { prs: { 'a/1': ['MERGED'] } }, closed: { prs: { 'a/2': ['CLOSED'] } }, 'closed-on-own': { prs: { 'a/3': ['CLOSED'] }, own: true }, stack: { prs: { 'a/4': ['MERGED'], 'a/5': ['CLOSED'] } },
-    // Before 0.27 no run noted its branches: the one that is checked out counts.
-    'not-noted': { prs: { 'a/6': ['CLOSED'] }, noted: [] },
+    // No branch was noted: the one that is checked out counts.
+    'not-noted': { prs: { 'a/6': ['CLOSED'] }, other: true },
     // It failed after it had published, and a person merged that.
     failed: { prs: { 'a/7': ['MERGED'] }, runs: [{}] },
     open: { prs: { 'b/1': ['OPEN'] } }, 'open-on-own': { prs: { 'b/2': ['OPEN'] }, own: true }, 'opened-again': { prs: { 'b/3': ['CLOSED', 'OPEN'] } }, 'half-a-stack': { prs: { 'b/4': ['MERGED'], 'b/5': ['OPEN'] }, own: true },
@@ -151,6 +151,11 @@ test('a checkout that cannot be looked at stops nothing for the others', () => {
 test('the lock a start put on a checkout comes off when its work is over; one of the user\'s stays', () => {
   const { left, locked, lockedByOthers } = clean({ over: { prs: { 'a/1': ['MERGED'] }, lock: LOCK }, needed: { runs: [{}], lock: LOCK }, theirs: { prs: { 'a/2': ['MERGED'] }, lock: 'mine' } });
   expect([left, locked, lockedByOthers]).toEqual([['needed', 'theirs'], ['needed'], ['theirs']]);
+});
+
+test('a checkout of another workflow is kept from the cleanup alone, and stays Archon\'s to release', () => {
+  const { left, locked } = clean({ over: { prs: { 'a/1': ['MERGED'] } }, failed: { runs: [{ workflow: 'of-somebody-else' }], other: true }, open: { prs: { 'a/2': ['OPEN'] }, other: true } });
+  expect([left, locked]).toEqual([['failed', 'open'], []]);
 });
 
 test('a checkout Archon did not make is a chat\'s: its branch stays checked out', () => {

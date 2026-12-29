@@ -5,11 +5,11 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit, input } from 'archon:script';
-import { noteOwnBranch } from '../../.shared/earlier-run.ts';
+import { beginOnOwnBranch } from '../../.shared/earlier-run.ts';
 import { noteLinked } from '../../.shared/mcp.ts';
 
 const artifacts = process.env.ARTIFACTS_DIR ?? '';
-noteOwnBranch();
+beginOnOwnBranch();
 const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 noteLinked(`${input('task')}\n${input('brief')}`);
 

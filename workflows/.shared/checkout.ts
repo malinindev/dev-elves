@@ -13,7 +13,7 @@ const COMMAND_MS = 300_000;
 
 type Worktree = { baseBranch?: string; path?: string; copyFiles?: string[]; postCreate?: string[]; postCreateTimeout?: number };
 
-export const gitDir = () => git('rev-parse', '--absolute-git-dir');
+const gitDir = () => git('rev-parse', '--absolute-git-dir');
 const commonDir = () => git('rev-parse', '--path-format=absolute', '--git-common-dir');
 /** The repository's main checkout, where a person's settings and local files are. */
 export const mainCheckout = () => dirname(commonDir());
@@ -84,9 +84,11 @@ const branchesFile = () => join(gitDir(), 'dev-elves.json');
 export const readBranches = (): Branches => (existsSync(branchesFile()) ? (JSON.parse(readFileSync(branchesFile(), 'utf8')) as Branches) : { own: '', made: [] });
 export const noteBranches = (own: string, made: string[]) => writeFileSync(branchesFile(), JSON.stringify({ own, made: [...new Set([...readBranches().made, ...made])] } satisfies Branches));
 
+/** Whether Archon made this checkout, by its own mark in it: it deletes no other. */
+export const isArchons = () => existsSync(join(gitDir(), 'archon-creation-id'));
 const LOCK = 'dev-elves: its work is not over';
 const lockFile = () => join(gitDir(), 'locked');
-/** Keeps git, and so Archon, from deleting the checkout, until clean-up.ts finds its work over. */
+/** Keeps git, and so Archon, from deleting the checkout. */
 export function lock() {
   if (!existsSync(lockFile())) git('worktree', 'lock', '--reason', LOCK, '.');
 }

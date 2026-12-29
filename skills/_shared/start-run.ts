@@ -6,14 +6,13 @@
 // A chat with a git worktree of its own gets the run in it, so that its code is where the chat is. Archon
 // takes a checkout that is at the path where it would make one for the branch: a link stands there until
 // the run has the checkout. It never deletes one it did not make. For a chat in the main checkout Archon
-// makes a worktree, on a branch named here: one it names itself it deletes as soon as the run ends. It is locked
-// until its work is over (clean-up.ts).
+// makes a worktree, on a branch named here: one it names itself it deletes as soon as the run ends.
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { branchFor, localBranches } from '../../workflows/.shared/branches.ts';
-import { catchUp, isMain, lock, mainCheckout, readBranches, setUp, uncommitted, worktreeSettings } from '../../workflows/.shared/checkout.ts';
+import { catchUp, isMain, mainCheckout, readBranches, setUp, uncommitted, worktreeSettings } from '../../workflows/.shared/checkout.ts';
 import { commitOf, currentBranch, git, midOperation } from '../../workflows/.shared/git-stack.ts';
 import { paced } from '../../workflows/.shared/pace.ts';
 import { cleanUp } from './clean-up.ts';
@@ -108,14 +107,6 @@ let trouble = '';
 for (const until = Date.now() + paced('EW_WAIT_MS', 90_000); !run.working_path && !ENDED.includes(run.status) && Date.now() < until; Bun.sleepSync(500)) {
   try {
     run = json<Run>('workflow', 'get', runId);
-  } catch (error) {
-    trouble = String(error);
-  }
-}
-if (run.working_path && !own) {
-  try {
-    process.chdir(run.working_path);
-    lock();
   } catch (error) {
     trouble = String(error);
   }

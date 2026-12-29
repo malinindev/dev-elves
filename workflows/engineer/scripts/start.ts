@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path';
 import { emit, input, item, refuse, runId } from 'archon:script';
 import { catchUp, mainCheckout, setUp, uncommitted } from '../../.shared/checkout.ts';
-import { earlierRun, isTooOld, noteOwnBranch, TOO_OLD } from '../../.shared/earlier-run.ts';
+import { earlierRun, isTooOld, beginOnOwnBranch, TOO_OLD } from '../../.shared/earlier-run.ts';
 import { clearAway } from '../../.shared/git-stack.ts';
 import { layOutTask } from '../../.shared/lite.ts';
 import { noteLinked } from '../../.shared/mcp.ts';
@@ -48,7 +48,7 @@ if (from && isTooOld(from)) refuse(`Run ${basename(from)} ${TOO_OLD}`);
 else if (left.length && isNextStage && !isSetUpAgain) refuse(`${process.cwd()} has changes that are not committed, and the run would work over them: ${left.slice(0, 20).join(', ')}. Commit, stash or delete them, then set the run going again with \`archon workflow resume --run ${runId()}\`.`);
 else {
   if (left.length) clearAway(`${runId()}/start`, artifacts, 'when the run began');
-  noteOwnBranch();
+  beginOnOwnBranch();
   if (!from) {
     writeFileSync(setupDue, '');
     if (catchUp(process.env.BASE_BRANCH ?? '') || isSetUpAgain) setUp(main);

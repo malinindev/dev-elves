@@ -56,11 +56,20 @@ test('what is staged is put aside too when the file was changed again since, or 
   expect(readFileSync(join(artifacts, 'undone.md'), 'utf8').match(/refs\/ew\/undone\/[^\s,]+/g)).toHaveLength(1);
 });
 
-test('every stage notes the branch it begins on', () => {
-  for (const script of ['discovery/scripts/start.ts', 'specify/scripts/start.ts']) {
-    const { dir, artifacts } = checkout();
-    expect(runScript(script, { task: 'x', brief: '', previous: '' }, { artifacts, cwd: dir, env: { CLAUDE_CONFIG_DIR: dir } }).status).toBe(0);
-    expect([script, readFileSync(join(artifacts, 'own-branch'), 'utf8')]).toEqual([script, 'bb/chat\n']);
+test('every stage notes the branch it begins on, and locks the checkout when Archon made it: Archon would take it for merged', () => {
+  for (const script of ['discovery/scripts/start.ts', 'specify/scripts/start.ts', 'engineer/scripts/start.ts']) {
+    for (const isArchons of [true, false]) {
+      const { git } = checkout();
+      const dir = join(scratch(), 'worktree');
+      git('worktree', 'add', '-q', '-b', 'dev-elves/ABC-1', dir);
+      const [artifacts, own] = [join(scratch(), 'artifacts'), git('-C', dir, 'rev-parse', '--absolute-git-dir')];
+      if (isArchons) writeFileSync(join(own, 'archon-creation-id'), 'x');
+      writeFileSync(join(artifacts, 'archon'), '#!/bin/sh\necho \'{"item":{"key":"ABC-1"},"runs":[]}\'\n', { mode: 0o755 });
+      const { status, stderr } = runScript(script, { task: 'x', brief: '', previous: '', spec: 'null' }, { artifacts, cwd: dir, env: { CLAUDE_CONFIG_DIR: artifacts, ARCHON_CLI_COMMAND: JSON.stringify([join(artifacts, 'archon')]) } });
+      expect([script, status, status && stderr]).toEqual([script, 0, 0]);
+      expect([script, readFileSync(join(artifacts, 'own-branch'), 'utf8'), JSON.parse(readFileSync(join(own, 'dev-elves.json'), 'utf8'))]).toEqual([script, 'dev-elves/ABC-1\n', { own: 'dev-elves/ABC-1', made: [] }]);
+      expect([script, git('worktree', 'list', '--porcelain').includes('\nlocked dev-elves: its work is not over')]).toEqual([script, isArchons]);
+    }
   }
 });
 
