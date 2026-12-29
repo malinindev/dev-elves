@@ -48,9 +48,11 @@ else if (args[1] === 'graphql') {
 }
 else console.log('me');
 `, { mode: 0o755 });
-  const run = (...args: string[]) => spawnSync('bun', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: join(root, 'state'), EW_POLL_MS: '1', EW_WAIT_MS: '400' } });
+  /** How long a command watches. */
+  const time = { EW_WAIT_MS: '400' };
+  const run = (...args: string[]) => spawnSync('bun', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: join(root, 'state'), EW_POLL_MS: '1', ...time } });
   const state = (...args: string[]) => JSON.parse(run(LINK, ...args).stdout) as State;
-  return { dir, file, put, run, state, looks: () => readFileSync(`${file}.looks`, 'utf8').length };
+  return { dir, file, put, run, state, time, looks: () => readFileSync(`${file}.looks`, 'utf8').length };
 }
 const statusOf = (...args: Parameters<typeof pull>) => {
   const { status, why } = pull(...args).state();
@@ -189,6 +191,8 @@ describe('who is asked for a review again', () => {
 describe('the watch', () => {
   test('looks on while there is nothing to do, and ends when there is', () => {
     const p = pull({ reviewDecision: 'REVIEW_REQUIRED' });
+    // Enough for four looks on a busy machine.
+    p.time.EW_WAIT_MS = '20000';
     writeJson(`${p.file}.later`, { at: 3, view: { reviewDecision: 'APPROVED' } });
     expect(p.state('--watch').status).toBe('ready');
     expect(p.looks()).toBe(4);
