@@ -82,6 +82,11 @@ describe('the run it goes on from', () => {
   test('is not one of before 0.13.0, which goes on by itself on its version', () => {
     expect(runsOf({ a: { status: 'running', files: ['doc.md', 'build/state.json'] } })('a')).toMatchObject({ adopted: undefined, status: 'running', said: expect.stringContaining('before 0.13.0') });
   });
+  test('is none once one of them has published: its checkout is still there, the chat\'s', () => {
+    const go = runsOf({ a: { status: 'completed', more: { completed_outcome: 'pr-ready' } }, b: { from: 'a', files: [] } });
+    for (const id of ['a', 'b']) expect(go(id)).toMatchObject({ adopted: undefined, said: expect.stringContaining('Run a has published its pull requests') });
+    expect(runsOf({ a: { status: 'completed', more: { completed_outcome: 'not-published' } } })('a').adopted).toBe('a');
+  });
   test('is not one whose checkout is gone, nor one of another stage, and nothing of them is stopped', () => {
     expect(runsOf({ a: { status: 'running', more: { leave_behind: { worktreeLive: false } } } })('a')).toMatchObject({ status: 'running', said: expect.stringContaining('checkout of run a is gone') });
     expect(runsOf({ a: { status: 'running', more: { workflow_name: 'specify' } } })('a')).toMatchObject({ status: 'running', said: expect.stringContaining('Only Engineering') });

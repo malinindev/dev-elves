@@ -58,6 +58,8 @@ nodes:
     display: { label: "Start" }
     script: start
     runtime: bun
+    # It installs the dependencies anew when the base branch has moved since the stage before.
+    timeout: 3600000
     output_format:
       type: object
       additionalProperties: false

@@ -1,7 +1,8 @@
 // The stack's branches in the run's checkout: one per pull request, bottom first, each on top of
 // the one below, the lowest on the commit the run started from.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Branch names with the commit each points at. */
 export type Refs = Record<string, string>;
@@ -16,7 +17,7 @@ export function git(...args: string[]): string {
 export const commitOf = (ref: string) => run('rev-parse', '--verify', '--quiet', `${ref}^{commit}`).stdout.trim();
 export const isClean = () => git('status', '--porcelain') === '';
 export const currentBranch = () => run('branch', '--show-current').stdout.trim();
-const within = (lower: string, upper: string) => run('merge-base', '--is-ancestor', lower, upper).status === 0;
+export const within = (lower: string, upper: string) => run('merge-base', '--is-ancestor', lower, upper).status === 0;
 
 export const refsOf = (branches: string[]): Refs => Object.fromEntries(branches.map(b => [b, commitOf(`refs/heads/${b}`)]).filter(([, sha]) => sha));
 
@@ -46,6 +47,16 @@ export function keepUndone(under: string, before: Refs): string[] {
     git('update-ref', `${under}/${name}`, sha);
     return `${under}/${name}`;
   });
+}
+
+/**
+ * Cleans the checkout for the next step. What was not committed, or is on no branch, may be a person's:
+ * it stays under refs named after `name`, and the run's `undone.md` in `artifacts` says so.
+ */
+export function clearAway(name: string, artifacts: string, when: string) {
+  const kept = keepUndone(`refs/ew/undone/${name}`, {});
+  if (kept.length) appendFileSync(join(artifacts, 'undone.md'), `- What was not committed, or on no branch, ${when} is kept in the run's repository: ${kept.join(', ')}\n`);
+  cleanUp();
 }
 
 /** Puts the branches back where `refs` has them, with `branch` checked out. */

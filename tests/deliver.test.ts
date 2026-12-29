@@ -137,6 +137,15 @@ function drive(w: World, author: (picked: Picked) => object | undefined = () => 
 const scenario = (id: string, over: object = {}) => ({ id, criterion: 'R1', main: true, title: `shows ${id}`, devices: ['desktop'], units: ['U1'], ...over });
 
 describe('a run from the plan to its pull requests', () => {
+  test('what lies in the checkout uncommitted before a step of the author is put aside, not lost: the checkout may be a chat\'s', () => {
+    const w = world({ first: ['U1'] });
+    writeFileSync(join(w.dir, 'base.txt'), 'mine');
+    writeFileSync(join(w.dir, 'mine.txt'), 'mine');
+    expect(w.pick().step).toBe('unit U1');
+    expect(w.git('status', '--porcelain')).toBe('');
+    const [, ref = ''] = /(refs\/ew\/undone\/\S+)/.exec(readFileSync(join(w.artifacts, 'undone.md'), 'utf8')) ?? [];
+    expect([w.git('show', `${ref}:base.txt`), w.git('show', `${ref}:mine.txt`)]).toEqual(['mine', 'mine']);
+  });
   test('a stack is built branch on branch, each pull request reviewed before the next, published and confirmed on GitHub', () => {
     const w = world({ totals: ['U1', 'U2'], export: ['U3'] }, { commit_checks: 'lint --changed', final_checks: 'lint --all --since origin/$BASE_BRANCH', advisory_checks: 'rules --since $PR_BASE', task_key: 'PDF-7' });
     const published: string[] = [];

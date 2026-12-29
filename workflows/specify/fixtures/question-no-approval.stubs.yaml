@@ -17,6 +17,7 @@ decision: { decision: auto, text: "" }
 on-spec-approved: { status: skipped }
 finish: { outcome: ready, document: "# Spec", approved: false, summary: "stub" }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: "" }
 fixture:
   expect: completed
   authored: ready

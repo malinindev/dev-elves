@@ -7,7 +7,14 @@
 // when the run finished, waits for an answer or needs attention (the JSON of `archon workflow wait`).
 // A pause on a model's usage limit it sees through itself: Archon goes on after one only where its server
 // or its wake job runs, and the agent's own session may be out of the same limit.
+// When Engineering has ended, its checkout goes onto the branch of the pull request, the top one of a
+// stack (CHECKOUT says where), so the person can ask for a small fix there. The run cannot do it itself:
+// Archon fails one that ends on another branch than its own.
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { writeOwn } from '../../workflows/.shared/checkout.ts';
+import { commitOf, currentBranch, git, isClean } from '../../workflows/.shared/git-stack.ts';
+import type { Journal } from '../../workflows/.shared/journal.ts';
 import { paced } from '../../workflows/.shared/pace.ts';
 
 const [id = '', told = '0'] = process.argv.slice(2);
@@ -19,6 +26,23 @@ const LOOK = paced('EW_POLL_MS', 60_000);
 const TRIES = 5;
 const archon = (...args: string[]) => spawnSync('archon', ['workflow', ...args], { encoding: 'utf8' });
 
+/** Puts the checkout of a completed run on the branch of its pull request; says where it is and on what. */
+function handOver(): string {
+  const journal = archon('artifacts', id, 'journal.json');
+  const { working_path: checkout } = JSON.parse(archon('get', id, '--json').stdout) as { working_path: string | null };
+  if (journal.status !== 0 || !checkout || !existsSync(checkout)) return '';
+  process.chdir(checkout);
+  const branches = (JSON.parse(journal.stdout) as Journal).prs.map(pr => pr.branch).filter(branch => commitOf(`refs/heads/${branch}`));
+  const [own, top] = [currentBranch(), branches.at(-1)];
+  if (!top) return '';
+  if (!branches.includes(own)) {
+    if (!isClean()) return `CHECKOUT ${checkout} is on ${own} with changes that are not committed; the pull request is on ${top}`;
+    git('checkout', '--quiet', top);
+    writeOwn({ own, branches });
+  }
+  return `CHECKOUT ${checkout} is on ${currentBranch()}`;
+}
+
 let seen = Number(told);
 let reset = '';
 let tries = 0;
@@ -29,10 +53,12 @@ for (;;) {
   if (news.length) console.log(['PROGRESS', ...news].join('\n'));
   seen += news.length;
 
-  const { attention } = (waited.status === 0 ? JSON.parse(waited.stdout) : {}) as { attention?: { kind: string; resumeAt?: string } };
+  const { attention } = (waited.status === 0 ? JSON.parse(waited.stdout) : {}) as { attention?: { kind: string; status?: string; resumeAt?: string } };
   if (attention?.kind !== 'usage_limit' || !attention.resumeAt) {
     // 3: the time is up and the run works on.
     if (waited.status === 3 && !news.length) continue;
+    const place = attention?.kind === 'terminal' && attention.status === 'completed' ? handOver() : '';
+    if (place) console.log(place);
     if (waited.status !== 3) console.log((waited.stdout || waited.stderr).trim());
     process.exit(waited.status === 3 ? 0 : (waited.status ?? 1));
   }

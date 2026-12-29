@@ -182,6 +182,7 @@ inputs:
 
 # The chain: each stage is its own run on the same item. `target` is the last stage the chain
 # should reach, so a standalone /elf-specify that had to write a brief first does not go on to code.
+# All stages work in one checkout, the chat's or the one made for the first of them (`ended-run`).
 bindings:
   # Every edge carries the chain's own choices (approvals, stack) from the run that ended, and
   # Engineering and Specification receive exactly the result that started them.
@@ -192,6 +193,7 @@ bindings:
     run_ended:
       workflow: discovery
       outcome: continue
+      checkout: ended-run
     inputs:
       <<: &settings
         approve_brief: { input: approve_brief }
@@ -224,6 +226,7 @@ bindings:
     run_ended:
       workflow: specify
       outcome: continue
+      checkout: ended-run
     inputs:
       <<: *settings
       task: { input: task }
@@ -236,6 +239,7 @@ bindings:
     run_ended:
       workflow: engineer
       outcome: needs-spec
+      checkout: ended-run
     inputs:
       <<: *settings
       task: { input: task }
@@ -249,6 +253,7 @@ bindings:
     run_ended:
       workflow: specify
       outcome: needs-brief
+      checkout: ended-run
     inputs:
       <<: *settings
       task: { input: task }

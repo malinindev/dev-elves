@@ -7,10 +7,10 @@ here names the workflow and its inputs. Talk to the user in their language; keep
 
 - `archon --version` prints 0.21.x. If `archon` is missing, tell the user to install
   dev-elves with the command from its README, and stop.
-- The current directory is inside the product repository. `<repo>` is the repository's main
-  checkout: `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git
-  worktree that is the main checkout, not the worktree: Archon reads the pack's settings from the
-  directory a run starts in, and they live in the main checkout.
+- `<chat>` is the directory this chat was opened in, as it was before any `cd` of yours. It is inside the
+  product repository, in its main checkout or in a git worktree of the chat's own.
+- `<repo>` is the repository's main checkout:
+  `dirname "$(git -C <chat> rev-parse --path-format=absolute --git-common-dir)"`. The pack's settings live there.
 - The repository is set up: `archon project list --json` lists `<repo>` as a `path`; its `id` is the
   `<project>` of the commands below. If not, tell the user
   to run `/elf-setup-repo` (in Codex, `$elf-setup-repo`) first, and stop.
@@ -35,13 +35,25 @@ All runs of one task share an Archon item, so stages pass results to each other.
 ## 3. Start
 
 ```bash
-archon workflow run --workflow malinindev/dev-elves:<workflow> --project <project> --item <key> \
-  --input task="<the task text>" [--input <setting>=<value> ...] --no-follow --json
+bun <this skill's folder>/scripts/start-run.ts <chat> <workflow> --item <key> \
+  --input task="<the task text>" [--input <setting>=<value> ...]
 ```
 
 Keep the task text complete: the problem, why it matters, the expected outcome and any
-constraint the user stated. Take `runId` from the JSON. Tell the user the run started, with the
-item key.
+constraint the user stated. Give the command the longest time limit your shell has: it deletes what old runs
+left and installs the project's dependencies first.
+
+A chat with a git worktree of its own gets the run in it. For a chat in the main checkout Archon makes a
+worktree, which stays until the pull request is merged or closed. The JSON has the `runId` and the run's
+`checkout`; tell the user the run started, with the item key. A warning in the output is no error, but pass on
+the one about commits that go into the pull request without a review.
+
+When it refuses, nothing has started: show the user why. Changes that are not committed are theirs: never
+commit, stash or delete them on your own to get past it.
+
+**Until the run has ended, its checkout is the run's**, also while it waits for an answer, and in
+`/elf-feature` until the last stage has ended: change no file there, commit nothing, switch no branch. A change
+the user made there meanwhile is not lost: the run's file `undone.md` names the git refs it is kept under.
 
 ## 4. Follow until the item stops moving
 
@@ -63,6 +75,8 @@ Keep the current run's ID; it changes when one stage starts the next.
    once, in one line, until when the run waits, and that it goes on by itself. When your shell cuts the command
    off, start it again: it goes on waiting. Only when it ends with `usage_limit` in the JSON did the run not go
    on after the reset: show the user what it printed and stop following.
+   `CHECKOUT <path> is on <branch>`: Engineering has ended, and its checkout is on the branch of the pull request,
+   of the top one in a stack. Small fixes go there (section 6).
 2. **Paused for approval** (`attention.form` is `select` with `approve`, `reject`, `stop`): read
    the document named in the message with `archon workflow artifacts <runId> <file>` (`brief.md`
    or `spec.md`). Show the user the summary from the message and the parts that matter
@@ -123,8 +137,8 @@ Keep the current run's ID; it changes when one stage starts the next.
    - `stopped`: say so. Stop following.
    - `not-published`: the push did not go through, such as a hook that still refuses after the
      author fixed what it named. Show the reason from the result's `summary`, and say the finished
-     code is on the local branches of the run's checkout (`working_path` of
-     `archon workflow get <runId> --json`; the branches are in its `journal.json` artifact). Once
+     code is on the local branches of the run's checkout (`CHECKOUT` says where; the branches are in its
+     `journal.json` artifact). Once
      the cause is gone the user can push those branches, or start the stage again. Stop following.
    - `failed`: there is nothing to publish, such as a plan that could not be written. Show the
      reason from the result's `summary`; after the cause is fixed, start the stage again on the
@@ -177,3 +191,14 @@ Only Engineering runs move this way. A Discovery or Specification run is started
 
 End with the outcome, the pull request links (if any) and the item key, so the user can come back
 to it with `archon workflow runs --item <key>`.
+
+**A small fix the user asks for afterwards** goes into the same pull request, without a run:
+
+1. Work in the checkout `CHECKOUT` named, on its branch; in a stack, on the branch of the pull request the
+   fix belongs to. Never in the main checkout. Take in what came meanwhile: `git pull --ff-only origin <branch>`.
+2. Make the fix, run the tests of what you changed and the linter on those files, commit, and
+   `git push origin <branch>`.
+3. In a stack, move the pull requests above onto it (`git rebase --update-refs` from the top branch) and push them
+   with `--force-with-lease`.
+
+The next run in this chat goes back to the chat's own branch by itself.

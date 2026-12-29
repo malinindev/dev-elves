@@ -7,8 +7,8 @@ argument-hint: "<the idea or feature, or a tracker ID> [no approvals]"
 # /elf-feature
 
 Starts Discovery with the chain's target set to Engineering. Each stage starts the next on the
-same item by itself once it finishes; the user approves the brief and the specification along
-the way, and Engineering runs to the pull requests without waiting for anyone.
+same item by itself once it finishes, in the same checkout; the user approves the brief and the
+specification along the way, and Engineering runs to the pull requests without waiting for anyone.
 
 Follow `references/run-and-follow.md` with:
 

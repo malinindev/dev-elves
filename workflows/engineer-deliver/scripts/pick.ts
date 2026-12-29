@@ -2,9 +2,9 @@
 // the branch of a pull request that starts, gives the author the MCP servers that answer, starts QA's
 // app while the last pull request is reviewed, and writes down the step before it runs. A step the
 // run was cut off in is given again.
-import { emit, input } from 'archon:script';
+import { emit, input, runId } from 'archon:script';
 import { answer, lookFirst, needsLook, nextStep } from '../../.shared/flow.ts';
-import { cleanUp, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
+import { clearAway, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 import { giveServers, goOnWithout } from '../../.shared/mcp.ts';
@@ -19,7 +19,7 @@ const AUTHOR = ['unit', 'review', 'fix-validation', 'publish', 'fix-delivery'];
 /** The checkout an author's step starts from: clean, on its pull request's branch or the top one. */
 function prepare(journal: Journal, step: Step) {
   if (step.before) return;
-  if (midOperation() || !isClean()) cleanUp();
+  if (midOperation() || !isClean()) clearAway(`${runId()}/${journal.number + 1}`, process.env.ARTIFACTS_DIR ?? '', 'before a step of the author');
   const branches = branchesOf(journal);
   if (step.kind === 'unit') {
     const at = step.pr ?? 0;

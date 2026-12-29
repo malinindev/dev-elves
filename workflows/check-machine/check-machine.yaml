@@ -25,3 +25,17 @@ nodes:
       properties:
         ready: { type: boolean }
       required: [ready]
+
+  # Also after a check that failed or ran out of time: Archon keeps a checkout with changes for ever.
+  - id: undo
+    display: { label: "Undo what the checks changed" }
+    depends_on: [check]
+    trigger_rule: all_done
+    script: undo
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        clean: { type: boolean }
+      required: [clean]

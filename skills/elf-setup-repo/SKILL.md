@@ -13,8 +13,8 @@ Two files hold the setup:
 
 - `.archon/packs/malinindev.dev-elves.yaml`, the pack's settings: the checks and how
   blind QA starts the app.
-- `.archon/config.yaml`, Archon's checkout setup: each run works in a fresh checkout of the base
-  branch, without `node_modules` or gitignored files, so `worktree.postCreate` installs the
+- `.archon/config.yaml`, Archon's checkout setup: a run works in a git worktree, the chat's own or a new
+  one, without `node_modules` or gitignored files, so `worktree.postCreate` installs the
   dependencies and `worktree.copyFiles` copies the local files the project needs.
 
 ## 1. Connect
@@ -208,10 +208,12 @@ worktree:
 
 - `postCreate`: the install command the lockfile implies, such as
   `pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable` or
-  `bun install --frozen-lockfile`. `postCreateTimeout` (milliseconds) only for a large install.
+  `bun install --frozen-lockfile`. In a chat's own worktree it runs before every run, so only commands that
+  can run again. `postCreateTimeout` (milliseconds) only for a large install.
   Leave both out when the project has no dependencies to install.
 - `copyFiles`: the gitignored local files the checks or the apps read. List the paths only;
-  never read or print what is in them. A path that is missing on a machine is skipped.
+  never read or print what is in them. A path that is missing on a machine is skipped, and a file that is
+  in the chat's worktree already is not written over.
 
 Leave out what you cannot find. Never invent a script the project does not have.
 
@@ -273,11 +275,16 @@ before it starts, so what is missing here would stop it halfway. After a pull re
 once it is merged. `<project>` is the `id` of `<repo>` in `archon project list --json`:
 
 ```bash
+bun <this skill's folder>/scripts/clean-up.ts
 archon workflow run --workflow malinindev/dev-elves:check-machine --project <project> --item check-machine --no-follow --json
 archon workflow wait <runId> --json --timeout 3600
 ```
 
-It works in a checkout of its own and calls no model but for `required_mcp`. In about 10 minutes it
+The first line deletes what nothing needs any more: files of runs that ended more than 14 days ago, and
+checkouts of finished work.
+
+The check works in a checkout of its own, undoes there what the project's commands changed, and calls no
+model but for `required_mcp`. In about 10 minutes it
 goes through the tools and logins, lint and types on the base branch, and blind QA: the apps start, the test users sign in, a page takes a file and is recorded. When it fails,
 its message lists what to fix (`archon workflow get <runId> --json`): fix what is in the settings,
 tell the user what is theirs (a login, a variable), and run it again.

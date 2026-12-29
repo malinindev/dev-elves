@@ -1,6 +1,6 @@
 // skills/_shared/follow-run.ts against a stand-in for Archon that answers from a list.
 import { expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratch, writeJson } from './helpers.ts';
@@ -12,8 +12,11 @@ const state = JSON.parse(readFileSync(process.env.FAKE_RUN, 'utf8'));
 const action = process.argv[3];
 const save = () => writeFileSync(process.env.FAKE_RUN, JSON.stringify(state));
 if (action === 'artifacts') {
-  if (!state.progress) process.exit(1);
-  process.stdout.write(state.progress);
+  const text = process.argv[5] === 'journal.json' ? state.journal && JSON.stringify(state.journal) : state.progress;
+  if (!text) process.exit(1);
+  process.stdout.write(text);
+} else if (action === 'get') {
+  console.log(JSON.stringify({ working_path: state.checkout ?? null }));
 } else if (action === 'resume') {
   appendFileSync(process.env.FAKE_RUN + '.resumed', Date.now() + '\\n');
   if (state.refuse) { console.error('the run is live already'); process.exit(2); }
@@ -28,7 +31,7 @@ if (action === 'artifacts') {
 const limit = (resumeAt: number) => ({ result: 'attention', attention: { kind: 'usage_limit', runId: 'run-1', nodeId: 'author', resumeAt: new Date(resumeAt).toISOString() } });
 const ENDED = { result: 'attention', attention: { kind: 'terminal', runId: 'run-1', status: 'completed' } };
 
-function follow(state: { waits: unknown[]; progress?: string; refuse?: boolean }, told = '0') {
+function follow(state: { waits: unknown[]; progress?: string; refuse?: boolean; checkout?: string; journal?: object }, told = '0') {
   const root = scratch();
   const file = join(root, 'run.json');
   writeFileSync(join(root, 'archon'), ARCHON, { mode: 0o755 });
@@ -73,4 +76,28 @@ test('new progress ends the wait, what was passed on already does not', () => {
 test('a question of the run is handed over at once', () => {
   const asks = { result: 'attention', attention: { kind: 'attention', ref: 'run-1:a', form: 'select' } };
   expect(follow({ waits: [asks] })).toMatchObject({ said: [JSON.stringify(asks)], status: 0, resumed: [] });
+});
+
+test('the checkout of a run that ended goes onto its pull request, the top one of a stack, once', () => {
+  const dir = scratch();
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'bb/chat');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  for (const branch of ['feature/a', 'feature/b']) git('branch', branch);
+  const run = { checkout: dir, journal: { prs: [{ branch: 'feature/a' }, { branch: 'feature/b' }, { branch: 'never/made' }] } };
+  const own = () => JSON.parse(readFileSync(join(dir, '.git', 'dev-elves.json'), 'utf8'));
+  // A failed run goes on where its checkout stood, and one that only paused is not over.
+  const failed = { result: 'attention', attention: { kind: 'terminal', runId: 'run-1', status: 'failed' } };
+  expect(follow({ ...run, waits: [failed] }).said).toEqual([JSON.stringify(failed)]);
+  expect(git('branch', '--show-current')).toBe('bb/chat');
+  writeFileSync(join(dir, 'mine.txt'), 'x');
+  expect(follow({ ...run, waits: [ENDED] }).said[0]).toBe(`CHECKOUT ${dir} is on bb/chat with changes that are not committed; the pull request is on feature/b`);
+  execFileSync('rm', [join(dir, 'mine.txt')]);
+  for (let time = 0; time < 2; time += 1) {
+    expect(follow({ ...run, waits: [ENDED] }).said).toEqual([`CHECKOUT ${dir} is on feature/b`, JSON.stringify(ENDED)]);
+    expect(own()).toEqual({ own: 'bb/chat', branches: ['feature/a', 'feature/b'] });
+  }
+  // Discovery and Specification have no journal, and a checkout Archon deleted is no place to go to.
+  expect(follow({ checkout: dir, waits: [ENDED] }).said).toEqual([JSON.stringify(ENDED)]);
+  expect(follow({ ...run, checkout: join(dir, 'gone'), waits: [ENDED] }).said).toEqual([JSON.stringify(ENDED)]);
 });

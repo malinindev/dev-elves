@@ -7,6 +7,7 @@ route: { enough: false }
 decision: { decision: auto, text: "" }
 finish: { outcome: needs-brief, document: "", approved: false, summary: "Needs Discovery first" }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: "" }
 fixture:
   expect: completed
   authored: needs-brief

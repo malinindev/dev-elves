@@ -53,6 +53,19 @@ describe('the check of a machine', () => {
     expect(readFileSync(join(check.dir, 'artifacts', 'checks', 'check-1.log'), 'utf8')).toStartWith('1\n2\n');
   });
 
+  test('what the checks changed is taken back, or Archon would keep the checkout', () => {
+    const check = machine();
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: check.dir, encoding: 'utf8' }).trim();
+    writeFileSync(join(check.dir, '.git', 'info', 'exclude'), 'artifacts/\nbin/\nclaude/\n');
+    writeFileSync(join(check.dir, 'app.ts'), 'as it was');
+    git('add', '-A');
+    git('commit', '-qm', 'app');
+    expect(check('echo formatted > app.ts; echo x > new.txt; exit 1').output).toBeNull();
+    expect(git('status', '--porcelain')).not.toBe('');
+    expect(runScript('check-machine/scripts/undo.ts', {}, { artifacts: join(check.dir, 'artifacts'), cwd: check.dir }).output).toEqual({ clean: true });
+    expect([git('status', '--porcelain'), readFileSync(join(check.dir, 'app.ts'), 'utf8')]).toEqual(['', 'as it was']);
+  });
+
   test('start_checks run like the other checks, also a line that named the tasks it was for', () => {
     const check = machine();
     expect(check('', {}, { start_checks: 'true\n/bin/true' }).output).toEqual({ ready: true });

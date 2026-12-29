@@ -11,8 +11,9 @@
 // touching a file of the checkout, and starts the new run with the inputs of the earlier one.
 // It never calls `archon workflow abandon`, which deletes the checkout with all not committed.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { mainCheckout, renewSettings } from '../../workflows/.shared/checkout.ts';
 import { EARLIER_RUNS, HEAD_FILE, isTooOld, TOO_OLD } from '../../workflows/.shared/earlier-run.ts';
 
 type Run = {
@@ -23,6 +24,7 @@ type Run = {
   codebase_id: string;
   output_root: string;
   adopted_from_run_id: string | null;
+  completed_outcome?: string | null;
   leave_behind?: { worktree?: string; worktreeLive?: boolean; branch?: string | null; adopted_by?: string[] };
   metadata?: { continuation?: { mode?: string }; inputs?: Record<string, string>; dispatch?: { supplied_inputs?: string[] } };
 };
@@ -87,9 +89,12 @@ if (!/(^|:)engineer$/.test(asked.workflow_name)) fail(`Run ${id} is of ${asked.w
 const runs = family(asked);
 const other = runs.find(each => each.id !== id && !ended(each));
 if (other) fail(`Run ${other.id} goes on with this work already and is ${other.status}: follow that one, or give its ID here to move it to this version of the pack.`);
+const PUBLISHED = ['pr-ready', 'pr-with-remarks'];
+const published = runs.find(each => PUBLISHED.includes(each.completed_outcome ?? ''));
+if (published) fail(`Run ${published.id} has published its pull requests: go on in those, or start a new run.`);
 // The newest one that has the work has all of it.
 const from = runs.findLast(carries) ?? (runs[0] as Run);
-if (!from.leave_behind?.worktreeLive || !from.leave_behind.worktree) fail(`The checkout of run ${from.id} is gone, as after a run that published its pull requests: go on in those, or start a new run.`);
+if (!from.leave_behind?.worktreeLive || !from.leave_behind.worktree) fail(`The checkout of run ${from.id} is gone: go on in the pull requests it published, or start a new run.`);
 if (isTooOld(artifactsOf(from))) fail(`Run ${from.id} ${TOO_OLD}`);
 if (!ended(asked)) {
   console.error(`Stopping run ${id}, which is ${asked.status}.`);
@@ -108,14 +113,9 @@ if (head !== branch) {
   git('symbolic-ref', 'HEAD', `refs/heads/${branch}`);
 }
 
-const repository = dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
-// Archon reads the settings from the checkout, whose copy is as old as the run. One git tracks is a
-// part of the change's branches and stays; `--input` sets a setting then.
-const settings = join('.archon', 'packs', 'malinindev.dev-elves.yaml');
-if (existsSync(join(repository, settings)) && !git('ls-files', settings)) {
-  mkdirSync(dirname(join(checkout, settings)), { recursive: true });
-  copyFileSync(join(repository, settings), join(checkout, settings));
-}
+process.chdir(checkout);
+const repository = mainCheckout();
+renewSettings(repository);
 // Archon answers with exit 1 for a run on no item.
 const { item } = JSON.parse(spawnSync('archon', ['workflow', 'runs', '--item-of', from.id, '--json'], { cwd: repository, encoding: 'utf8' }).stdout || '{}') as { item?: { key?: string } | null };
 // The last one's: a setting changed for a run that was then refused still counts.
