@@ -47,6 +47,9 @@ plain words, and put no history of versions, no runs and no times there.
   its default in `START` (`workflows/.shared/journal.ts`) and whoever reads a journal of another run
   reads it through `current`, a renamed or moved file is read under
   its old name too, and a file that only one run may use goes on the list take-over leaves behind.
+- Archon pauses a run on a model's usage limit and goes on after the reset only where `archon serve` or its
+  wake job runs. The pack asks for neither: `skills/_shared/follow-run.ts`, with which a skill waits for its run,
+  resumes it, without a call of the model, whose limit may be the same one.
 - Archon fails a run that ends on another branch than the one it gave it: the last step, `leave-checkout`,
   goes back to it, after the hook of the end.
 - Archon fails a step when a server of its `mcp:` file does not connect. So before every step with

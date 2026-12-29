@@ -47,21 +47,22 @@ item key.
 
 Keep the current run's ID; it changes when one stage starts the next.
 
-1. Wait, with `seen` set to the number of progress lines you have passed on (0 at first):
+1. Wait, in the background if your shell tool can, with the longest time limit it has:
 
    ```bash
-   seen=0; while :; do
-     archon workflow wait <runId> --json --timeout 60; code=$?
-     new=$(archon workflow artifacts <runId> progress.md 2>/dev/null | tail -n +$((seen + 1)))
-     [ -z "$new" ] || printf 'PROGRESS\n%s\n' "$new"
-     [ "$code" = 3 ] && [ -z "$new" ] || break
-   done
+   bun <this skill's folder>/scripts/follow-run.ts <runId> <progress lines you have passed on, 0 at first>
    ```
 
    It returns when the run finishes, pauses for an answer or needs attention (the JSON says which), or
    when a part of Engineering's work is over: each line under `PROGRESS` is one (the plan, the code, the
    review, QA, the pull request is open). Pass each on to the user in one short line of your own, in
-   their language, and wait again. Say nothing else meanwhile.
+   their language, and wait again. Say nothing else meanwhile, but for a usage limit.
+
+   `USAGE LIMIT until <time>`: a model's limit ran out and Archon paused the run, with the work kept. The
+   command waits for the reset and sets the run going itself (`RESUMED`); you do nothing. Tell the user
+   once, in one line, until when the run waits, and that it goes on by itself. When your shell cuts the command
+   off, start it again: it goes on waiting. Only when it ends with `usage_limit` in the JSON did the run not go
+   on after the reset: show the user what it printed and stop following.
 2. **Paused for approval** (`attention.form` is `select` with `approve`, `reject`, `stop`): read
    the document named in the message with `archon workflow artifacts <runId> <file>` (`brief.md`
    or `spec.md`). Show the user the summary from the message and the parts that matter
