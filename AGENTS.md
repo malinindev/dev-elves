@@ -103,6 +103,11 @@ plain words, and put no history of versions, no runs and no times there.
   fixtures (`<workflow>/fixtures/*.stubs.yaml`), the CE skill names against the pinned commit,
   the marketplace. It calls no model. The tests of the browser and the apps need `toolchain/setup.sh qa-tools`:
   without it they are left out here, never in CI.
+- A change to the requirements check's prompt (`engineer-deliver/commands/requirements.md`) is measured with
+  `bun evals/run.ts` before and after, and stays only when it finds no fewer bugs with no more false alarms.
+  Codex finds every bug of these small examples; that a prompt misses less shows only on large real tasks
+  nobody had in view when writing it: a text written after a missed bug finds that bug. An example has no dependency and knows no other project; what Codex rightly finds in it beside
+  its bug is fixed in the example.
 - A change to a script comes with a test in `tests/`; a change to routing comes with a fixture.
   `tests/flow.test.ts` drives the rules alone, `tests/deliver.test.ts` the real scripts on a real
   repository with stand-ins for GitHub and revmux.

@@ -1,0 +1,12 @@
+{
+  "not_met": [
+    "R7"
+  ],
+  "also": [
+    "R6",
+    "R9",
+    "R14",
+    "AE1"
+  ],
+  "bug": "Access.moved forgets the roles of the folder and of its direct children only. A folder or document deeper down keeps the role that was worked out in the old place."
+}

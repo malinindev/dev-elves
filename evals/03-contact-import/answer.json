@@ -1,0 +1,8 @@
+{
+  "not_met": [
+    "R9",
+    "R10"
+  ],
+  "also": [],
+  "bug": "The preview looks each row up among the contacts of before the import. A new address that is in the file twice is 2 created in the preview, and 1 created and 1 updated in the import."
+}

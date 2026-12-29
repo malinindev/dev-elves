@@ -1,0 +1,9 @@
+{
+  "not_met": [
+    "R8"
+  ],
+  "also": [
+    "AE1"
+  ],
+  "bug": "keepsAnOwner counts from list(), which has the open invitations too. With somebody only invited as an owner, the last real owner can leave; the invitation may never be accepted."
+}
