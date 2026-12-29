@@ -1,7 +1,7 @@
 // The run an Engineering run goes on from (`--adopt`): where it is, and what its files say of how
 // far it got. Both sides read it: take-over.ts in the new run, and skills/_shared/continue-run.ts,
 // which starts that run and may not stop the earlier one before it knows it can be taken over.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The earlier run's artifacts, or '' in a run that began by itself. */
@@ -15,5 +15,9 @@ export const TOO_OLD = 'is of a version of the pack before 0.13.0, whose progres
 export const EARLIER_RUNS = 'earlier-runs.json';
 /** The branch Archon gave the run, on which it has to end. */
 export const OWN_BRANCH_FILE = 'own-branch';
+export function ownBranch(): string {
+  const file = join(process.env.ARTIFACTS_DIR ?? '', OWN_BRANCH_FILE);
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
+}
 /** Where the checkout stood before it was put on that branch with work not committed: by continue-run.ts, or at the end of a run. */
 export const HEAD_FILE = 'checkout-head';

@@ -137,6 +137,15 @@ function drive(w: World, author: (picked: Picked) => object | undefined = () => 
 const scenario = (id: string, over: object = {}) => ({ id, criterion: 'R1', main: true, title: `shows ${id}`, devices: ['desktop'], units: ['U1'], ...over });
 
 describe('a run from the plan to its pull requests', () => {
+  test('the branches it makes are noted in the checkout from the first step on, beside those of the runs before: a cancelled run leaves the checkout on one', () => {
+    const w = world({ first: ['U1'], second: ['U2'] });
+    const file = join(w.dir, '.git', 'dev-elves.json');
+    writeFileSync(join(w.artifacts, 'own-branch'), 'archon/task\n');
+    writeJson(file, { own: 'archon/task', made: ['feature/of-an-earlier-run'] });
+    w.pick();
+    expect(w.git('branch', '--show-current')).toBe('feature/first');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ own: 'archon/task', made: ['feature/of-an-earlier-run', 'feature/first', 'feature/second'] });
+  });
   test('what lies in the checkout uncommitted before a step of the author is put aside, not lost: the checkout may be a chat\'s', () => {
     const w = world({ first: ['U1'] });
     writeFileSync(join(w.dir, 'base.txt'), 'mine');

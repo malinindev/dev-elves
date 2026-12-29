@@ -85,7 +85,6 @@ test('the checkout of a run that ended goes onto its pull request, the top one o
   git('commit', '-q', '--allow-empty', '-m', 'base');
   for (const branch of ['feature/a', 'feature/b']) git('branch', branch);
   const run = { checkout: dir, journal: { prs: [{ branch: 'feature/a' }, { branch: 'feature/b' }, { branch: 'never/made' }] } };
-  const own = () => JSON.parse(readFileSync(join(dir, '.git', 'dev-elves.json'), 'utf8'));
   // A failed run goes on where its checkout stood, and one that only paused is not over.
   const failed = { result: 'attention', attention: { kind: 'terminal', runId: 'run-1', status: 'failed' } };
   expect(follow({ ...run, waits: [failed] }).said).toEqual([JSON.stringify(failed)]);
@@ -95,7 +94,6 @@ test('the checkout of a run that ended goes onto its pull request, the top one o
   execFileSync('rm', [join(dir, 'mine.txt')]);
   for (let time = 0; time < 2; time += 1) {
     expect(follow({ ...run, waits: [ENDED] }).said).toEqual([`CHECKOUT ${dir} is on feature/b`, JSON.stringify(ENDED)]);
-    expect(own()).toEqual({ own: 'bb/chat', branches: ['feature/a', 'feature/b'] });
   }
   // Discovery and Specification have no journal, and a checkout Archon deleted is no place to go to.
   expect(follow({ checkout: dir, waits: [ENDED] }).said).toEqual([JSON.stringify(ENDED)]);

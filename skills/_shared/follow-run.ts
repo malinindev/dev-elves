@@ -12,7 +12,6 @@
 // Archon fails one that ends on another branch than its own.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { writeOwn } from '../../workflows/.shared/checkout.ts';
 import { commitOf, currentBranch, git, isClean } from '../../workflows/.shared/git-stack.ts';
 import type { Journal } from '../../workflows/.shared/journal.ts';
 import { paced } from '../../workflows/.shared/pace.ts';
@@ -38,7 +37,6 @@ function handOver(): string {
   if (!branches.includes(own)) {
     if (!isClean()) return `CHECKOUT ${checkout} is on ${own} with changes that are not committed; the pull request is on ${top}`;
     git('checkout', '--quiet', top);
-    writeOwn({ own, branches });
   }
   return `CHECKOUT ${checkout} is on ${currentBranch()}`;
 }

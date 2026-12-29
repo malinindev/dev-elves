@@ -3,6 +3,8 @@
 // app while the last pull request is reviewed, and writes down the step before it runs. A step the
 // run was cut off in is given again.
 import { emit, input, runId } from 'archon:script';
+import { noteBranches } from '../../.shared/checkout.ts';
+import { ownBranch } from '../../.shared/earlier-run.ts';
 import { answer, lookFirst, needsLook, nextStep } from '../../.shared/flow.ts';
 import { clearAway, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
 import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
@@ -27,6 +29,8 @@ function prepare(journal: Journal, step: Step) {
     if (!commitOf(`refs/heads/${branch}`)) git('branch', branch, at ? `refs/heads/${branches[at - 1]}` : journal.base);
   }
   step.before = refsOf(branches);
+  // Written before the checkout leaves its own branch: a run that is cancelled leaves it where it stands.
+  noteBranches(ownBranch(), branches);
   const top = Object.keys(step.before).at(-1) ?? '';
   if (top && currentBranch() !== top) git('checkout', '--quiet', top);
 }

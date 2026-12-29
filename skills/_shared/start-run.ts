@@ -12,7 +12,7 @@ import { lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'nod
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { branchFor, localBranches } from '../../workflows/.shared/branches.ts';
-import { catchUp, isMain, mainCheckout, readOwn, setUp, uncommitted, worktreeSettings } from '../../workflows/.shared/checkout.ts';
+import { catchUp, isMain, mainCheckout, readBranches, setUp, uncommitted, worktreeSettings } from '../../workflows/.shared/checkout.ts';
 import { commitOf, currentBranch, git, midOperation } from '../../workflows/.shared/git-stack.ts';
 import { paced } from '../../workflows/.shared/pace.ts';
 import { cleanUp } from './clean-up.ts';
@@ -58,11 +58,11 @@ function assertFree() {
 /** Gets a chat's checkout ready for a run and returns its branch. */
 function prepare(): string {
   const base = worktreeSettings(main).baseBranch ?? project?.baseBranch ?? /^ref: refs\/heads\/(\S+)/.exec(git('ls-remote', '--symref', 'origin', 'HEAD'))?.[1] ?? '';
-  // The last run left the chat on its pull request; this one is another piece of work.
-  const last = readOwn();
-  if (last?.branches.includes(currentBranch())) {
-    if (commitOf(`refs/heads/${last.own}`)) git('checkout', '--quiet', last.own);
-    else git('checkout', '--quiet', '--no-track', '-b', last.own, `origin/${base}`);
+  // The last run left the chat on a branch of its own work; this one is another piece of work.
+  const { own, made } = readBranches();
+  if (own && made.includes(currentBranch())) {
+    if (commitOf(`refs/heads/${own}`)) git('checkout', '--quiet', own);
+    else git('checkout', '--quiet', '--no-track', '-b', own, `origin/${base}`);
   }
   const name = basename(git('rev-parse', '--absolute-git-dir'));
   if (!currentBranch()) git('checkout', '--quiet', '-b', branchFor({ name, branch: `dev-elves/${name}` }, '', new Set(localBranches())));

@@ -49,7 +49,8 @@ worktree, which stays until the pull request is merged or closed. The JSON has t
 the one about commits that go into the pull request without a review.
 
 When it refuses, nothing has started: show the user why. Changes that are not committed are theirs: never
-commit, stash or delete them on your own to get past it.
+commit, stash or delete them on your own to get past it. After a run that was stopped they may be its
+unfinished work: say so.
 
 **Until the run has ended, its checkout is the run's**, also while it waits for an answer, and in
 `/elf-feature` until the last stage has ended: change no file there, commit nothing, switch no branch. A change

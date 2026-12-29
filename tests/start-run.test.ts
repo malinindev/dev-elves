@@ -144,11 +144,11 @@ describe('a chat with a worktree of its own', () => {
     expect(ahead.git('rev-parse', 'HEAD')).toBe(mine);
   });
 
-  test('goes back to its own branch from the pull request the last run left it on, and only from there', () => {
+  test('goes back to its own branch from one a run made, and only from there', () => {
     const { push, chat, start } = project();
     const { dir, git } = chat('one');
     const note = join(git('rev-parse', '--absolute-git-dir'), 'dev-elves.json');
-    writeJson(note, { own: 'bb/one', branches: ['feature/a', 'feature/b'] });
+    writeJson(note, { own: 'bb/one', made: ['feature/a', 'feature/b'] });
     git('checkout', '-q', '-b', 'feature/a');
     writeFileSync(join(dir, 'fix.txt'), 'a small fix');
     git('add', '-A');

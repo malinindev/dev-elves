@@ -73,8 +73,8 @@ export function setUp(main: string) {
   }
 }
 
-/** The branch a chat's checkout is on for itself, and those of the pull requests its last run left it on. */
-type Own = { own: string; branches: string[] };
-const ownFile = () => join(gitDir(), 'dev-elves.json');
-export const readOwn = (): Own | null => (existsSync(ownFile()) ? (JSON.parse(readFileSync(ownFile(), 'utf8')) as Own) : null);
-export const writeOwn = (own: Own) => writeFileSync(ownFile(), JSON.stringify(own));
+/** The checkout's own branch, and those its runs made: from one of these the next start goes back, however the run ended. */
+type Branches = { own: string; made: string[] };
+const branchesFile = () => join(gitDir(), 'dev-elves.json');
+export const readBranches = (): Branches => (existsSync(branchesFile()) ? (JSON.parse(readFileSync(branchesFile(), 'utf8')) as Branches) : { own: '', made: [] });
+export const noteBranches = (own: string, made: string[]) => writeFileSync(branchesFile(), JSON.stringify({ own, made: [...new Set([...readBranches().made, ...made])] } satisfies Branches));
