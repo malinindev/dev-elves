@@ -19,7 +19,7 @@ Two files hold the setup:
 
 ## 1. Connect
 
-- `archon --version` prints 0.20.x. If `archon` is missing, tell the user to install
+- `archon --version` prints 0.21.x. If `archon` is missing, tell the user to install
   dev-elves with the command from its README, and stop.
 - `<repo>` is the repository's main checkout:
   `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. From a git worktree that

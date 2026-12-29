@@ -1,6 +1,6 @@
 # Working on dev-elves
 
-An Archon 0.20 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
+An Archon 0.21 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
 to a reviewed pull request, and two skills for a pull request that is open already. The README (Russian) is the pack's only documentation, one
 file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
 stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in

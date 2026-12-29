@@ -843,7 +843,7 @@ toolchain/                       версии, установка, validate.sh
 
 | Компонент | Версия | Где закреплена |
 | --- | --- | --- |
-| Archon | 0.20.2 | `toolchain/versions.env`, `compatibility` в `workflows/archon-plugin.json` |
+| Archon | 0.21.0 | `toolchain/versions.env`, `compatibility` в `workflows/archon-plugin.json` |
 | Compound Engineering | 3.41.0 | `.claude-plugin/marketplace.json` |
 | revmux | 0.6.0 | `toolchain/versions.env`, скилл в `.claude-plugin/marketplace.json` |
 | Playwright MCP | 0.0.87 | `toolchain/versions.env` |

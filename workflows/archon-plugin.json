@@ -5,7 +5,7 @@
   "owner": "malinindev",
   "description": "Task to reviewed pull request: discovery, specification and engineering workflows on Compound Engineering, revmux and Playwright MCP",
   "compatibility": {
-    "archon": ">=0.20.0 <0.21.0"
+    "archon": ">=0.21.0 <0.22.0"
   },
   "entrypoints": {
     "discovery": "discovery/discovery.yaml",

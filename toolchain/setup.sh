@@ -75,7 +75,7 @@ install_archon() {
 
 install_bun() {
   if have bun; then say "Bun $(bun --version) is installed"; return; fi
-  say "Installing Bun $BUN_VERSION (Archon script steps run on it)"
+  say "Installing Bun $BUN_VERSION (the skills' scripts and QA's tools run on it)"
   npm install --global --prefix "$(dirname "$BIN_DIR")" "bun@$BUN_VERSION" >/dev/null
 }
 
