@@ -41,8 +41,14 @@ export function keepUndone(under: string, before: Refs): string[] {
   // Commits made on no branch are on none of the above.
   const head = commitOf('HEAD');
   if (!currentBranch() && !Object.keys(before).some(branch => within(head, `refs/heads/${branch}`))) kept.push(['head', head]);
+  // What is staged, for a file that was changed again since is in no other place. No tree can be made of a conflict.
+  const staged = run('write-tree').stdout.trim();
   // `stash create` makes the commit and changes neither the checkout nor the stash; it cannot during a conflict.
-  if (!isClean() && run('add', '--all').status === 0) kept.push(['uncommitted', run('stash', 'create').stdout.trim()]);
+  if (!isClean() && run('add', '--all').status === 0) {
+    kept.push(['uncommitted', run('stash', 'create').stdout.trim()]);
+    const isElsewhere = [git('write-tree'), git('rev-parse', 'HEAD^{tree}')].includes(staged);
+    if (staged && !isElsewhere) kept.push(['staged', git('commit-tree', staged, '-p', 'HEAD', '-m', 'What was staged')]);
+  }
   return kept.filter(([, sha]) => sha).map(([name, sha]) => {
     git('update-ref', `${under}/${name}`, sha);
     return `${under}/${name}`;

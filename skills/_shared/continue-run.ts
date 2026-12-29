@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mainCheckout, readBranches, renewSettings } from '../../workflows/.shared/checkout.ts';
+import { mainCheckout, renewSettings } from '../../workflows/.shared/checkout.ts';
 import { EARLIER_RUNS, HEAD_FILE, isTooOld, TOO_OLD } from '../../workflows/.shared/earlier-run.ts';
 import { branchesOf, type Journal } from '../../workflows/.shared/journal.ts';
 
@@ -114,9 +114,9 @@ const git = (...args: string[]) => run('git', args);
 const [head, isClean] = [git('branch', '--show-current'), git('status', '--porcelain') === ''];
 const journal = join(artifactsOf(from), 'journal.json');
 const branches = [branch, ...(existsSync(journal) ? branchesOf(JSON.parse(readFileSync(journal, 'utf8')) as Journal) : [])];
-/** Another run in the same chat left the checkout on a branch of its work. */
-const isElsewhere = readBranches().made.includes(head) && !branches.includes(head);
-if (isElsewhere && !isClean) fail(`${checkout} is on ${head}, which is a branch of another run, and has changes that are not committed. Commit, stash or delete them, then try again.`);
+/** A branch of another run in the same chat, or of the user. */
+const isElsewhere = head !== '' && !branches.includes(head);
+if (isElsewhere && !isClean) fail(`${checkout} is on ${head}, which is not a branch of run ${from.id}, and has changes that are not committed. Commit, stash or delete them, then try again.`);
 if (isClean && (head === branch || isElsewhere)) {
   // Nothing here is this run's: take-over.ts goes to its branches itself, and a note of where it once stood is wrong.
   rmSync(join(artifactsOf(from), HEAD_FILE), { force: true });

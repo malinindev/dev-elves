@@ -37,6 +37,25 @@ test('the checkout goes back to the branch of the run, and what a tool left in i
   expect([git('show', `${ref}:app.ts`), git('show', `${ref}:new.txt`)]).toEqual(['rewritten by the dev server', 'x']);
 });
 
+test('what is staged is put aside too when the file was changed again since, or put back', () => {
+  for (const now of ['third version', 'as it was']) {
+    const { dir, git, artifacts } = checkout();
+    writeFileSync(join(dir, 'app.ts'), 'second version');
+    git('add', 'app.ts');
+    writeFileSync(join(dir, 'app.ts'), now);
+    runScript('.shared/scripts/leave-checkout.ts', {}, { artifacts, cwd: dir });
+    expect(git('status', '--porcelain')).toBe('');
+    const refs = readFileSync(join(artifacts, 'undone.md'), 'utf8').match(/refs\/ew\/undone\/[^\s,]+/g) ?? [];
+    expect(refs.map(ref => git('show', `${ref}:app.ts`))).toEqual(now === 'as it was' ? ['second version'] : ['third version', 'second version']);
+  }
+  // Staged as it is in the file: one copy is enough.
+  const { dir, git, artifacts } = checkout();
+  writeFileSync(join(dir, 'app.ts'), 'second version');
+  git('add', 'app.ts');
+  runScript('.shared/scripts/leave-checkout.ts', {}, { artifacts, cwd: dir });
+  expect(readFileSync(join(artifacts, 'undone.md'), 'utf8').match(/refs\/ew\/undone\/[^\s,]+/g)).toHaveLength(1);
+});
+
 test('every stage notes the branch it begins on', () => {
   for (const script of ['discovery/scripts/start.ts', 'specify/scripts/start.ts']) {
     const { dir, artifacts } = checkout();

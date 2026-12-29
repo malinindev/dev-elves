@@ -7,6 +7,10 @@ description: |
 
 provider: claude
 
+# It undoes everything in its checkout at the end, so it never runs in a person's.
+worktree:
+  enabled: true
+
 display:
   label: Check the machine
   short: Ready to run?

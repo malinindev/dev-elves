@@ -45,6 +45,8 @@ type Work = {
   /** A commit on no branch is checked out. */
   loose?: boolean;
   lock?: string;
+  /** Its repository was deleted, or the note of its branches cannot be read. */
+  broken?: 'git' | 'note';
   /** The checkout is a chat's, not Archon's. */
   chat?: boolean;
 };
@@ -59,7 +61,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
   main('push', '-q', 'origin', 'HEAD:main');
   const [pulls, live, failed]: [object[], object[], object[]] = [[], [], []];
   const place = (name: string) => join(root, 'worktrees', name);
-  const environments = Object.entries(work).map(([name, { prs = {}, ahead, own, noted = Object.keys(prs), runs = [], dirty, loose, lock, chat }]) => {
+  const environments = Object.entries(work).map(([name, { prs = {}, ahead, own, noted = Object.keys(prs), runs = [], dirty, loose, lock, broken, chat }]) => {
     main('worktree', 'add', '-q', '-b', `run/${name}`, place(name), 'origin/main');
     const git = gitIn(place(name));
     const dir = git('rev-parse', '--absolute-git-dir');
@@ -78,6 +80,8 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
     if (loose) git('checkout', '-q', '--detach'), git('commit', '-q', '--allow-empty', '-m', 'on no branch');
     if (dirty) writeFileSync(join(place(name), 'mine.txt'), 'x');
     if (lock) git('worktree', 'lock', '--reason', lock, '.');
+    if (broken === 'note') writeFileSync(join(dir, 'dev-elves.json'), '{');
+    if (broken === 'git') writeFileSync(join(place(name), '.git'), 'gitdir: /gone/for/ever');
     for (const { live: isLive, retired = null, workflow = 'engineer' } of runs) (isLive ? live : failed).push({ workflow_name: `malinindev/dev-elves:${workflow}`, working_path: place(name), files_retired_at: retired });
     return { branchName: `run/${name}`, workingPath: place(name) };
   });
@@ -93,7 +97,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
     said: done.stderr,
     calls: existsSync(join(root, 'calls')) ? readFileSync(join(root, 'calls'), 'utf8').trim().split('\n') : [],
     left,
-    on: Object.fromEntries(left.map(name => [name, gitIn(place(name))('branch', '--show-current')])),
+    on: Object.fromEntries(left.filter(name => work[name]?.broken !== 'git').map(name => [name, gitIn(place(name))('branch', '--show-current')])),
     locks: main('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('locked')),
     turn: existsSync(turn),
   };
@@ -133,6 +137,17 @@ test('the checkout of a failed run stays while the run can be resumed, and one w
   });
   expect(left).toEqual(['failed', 'and-again', 'live']);
   expect([on.live, locks]).toEqual(['a/1', []]);
+});
+
+test('Archon is not asked to delete when nothing is over: it looks at every checkout for seconds', () => {
+  const { calls, left } = clean({ open: { prs: { 'a/1': ['OPEN'] } }, failed: { runs: [{}] }, dirty: { prs: { 'a/2': ['MERGED'] }, dirty: true }, chat: { prs: { 'a/3': ['MERGED'] }, chat: true } });
+  expect([calls.includes('isolation cleanup --merged'), left]).toEqual([false, ['open', 'failed', 'dirty', 'chat']]);
+});
+
+test('a checkout that cannot be looked at stops nothing for the others', () => {
+  const { left, locks, said } = clean({ 'repository-gone': { broken: 'git' }, over: { prs: { 'a/1': ['MERGED'] } }, 'bad-note': { prs: { 'a/2': ['MERGED'] }, broken: 'note' }, needed: { runs: [{}] } });
+  expect([left, locks]).toEqual([['repository-gone', 'bad-note', 'needed'], []]);
+  expect(said.split('\n').filter(line => line.startsWith('Warning, not an error: looking at '))).toEqual([expect.stringMatching(/repository-gone failed.*not a git repository/), expect.stringContaining('bad-note failed')]);
 });
 
 test('a lock a cut-off cleanup left goes, one of the user\'s stays', () => {

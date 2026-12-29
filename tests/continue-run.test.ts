@@ -98,7 +98,7 @@ test('a run that waits for an answer, is paused, or lost its process is set goin
 }, 20_000);
 
 describe('a chat\'s checkout that a later run used', () => {
-  /** Run `a` made feature/a; since then the chat's checkout went onto the branch of another run. */
+  /** Run `a` made feature/a; since then the chat's checkout went onto the branch of another run, or of the user. */
   function reused(more: { journal?: boolean } = {}) {
     let dir = '';
     const go = runsOf({ a: {}, b: { status: 'completed' } }, checkout => (dir = checkout));
@@ -110,7 +110,6 @@ describe('a chat\'s checkout that a later run used', () => {
     git('add', '-A');
     git('commit', '-qm', 'b');
     git('branch', 'feature/a', 'archon/task');
-    writeJson(join(dir, '.git', 'dev-elves.json'), { own: 'archon/task', made: ['feature/a', 'feature/b'] });
     return { go, dir, git, artifacts, note: join(artifacts, 'checkout-head') };
   }
 
@@ -125,7 +124,7 @@ describe('a chat\'s checkout that a later run used', () => {
   test('stays as it is while something in it is not committed, or a run works there', () => {
     const { go, git, dir } = reused();
     writeFileSync(join(dir, 'mine.txt'), 'x');
-    expect(go('a')).toMatchObject({ adopted: undefined, said: expect.stringContaining('is on feature/b, which is a branch of another run, and has changes that are not committed') });
+    expect(go('a')).toMatchObject({ adopted: undefined, said: expect.stringContaining('is on feature/b, which is not a branch of run a, and has changes that are not committed') });
     expect(git('branch', '--show-current')).toBe('feature/b');
     for (const status of ['running', 'paused']) expect(runsOf({ a: {}, b: { status } })('a')).toMatchObject({ adopted: undefined, said: expect.stringContaining(`Run b has the checkout of run a now and is ${status}`) });
   });

@@ -85,6 +85,8 @@ function placeOf(branch: string) {
 
 if (!isMain()) assertFree();
 cleanUp();
+// Again, for that may have taken minutes.
+if (!isMain()) assertFree();
 const own = isMain() ? '' : prepare();
 const branch = own || branchFor({ name: key, branch: `dev-elves/${key.replace(/[^\w-]+/g, '-')}` }, '', new Set(localBranches()));
 const place = own ? placeOf(own) : here;

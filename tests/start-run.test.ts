@@ -17,7 +17,10 @@ appendFileSync(process.env.FAKE_ARCHON + '.log', args.join(' ') + '\\n');
 const [area, action] = args;
 if (area === 'project') console.log(JSON.stringify({ projects: state.projects }));
 else if (action === 'status') console.log(JSON.stringify({ runs: state.runs }));
-else if (action === 'cleanup') process.exit(state.cleanup ?? 0);
+else if (action === 'cleanup') {
+  if (state.meanwhile) writeFileSync(state.meanwhile, 'x');
+  process.exit(state.cleanup ?? 0);
+}
 else if (action === 'get' && state.blind) { console.error('the database is locked'); process.exit(1); }
 else if (action === 'list') console.log(JSON.stringify({ projects: [] }));
 else if (action === 'runs') console.log(JSON.stringify({ runs: [] }));
@@ -128,6 +131,12 @@ describe('a chat with a worktree of its own', () => {
     writeFileSync(join(dir, 'README.md'), 'x');
     expect(start(dir)).toMatchObject({ started: '', said: expect.stringContaining('README.md. Commit') });
     expect(git('show', ':README.md')).toBe('staged');
+  });
+
+  test('gets no run when something in it was changed while old files were deleted', () => {
+    const { chat, start } = project();
+    const { dir } = chat('one');
+    expect(start(dir, { meanwhile: join(dir, 'just-now.txt') })).toMatchObject({ started: '', said: expect.stringContaining('just-now.txt. Commit, stash or delete them') });
   });
 
   test('gets no run when the newest base branch would write over a local file of the chat', () => {

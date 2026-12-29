@@ -62,27 +62,29 @@ function deleteCheckouts() {
   const has = ({ runs }: { runs: Run[] }, path: string) => runs.some(run => run.working_path === path);
   // `archon workflow resume` goes on with a failed run while its files are there. The check of a machine is run anew.
   const resumable = { runs: failed.runs.filter(run => !run.files_retired_at && !run.workflow_name.endsWith('check-machine')) };
-  const locked: string[] = [];
+  const seen: string[] = [];
+  let isAnyOver = false;
   for (const { branchName, workingPath } of listed.projects.flatMap(project => project.environments)) {
     if (!existsSync(workingPath)) continue;
-    process.chdir(workingPath);
-    // Archon's own mark of a checkout it made. It deletes no other, and a chat's is not touched here.
-    if (!existsSync(join(gitDir(), 'archon-creation-id'))) continue;
-    unlock();
-    if (has(live, workingPath)) continue;
-    let needed = true;
     try {
-      needed = isNeeded(branchName, has(resumable, workingPath));
+      process.chdir(workingPath);
+      // Archon's own mark of a checkout it made. It deletes no other, and a chat's is not touched here.
+      if (!existsSync(join(gitDir(), 'archon-creation-id'))) continue;
+      if (has(live, workingPath)) continue;
+      seen.push(workingPath);
+      // Locked until it is known to be over: an error on the way leaves it so.
+      if (!existsSync(lockFile())) git('worktree', 'lock', '--reason', LOCK, '.');
+      if (isNeeded(branchName, has(resumable, workingPath))) continue;
+      unlock();
+      isAnyOver ||= isClean();
     } catch (error) {
+      // Such as one whose repository was deleted.
       warn(`looking at ${workingPath}`, error);
     }
-    if (needed && !existsSync(lockFile())) {
-      git('worktree', 'lock', '--reason', LOCK, '.');
-      locked.push(workingPath);
-    }
   }
-  read('archon', 'isolation', 'cleanup', '--merged');
-  for (const path of locked) {
+  // Archon asks GitHub about every checkout there is, for seconds each.
+  if (isAnyOver) read('archon', 'isolation', 'cleanup', '--merged');
+  for (const path of seen.filter(existsSync)) {
     process.chdir(path);
     unlock();
   }

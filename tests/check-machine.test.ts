@@ -64,6 +64,9 @@ describe('the check of a machine', () => {
     expect(git('status', '--porcelain')).not.toBe('');
     expect(runScript('check-machine/scripts/undo.ts', {}, { artifacts: join(check.dir, 'artifacts'), cwd: check.dir }).output).toEqual({ clean: true });
     expect([git('status', '--porcelain'), readFileSync(join(check.dir, 'app.ts'), 'utf8')]).toEqual(['', 'as it was']);
+    // It asks nobody whose changes they are, so Archon has to refuse to run it in a person's checkout.
+    const { worktree } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '..', 'workflows', 'check-machine', 'check-machine.yaml'), 'utf8')) as { worktree?: { enabled?: boolean } };
+    expect(worktree?.enabled).toBe(true);
   });
 
   test('start_checks run like the other checks, also a line that named the tasks it was for', () => {

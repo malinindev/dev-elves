@@ -906,6 +906,7 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     w.git('-c', 'core.editor=true', 'rebase', '--continue');
     expect(w.git('show', 'other:same.txt')).toBe('both');
     // Started by hand with `--adopt`, not by continue-run.ts.
+    w.git('checkout', '-q', 'feature/a');
     writeFileSync(join(w.dir, 'half.txt'), 'x');
     w.goOn('failed', [], () => rmSync(join(w.artifacts, 'checkout-head')));
     expect(w.git('status', '--porcelain')).toBe('');
