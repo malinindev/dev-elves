@@ -44,14 +44,15 @@ function isNeeded(own: string, hasFailed: boolean): boolean {
   return false;
 }
 
+const has = ({ runs }: { runs: Run[] }, path: string) => runs.some(run => run.working_path === path);
+const liveRuns = () => json<{ runs: Run[] }>('archon', 'workflow', 'status', '--all', '--json');
+
 function deleteCheckouts() {
-  // The checkouts first: the run of one that is made meanwhile is then among the live ones.
   const listed = json<{ projects: Project[] }>('archon', 'isolation', 'list', '--json');
-  const live = json<{ runs: Run[] }>('archon', 'workflow', 'status', '--all', '--json');
+  const live = liveRuns();
   const failed = json<{ runs: Run[] }>('archon', 'workflow', 'runs', '--all', '--status', 'failed', '--limit', '1000', '--json');
   // Without one of them nobody knows what is needed.
   if (!live || !failed || !listed) return;
-  const has = ({ runs }: { runs: Run[] }, path: string) => runs.some(run => run.working_path === path);
   // `archon workflow resume` goes on with a failed run while its files are there. The check of a machine is run anew.
   const resumable = { runs: failed.runs.filter(run => !run.files_retired_at && !run.workflow_name.endsWith('check-machine')) };
   const others: string[] = [];
@@ -64,10 +65,15 @@ function deleteCheckouts() {
       if (!isArchons() || has(live, workingPath)) continue;
       // An error on the way leaves it locked.
       lock();
-      if (!isNeeded(branchName, has(resumable, workingPath))) {
-        unlock();
-        isAnyOver ||= isClean();
-      } else if (!readBranches().own) others.push(workingPath);
+      if (isNeeded(branchName, has(resumable, workingPath))) {
+        if (!readBranches().own) others.push(workingPath);
+        continue;
+      }
+      // Once more: the next stage may have begun here meanwhile, and counts on the lock it put on.
+      const now = liveRuns();
+      if (!now || has(now, workingPath)) continue;
+      unlock();
+      isAnyOver ||= isClean();
     } catch (error) {
       // Such as one whose repository was deleted.
       warn(`looking at ${workingPath}`, error);

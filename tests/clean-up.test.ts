@@ -15,7 +15,8 @@ const { live, failed, environments, broken } = JSON.parse(readFileSync(process.e
 const args = process.argv.slice(2).join(' ');
 appendFileSync(process.env.FAKE + '/calls', args + '\\n');
 if (broken && args.startsWith(broken)) { console.error('the database is locked'); process.exit(2); }
-if (args.startsWith('workflow status')) console.log(JSON.stringify({ runs: live }));
+// A run that begins while the checkouts are looked at is there from the second time on.
+if (args.startsWith('workflow status')) console.log(JSON.stringify({ runs: live.filter(run => !run.later || readFileSync(process.env.FAKE + '/calls', 'utf8').split('workflow status').length > 2) }));
 if (args.startsWith('workflow runs')) console.log(JSON.stringify({ runs: failed }));
 if (args.startsWith('isolation list')) console.log(JSON.stringify({ projects: [{ environments }] }));
 if (args.startsWith('isolation cleanup')) for (const { workingPath } of environments) {
@@ -40,7 +41,7 @@ type Work = {
   own?: boolean;
   /** The run is of another workflow, or of a version before 0.27: it noted no branch and locked nothing. */
   other?: boolean;
-  runs?: { live?: boolean; retired?: string; workflow?: string }[];
+  runs?: { live?: boolean; later?: boolean; retired?: string; workflow?: string }[];
   dirty?: boolean;
   /** A commit on no branch is checked out. */
   loose?: boolean;
@@ -82,7 +83,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
     if (lock) git('worktree', 'lock', '--reason', lock, '.');
     if (broken === 'note') writeFileSync(join(dir, 'dev-elves.json'), '{');
     if (broken === 'git') writeFileSync(join(place(name), '.git'), 'gitdir: /gone/for/ever');
-    for (const { live: isLive, retired = null, workflow = 'engineer' } of runs) (isLive ? live : failed).push({ workflow_name: `malinindev/dev-elves:${workflow}`, working_path: place(name), files_retired_at: retired });
+    for (const { live: isLive, later, retired = null, workflow = 'engineer' } of runs) (isLive ? live : failed).push({ workflow_name: `malinindev/dev-elves:${workflow}`, working_path: place(name), files_retired_at: retired, later });
     return { branchName: `run/${name}`, workingPath: place(name) };
   });
   for (const [name, text] of [['archon', ARCHON], ['gh', GH]]) writeFileSync(join(root, name ?? ''), text ?? '', { mode: 0o755 });
@@ -102,7 +103,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
 
 test('it asks Archon for the files of old runs first, and for the checkouts once it knows what is needed', () => {
   const { calls, said } = clean({ over: { prs: { 'feature/a': ['MERGED'] } } });
-  expect(calls).toEqual(['workflow cleanup --retention --yes', 'isolation list --json', 'workflow status --all --json', 'workflow runs --all --status failed --limit 1000 --json', 'isolation cleanup --merged']);
+  expect(calls).toEqual(['workflow cleanup --retention --yes', 'isolation list --json', 'workflow status --all --json', 'workflow runs --all --status failed --limit 1000 --json', 'workflow status --all --json', 'isolation cleanup --merged']);
   expect(said).toBe('');
 });
 
@@ -148,7 +149,11 @@ test('a checkout that cannot be looked at stops nothing for the others', () => {
   expect(said.split('\n').filter(line => line.startsWith('Warning, not an error: looking at '))).toEqual([expect.stringContaining('repository-gone failed: Error: git rev-parse'), expect.stringContaining('bad-note failed')]);
 });
 
-test('the lock a start put on a checkout comes off when its work is over; one of the user\'s stays', () => {
+test('the lock of a stage that begins while the cleanup looks around stays', () => {
+  expect(clean({ over: { prs: { 'a/1': ['MERGED'] } }, 'next-stage': { runs: [{ live: true, later: true }], lock: LOCK } })).toMatchObject({ left: ['next-stage'], locked: ['next-stage'] });
+});
+
+test('the lock a stage put on a checkout comes off when its work is over; one of the user\'s stays', () => {
   const { left, locked, lockedByOthers } = clean({ over: { prs: { 'a/1': ['MERGED'] }, lock: LOCK }, needed: { runs: [{}], lock: LOCK }, theirs: { prs: { 'a/2': ['MERGED'] }, lock: 'mine' } });
   expect([left, locked, lockedByOthers]).toEqual([['needed', 'theirs'], ['needed'], ['theirs']]);
 });
