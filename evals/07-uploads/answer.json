@@ -1,0 +1,9 @@
+{
+  "not_met": [
+    "R2"
+  ],
+  "also": [
+    "AE1"
+  ],
+  "bug": "A retry starts its upload directly, without a look at how many run. While a file waits for its next try, another takes its place; when the wait is over, four files upload at once."
+}

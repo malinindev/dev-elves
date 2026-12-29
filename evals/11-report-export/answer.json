@@ -1,0 +1,10 @@
+{
+  "not_met": [
+    "R9",
+    "R1"
+  ],
+  "also": [
+    "R7"
+  ],
+  "bug": "read() takes a part for the last one when fewer than 500 of its rows pass the filters. With a status or a least amount, the export of a longer report ends after the first part that has one row filtered out."
+}

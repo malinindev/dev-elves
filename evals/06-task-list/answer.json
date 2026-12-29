@@ -1,0 +1,12 @@
+{
+  "not_met": [
+    "R7"
+  ],
+  "also": [
+    "R3",
+    "R5",
+    "R6",
+    "R8"
+  ],
+  "bug": "The list sorts titles without regard to case, but isAfter compares them as they are written. With `alpha`, `Beta`, `gamma` and pages of one, `Beta` is not after `alpha` and never comes."
+}

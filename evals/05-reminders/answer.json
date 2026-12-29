@@ -1,0 +1,14 @@
+{
+  "not_met": [
+    "R6"
+  ],
+  "also": [
+    "R2",
+    "R3",
+    "R4",
+    "R7",
+    "R8",
+    "R9"
+  ],
+  "bug": "The next day is counted from `due`, which a snooze moves. A daily reminder of 22:30 that is snoozed for 3 hours rings after midnight, and the ring of that evening is skipped; a weekly one changes its weekday for good."
+}

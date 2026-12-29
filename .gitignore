@@ -1,3 +1,4 @@
 node_modules/
 tests/archon-script.preload.ts
 types/
+evals/results/
