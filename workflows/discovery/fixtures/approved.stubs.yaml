@@ -9,6 +9,7 @@ on-brief-approved: { status: skipped }
 decision: { decision: approve, text: "" }
 finish: { outcome: continue, brief: "# Brief", summary: "stub" }
 on-workflow-completed: { status: skipped }
+leave-checkout: { branch: "" }
 fixture:
   expect: completed
   authored: continue

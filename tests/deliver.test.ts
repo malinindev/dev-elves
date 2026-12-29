@@ -137,6 +137,24 @@ function drive(w: World, author: (picked: Picked) => object | undefined = () => 
 const scenario = (id: string, over: object = {}) => ({ id, criterion: 'R1', main: true, title: `shows ${id}`, devices: ['desktop'], units: ['U1'], ...over });
 
 describe('a run from the plan to its pull requests', () => {
+  test('the branches it makes are noted in the checkout from the first step on, beside those of the runs before: a cancelled run leaves the checkout on one', () => {
+    const w = world({ first: ['U1'], second: ['U2'] });
+    const file = join(w.dir, '.git', 'dev-elves.json');
+    writeFileSync(join(w.artifacts, 'own-branch'), 'archon/task\n');
+    writeJson(file, { own: 'archon/task', made: ['feature/of-an-earlier-run'] });
+    w.pick();
+    expect(w.git('branch', '--show-current')).toBe('feature/first');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ own: 'archon/task', made: ['feature/of-an-earlier-run', 'feature/first', 'feature/second'] });
+  });
+  test('what lies in the checkout uncommitted before a step of the author is put aside, not lost: the checkout may be a chat\'s', () => {
+    const w = world({ first: ['U1'] });
+    writeFileSync(join(w.dir, 'base.txt'), 'mine');
+    writeFileSync(join(w.dir, 'mine.txt'), 'mine');
+    expect(w.pick().step).toBe('unit U1');
+    expect(w.git('status', '--porcelain')).toBe('');
+    const [, ref = ''] = /(refs\/ew\/undone\/\S+)/.exec(readFileSync(join(w.artifacts, 'undone.md'), 'utf8')) ?? [];
+    expect([w.git('show', `${ref}:base.txt`), w.git('show', `${ref}:mine.txt`)]).toEqual(['mine', 'mine']);
+  });
   test('a stack is built branch on branch, each pull request reviewed before the next, published and confirmed on GitHub', () => {
     const w = world({ totals: ['U1', 'U2'], export: ['U3'] }, { commit_checks: 'lint --changed', final_checks: 'lint --all --since origin/$BASE_BRANCH', advisory_checks: 'rules --since $PR_BASE', task_key: 'PDF-7' });
     const published: string[] = [];
@@ -498,9 +516,9 @@ describe('what the author leaves in the checkout', () => {
     expect([w.git('rev-parse', 'feature/a'), w.git('branch', '--show-current')]).toEqual([before, 'feature/a']);
     expect(w.remarks()[0]).toContain('not worth it');
     // Nothing the author made is lost: a person may still want it.
-    const kept = `refs/ew/undone/${asked.number}/feature/a`;
+    const kept = `refs/ew/undone/run-1/${asked.number}/feature/a`;
     expect(w.git('log', '-1', '--format=%s', kept)).toBe('bad.txt: bad.txt');
-    expect(w.git('log', '-1', '--format=%s', `refs/ew/undone/${asked.number}/head`)).toBe('loose.txt: loose.txt');
+    expect(w.git('log', '-1', '--format=%s', `refs/ew/undone/run-1/${asked.number}/head`)).toBe('loose.txt: loose.txt');
     expect(readFileSync(join(w.artifacts, 'undone.md'), 'utf8')).toContain(kept);
   }, 30_000);
 });
@@ -888,6 +906,7 @@ describe('a run that goes on in a new one, on another version of the pack', () =
     w.git('-c', 'core.editor=true', 'rebase', '--continue');
     expect(w.git('show', 'other:same.txt')).toBe('both');
     // Started by hand with `--adopt`, not by continue-run.ts.
+    w.git('checkout', '-q', 'feature/a');
     writeFileSync(join(w.dir, 'half.txt'), 'x');
     w.goOn('failed', [], () => rmSync(join(w.artifacts, 'checkout-head')));
     expect(w.git('status', '--porcelain')).toBe('');

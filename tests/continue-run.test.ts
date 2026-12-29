@@ -2,7 +2,7 @@
 // ends one without losing its checkout. What the new run makes of it is in deliver.test.ts.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONTINUE, FAKE_ARCHON, scratch, writeJson } from './helpers.ts';
 
@@ -82,6 +82,11 @@ describe('the run it goes on from', () => {
   test('is not one of before 0.13.0, which goes on by itself on its version', () => {
     expect(runsOf({ a: { status: 'running', files: ['doc.md', 'build/state.json'] } })('a')).toMatchObject({ adopted: undefined, status: 'running', said: expect.stringContaining('before 0.13.0') });
   });
+  test('is none once one of them has published: its checkout is still there, the chat\'s', () => {
+    const go = runsOf({ a: { status: 'completed', more: { completed_outcome: 'pr-ready' } }, b: { from: 'a', files: [] } });
+    for (const id of ['a', 'b']) expect(go(id)).toMatchObject({ adopted: undefined, said: expect.stringContaining('Run a has published its pull requests') });
+    expect(runsOf({ a: { status: 'completed', more: { completed_outcome: 'not-published' } } })('a').adopted).toBe('a');
+  });
   test('is not one whose checkout is gone, nor one of another stage, and nothing of them is stopped', () => {
     expect(runsOf({ a: { status: 'running', more: { leave_behind: { worktreeLive: false } } } })('a')).toMatchObject({ status: 'running', said: expect.stringContaining('checkout of run a is gone') });
     expect(runsOf({ a: { status: 'running', more: { workflow_name: 'specify' } } })('a')).toMatchObject({ status: 'running', said: expect.stringContaining('Only Engineering') });
@@ -91,3 +96,46 @@ describe('the run it goes on from', () => {
 test('a run that waits for an answer, is paused, or lost its process is set going to be cancelled', () => {
   for (const more of [{ status: 'paused', asks: 'occ-1' }, { status: 'paused' }, { status: 'running', dead: true }]) expect(runsOf({ a: { more } })('a')).toMatchObject({ adopted: 'a', status: 'cancelled' });
 }, 20_000);
+
+describe('a chat\'s checkout that a later run used', () => {
+  /** Run `a` made feature/a; since then the chat's checkout went onto the branch of another run, or of the user. */
+  function reused(more: { journal?: boolean } = {}) {
+    let dir = '';
+    const go = runsOf({ a: {}, b: { status: 'completed' } }, checkout => (dir = checkout));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+    const artifacts = join(dir, '..', 'artifacts', 'runs', 'a');
+    if (more.journal !== false) writeJson(join(artifacts, 'journal.json'), { prs: [{ branch: 'feature/a' }] });
+    git('checkout', '-q', '-b', 'feature/b');
+    writeFileSync(join(dir, 'b.txt'), 'b');
+    git('add', '-A');
+    git('commit', '-qm', 'b');
+    git('branch', 'feature/a', 'archon/task');
+    return { go, dir, git, artifacts, note: join(artifacts, 'checkout-head') };
+  }
+
+  test('goes back to the run\'s own branch, files and all', () => {
+    for (const journal of [true, false]) {
+      const { go, git, dir, note } = reused({ journal });
+      writeFileSync(note, 'feature/a\n');
+      expect(go('a').adopted).toBe('a');
+      expect([git('branch', '--show-current'), git('status', '--porcelain'), existsSync(join(dir, 'b.txt')), existsSync(note)]).toEqual(['archon/task', '', false, false]);
+    }
+  });
+  test('stays as it is while something in it is not committed, or a run works there', () => {
+    const { go, git, dir } = reused();
+    writeFileSync(join(dir, 'mine.txt'), 'x');
+    expect(go('a')).toMatchObject({ adopted: undefined, said: expect.stringContaining('is on feature/b, which is not a branch of run a, and has changes that are not committed') });
+    expect(git('branch', '--show-current')).toBe('feature/b');
+    for (const status of ['running', 'paused']) expect(runsOf({ a: {}, b: { status } })('a')).toMatchObject({ adopted: undefined, said: expect.stringContaining(`Run b has the checkout of run a now and is ${status}`) });
+  });
+  test('what the run itself has not committed stays, on the branch it stood on', () => {
+    const { go, git, dir, note } = reused();
+    git('checkout', '-q', 'feature/a');
+    writeFileSync(join(dir, 'half.txt'), 'x');
+    expect(go('a').adopted).toBe('a');
+    expect([git('branch', '--show-current'), git('status', '--porcelain'), readFileSync(note, 'utf8')]).toEqual(['archon/task', '?? half.txt', 'feature/a\n']);
+    // The new run was refused before it took the work over: the note still holds.
+    expect(go('a').adopted).toBe('a');
+    expect(readFileSync(note, 'utf8')).toBe('feature/a\n');
+  });
+});

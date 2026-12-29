@@ -3,11 +3,11 @@
 // run's checkout and the folder of its artifacts (`--adopt`); this module copies the plan, the
 // journal and all the journal names, so what was built, reviewed and checked is not done again.
 // skills/_shared/continue-run.ts readies the checkout for Archon and starts such a run.
-import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { EARLIER_RUNS, HEAD_FILE, hasPlan, OWN_BRANCH_FILE } from './earlier-run.ts';
 import { goOn, leftovers } from './flow.ts';
-import { cleanUp, commitOf, currentBranch, git, keepUndone } from './git-stack.ts';
+import { clearAway, commitOf, currentBranch, git } from './git-stack.ts';
 import { branchesOf, current, type Journal } from './journal.ts';
 import { dropRemarks } from './remarks.ts';
 import { putBack, type Round } from './qa-lanes.ts';
@@ -18,9 +18,7 @@ const OWN = ['.archon', 'review-copy', 'browser', 'qa-runtime', 'progress.md', '
 
 /** Keeps what is not committed, or committed on no branch, and gives the next step a clean checkout of the top branch. */
 function startClean(from: string, to: string, branches: string[]) {
-  const kept = keepUndone(`refs/ew/undone/${basename(from)}`, {});
-  if (kept.length) appendFileSync(join(to, 'undone.md'), `- What was not committed, or on no branch, when run ${basename(from)} ended is kept in the run's repository: ${kept.join(', ')}\n`);
-  cleanUp();
+  clearAway(basename(from), to, `when run ${basename(from)} ended`);
   const top = branches.filter(branch => commitOf(`refs/heads/${branch}`)).at(-1);
   if (top) git('checkout', '--quiet', top);
 }

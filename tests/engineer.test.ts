@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runScript, scratch } from './helpers.ts';
+import { PACK, runScript, scratch } from './helpers.ts';
 
 describe("Engineering's result", () => {
   /** The finish step of a run on an item whose earlier Engineering runs ended `outcomes`. */
@@ -73,5 +73,85 @@ describe('the start of a lite run', () => {
     const { output, artifacts } = start({ lite: 'false', task: 'Round the total.' });
     expect(output).toMatchObject({ planned: false });
     expect(existsSync(join(artifacts, 'plan', 'lite'))).toBe(false);
+  });
+});
+
+describe('the checkout Engineering starts in, left by the stage before', () => {
+  /** A checkout of a stage that ended before the base branch got `later.txt`, and Engineering's start in it. */
+  function stage() {
+    const root = scratch();
+    const [main, dir, artifacts] = [join(root, 'app'), join(root, 'stage'), join(root, 'artifacts')];
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const commit = (cwd: string, file: string) => {
+      writeFileSync(join(cwd, file), file);
+      git(cwd, 'add', file);
+      git(cwd, 'commit', '-qm', file);
+      return git(cwd, 'rev-parse', 'HEAD');
+    };
+    git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+    git(root, 'clone', '-q', 'origin.git', 'app');
+    // What is put aside is a commit, and a machine of CI has nobody to make it.
+    for (const [key, value] of [['user.email', 't@t'], ['user.name', 't']]) git(main, 'config', key ?? '', value ?? '');
+    mkdirSync(join(main, '.archon'));
+    writeFileSync(join(main, '.archon', 'config.yaml'), 'worktree:\n  copyFiles: [.env]\n  postCreate: [cat later.txt > installed]\n');
+    writeFileSync(join(main, '.env'), 'A=1');
+    writeFileSync(join(main, '.git', 'info', 'exclude'), '.archon/\n.env\ninstalled\n');
+    const first = commit(main, 'base.txt');
+    git(main, 'push', '-q', 'origin', 'main');
+    git(main, 'worktree', 'add', '-q', '-b', 'bb/chat', dir);
+    const newest = commit(main, 'later.txt');
+    git(main, 'push', '-q', 'origin', 'main');
+    const startedBy = (kind: string) => writeFileSync(join(root, 'archon'), `#!/bin/sh\necho '${JSON.stringify({ item: { key: 'ABC-1' }, runs: [{ id: 'run-1', cause: { kind } }] })}'\n`, { mode: 0o755 });
+    startedBy('run_ended');
+    const start = () => runScript('engineer/scripts/start.ts', { spec: 'null', task: 'x' }, { artifacts, cwd: dir, env: { BASE_BRANCH: 'main', CLAUDE_CONFIG_DIR: root, ARCHON_CLI_COMMAND: JSON.stringify([join(root, 'archon')]) } });
+    return { dir, artifacts, first, newest, start, startedBy, commit, git: (...args: string[]) => git(dir, ...args) };
+  }
+
+  test('is brought to the newest commit of the base branch, with its dependencies', () => {
+    const { dir, newest, start } = stage();
+    expect(start().output).toMatchObject({ base: newest });
+    expect(readFileSync(join(dir, 'installed'), 'utf8')).toBe('later.txt');
+    expect(existsSync(join(dir, '.env'))).toBe(true);
+  });
+  test('stays where it is when its branch has commits of its own, or GitHub does not answer', () => {
+    const own = stage();
+    const mine = own.commit(own.dir, 'mine.txt');
+    expect(own.start().output).toMatchObject({ base: mine });
+    expect(existsSync(join(own.dir, 'installed'))).toBe(false);
+    const alone = stage();
+    alone.git('remote', 'set-url', 'origin', '/nowhere');
+    const { output, stderr } = alone.start();
+    expect(output).toMatchObject({ base: alone.first });
+    expect(stderr).toContain('Warning, not an error');
+  });
+  test('is refused with the changes a person made in it meanwhile, and they stay; what postCreate wrote before a start of a person\'s own is put aside', () => {
+    const { dir, artifacts, git, first, newest, start, startedBy } = stage();
+    writeFileSync(join(dir, 'base.txt'), 'mine');
+    const { status, stderr } = start();
+    expect(status).not.toBe(0);
+    expect(stderr).toContain('has changes that are not committed, and the run would work over them: base.txt.');
+    expect([readFileSync(join(dir, 'base.txt'), 'utf8'), git('rev-parse', 'HEAD')]).toEqual(['mine', first]);
+    startedBy('operator_start');
+    expect(start().output).toMatchObject({ base: newest });
+    expect(git('status', '--porcelain')).toBe('');
+    expect(readFileSync(join(artifacts, 'undone.md'), 'utf8')).toContain('refs/ew/undone/run-1/start/uncommitted');
+  });
+  test('gets its dependencies when the run is resumed after an install that failed, whatever that left', () => {
+    const { dir, artifacts, git, newest, start } = stage();
+    const config = join(dir, '..', 'app', '.archon', 'config.yaml');
+    const works = readFileSync(config, 'utf8');
+    writeFileSync(config, 'worktree:\n  postCreate: ["echo half > base.txt; exit 1"]\n');
+    expect(start()).toMatchObject({ status: 1, stderr: expect.stringContaining('of worktree.postCreate failed') });
+    expect(git('rev-parse', 'HEAD')).toBe(newest);
+    writeFileSync(config, works);
+    expect(start().output).toMatchObject({ base: newest });
+    expect([readFileSync(join(dir, 'installed'), 'utf8'), git('status', '--porcelain'), existsSync(join(artifacts, 'setup-due'))]).toEqual(['later.txt', '', false]);
+    // Once it is ready it is not made ready again, and changes in it are a person's.
+    writeFileSync(join(dir, 'base.txt'), 'mine');
+    expect(start().stderr).toContain('has changes that are not committed');
+  });
+  test('is the one the stage before worked in, on every edge of the chain', () => {
+    const { bindings } = Bun.YAML.parse(readFileSync(join(PACK, '.pack', 'pack.yaml'), 'utf8')) as { bindings: Record<string, { run_ended: { checkout?: string } }> };
+    expect(Object.values(bindings).map(({ run_ended }) => run_ended.checkout)).toEqual(['ended-run', 'ended-run', 'ended-run', 'ended-run']);
   });
 });
