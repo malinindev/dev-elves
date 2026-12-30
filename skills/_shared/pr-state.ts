@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// What a pull request needs now, for /elf-pr and /elf-pr-watch: one JSON, without a model.
+// What a pull request needs now, for /elf-pr, /elf-pr-watch and /elf-review: one JSON, without a model.
 //
 //   bun pr-state.ts [<link>]                  this pull request, or the one of the current branch
 //   bun pr-state.ts <link> --watch [<time>]   looks every 20 minutes and ends once there is something

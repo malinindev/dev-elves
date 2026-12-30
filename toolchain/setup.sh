@@ -15,7 +15,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACK_ID="malinindev/dev-elves/workflows"
 PACK_KEY="malinindev.dev-elves"
 BIN_DIR="${EW_BIN_DIR:-$HOME/.local/bin}"
-SKILLS=(elf-setup-repo elf-discovery elf-specify elf-engineer elf-engineer-lite elf-feature elf-pr elf-pr-watch)
+SKILLS=(elf-setup-repo elf-feature elf-discovery elf-specify elf-engineer elf-engineer-lite elf-review elf-pr elf-pr-watch)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -157,10 +157,25 @@ install_claude_plugins() {
     else
       claude plugin install "$plugin@dev-elves" --scope user >/dev/null
       # Its thirty commands stay out of the user's own sessions: Archon turns a plugin on for the steps
-      # that name it. revmux stays on, /elf-pr uses it in the user's chat. An update keeps the user's choice.
+      # that name it. revmux stays on, /elf-review and /elf-pr use it in the user's chat. An update keeps the
+      # user's choice.
       [ "$plugin" != compound-engineering ] || claude plugin disable "$plugin@dev-elves" >/dev/null
     fi
   done
+}
+
+# The same skill for Codex, at the tag of the revmux CLI. An older Codex has no plugins: the rest of the pack
+# works there all the same.
+install_codex_plugin() {
+  local source=(umputun/revmux --ref "v$REVMUX_VERSION")
+  say "Installing the revmux skill for Codex"
+  # Codex takes another tag of a marketplace only once the old one is removed.
+  codex plugin marketplace add "${source[@]}" >/dev/null 2>&1 || {
+    codex plugin marketplace remove revmux >/dev/null 2>&1 || true
+    codex plugin marketplace add "${source[@]}" >/dev/null || true
+  }
+  codex plugin add revmux@revmux >/dev/null ||
+    warn "Codex has no revmux skill, so \$elf-review and \$elf-pr cannot review there: run 'codex update', then this again"
 }
 
 install_pack() {
@@ -188,7 +203,7 @@ link_skills() {
       ln -sfn "$ROOT/skills/$name" "$dir/$name"
     done
   done
-  say "Linked the skills: /elf-setup-repo /elf-feature /elf-discovery /elf-specify /elf-engineer /elf-engineer-lite /elf-pr /elf-pr-watch (Codex: \$elf-setup-repo …)"
+  say "Linked the skills: $(printf '/%s ' "${SKILLS[@]}")(Codex: \$elf-setup-repo …)"
 }
 
 report() {
@@ -212,6 +227,8 @@ report() {
     claude plugin list 2>/dev/null | grep -q "$plugin@dev-elves" ||
       warn "The $plugin plugin is not installed for Claude Code"
   done
+  codex plugin list --json 2>/dev/null | jq -e '.installed | any(.pluginId == "revmux@revmux")' >/dev/null ||
+    warn "The revmux plugin is not installed for Codex"
 }
 
 connect_project() {
@@ -246,6 +263,7 @@ case "${1:-}" in
     install_revmux
     install_qa_tools
     install_claude_plugins
+    install_codex_plugin
     install_pack
     link_skills
     refresh_projects

@@ -1,6 +1,6 @@
 ---
 name: elf-pr
-description: "One pass over an open pull request, given by its link. Somebody else's: revmux reviews it, the findings go out as one review from the user's account, and it is approved unless something serious stands in the way. The user's own: the open comments are fixed or answered in a phrase and resolved, the reviewers are asked again once, CI is seen through. Asks nothing, never merges. Use when the user asks for /elf-pr, to review a pull request, or to handle the comments of their own. To keep watching one until it can be merged, use /elf-pr-watch."
+description: "One pass over an open pull request, given by its link. Somebody else's: revmux reviews it, the findings go out as one review from the user's account, and it is approved unless something serious stands in the way. The user's own: the open comments are fixed or answered in a phrase and resolved, the reviewers are asked again once, CI is seen through. Asks nothing, never merges. Use when the user asks for /elf-pr, to review a pull request, or to handle the comments of their own. To keep watching one until it can be merged, use /elf-pr-watch; for a review that stays in the chat, also of the user's own code, /elf-review."
 argument-hint: "<link to the pull request>"
 ---
 
