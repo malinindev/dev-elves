@@ -143,7 +143,7 @@ describe('where the branch goes, and whose it is', () => {
   test('a detached HEAD is reviewed too', () => {
     const { git, head, changes } = checkout();
     git('checkout', '-q', '--detach');
-    expect(changes()).toMatchObject({ branch: '', base: 'main', commit: head });
+    expect(changes()).toMatchObject({ branch: '', base: 'main', commit: head, size: { files: 1 } });
   });
 
   test('is never guessed when GitHub does not answer', () => {

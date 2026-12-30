@@ -24,7 +24,7 @@ bun <this skill's folder>/scripts/local-changes.ts
 ```
 
 - The change is `git diff <from>...<commit>`, and `base` is its base branch. `mine: false`: the branch is that of
-  somebody else's pull request.
+  somebody else's pull request. `branch` is empty on a detached HEAD, where nobody can tell whose the code is.
 - `uncommitted`: the files with changes that are not committed, also those git does not track. When there are
   any, `commit` is on no branch: it holds the checkout as it is now.
 - `size.files` is 0: there is nothing to review. Say against which branch, and stop.
@@ -67,8 +67,8 @@ what to do. When no finding held, say so in a line.
 Then, only what there is and a line each: open questions; bugs that were there before this change; the findings
 you dropped as wrong, with the reason.
 
-When there is something to fix and the code is the user's (`mine`), end with one line: `fix` corrects it in
-local commits. When something is not committed, that it has to be committed first.
+When there is something to fix, the code is the user's (`mine`) and `branch` is not empty, end with one line:
+`fix` corrects it in local commits. When something is not committed, that it has to be committed first.
 
 ## 4. Fix
 
@@ -77,13 +77,14 @@ Only on the user's word: `fix` in the command, or an answer to the report that a
 **Before anything else**, also before the review when `fix` came with the command:
 
 - Somebody else's pull request (`mine: false`), also one whose branch is checked out here, gets the report alone.
-  Say so in a line.
-- Something is not committed (`uncommitted`; run `local-changes.ts` again when the report came first): tell the user
-  to commit it first, because the fixes are commits of their own, and stop. Never commit, stash or drop it
-  yourself.
+  Say so in a line. So does a detached HEAD: a fix needs a branch to commit to.
+- When the report came first, run `local-changes.ts` again. Its `branch` is not the one you reviewed: say so and stop.
+- Something is not committed (`uncommitted`): tell the user to commit it first, because the fixes are commits of
+  their own, and stop. Never commit, stash or drop it yourself.
 - The user's own pull request, given by its link, is fixed where its branch is checked out: here or in another
   worktree (`git worktree list`), with nothing uncommitted. `git fetch origin pull/<number>/head`, and when the
-  branch is behind that, `git merge --ff-only <commit>`. When it is checked out nowhere, make a worktree of it
+  branch is behind that, `git merge --ff-only <commit>`. When the branch still does not contain `<commit>`, the two
+  have parted: say so and stop. When it is checked out nowhere, make a worktree of it
   where the user's or the repository's rules put worktrees, or beside the checkout, never in `/tmp`, install the
   dependencies with a frozen lockfile, leave it there and tell the user where it is.
 
