@@ -3,8 +3,7 @@
 ## 1. The review
 
 Follow `references/review.md`. The request to revmux is **revmux pr `<link>`**, and its procedure for a pull
-request holds: the worktree, `--workdir`, the round's files, the cleanup. A draft is reviewed too; it is only
-not approved.
+request holds: the worktree, `--workdir`, the round's files, the cleanup.
 
 ## 2. What is worth posting
 

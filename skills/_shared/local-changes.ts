@@ -30,36 +30,36 @@ function git(args: string[], env: Record<string, string> = {}, input = ''): stri
 
 function askGitHub(...args: string[]): string {
   const { ok, out, error } = gh(...args);
-  return ok ? out.trim() : fail(`GitHub could not be asked for the base branch: ${error}`);
+  return ok ? out.trim() : fail(`GitHub could not be asked about this branch: ${error}`);
 }
 
-/** Where the branch goes: the base of its open pull request, or the default branch. It is '' on a detached HEAD. */
-function baseOf(branch: string): string {
-  const pulls = branch ? (JSON.parse(askGitHub('pr', 'list', '--head', branch, '--state', 'open', '--json', 'baseRefName,isCrossRepository')) as { baseRefName: string; isCrossRepository: boolean }[]) : [];
-  return pulls.find(pull => !pull.isCrossRepository)?.baseRefName ?? askGitHub('repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name');
+/** Where the current branch goes, and whether it is the user's: its open pull request says both, also one from a fork. */
+function target(): { base: string; mine: boolean } {
+  const { currentBranch: pull } = JSON.parse(askGitHub('pr', 'status', '--json', 'baseRefName,state,author')) as { currentBranch: { baseRefName: string; state: string; author: { login: string } } | null };
+  return pull?.state === 'OPEN'
+    ? { base: pull.baseRefName, mine: pull.author.login === askGitHub('api', 'user', '--jq', '.login') }
+    : { base: askGitHub('repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'), mine: true };
 }
 
 /** The checkout as it is now, as a commit on top of HEAD, from the paths that differ from it. */
 function snapshot(paths: string[]): string {
   const dir = mkdtempSync(join(tmpdir(), 'elf-review-'));
-  try {
-    const index = { GIT_INDEX_FILE: join(dir, 'index') };
-    copyFileSync(git(['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
-    git(['update-index', '--add', '--remove', '--replace', '-z', '--stdin'], index, paths.join('\0'));
-    return git(['commit-tree', git(['write-tree'], index), '-p', 'HEAD', '-m', 'Changes that are not committed, for a review'], NOBODY);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+  const index = { GIT_INDEX_FILE: join(dir, 'index') };
+  copyFileSync(git(['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
+  git(['update-index', '--add', '--remove', '--replace', '-z', '--stdin'], index, paths.join('\0'));
+  return git(['commit-tree', git(['write-tree'], index), '-p', 'HEAD', '-m', 'Changes that are not committed, for a review'], NOBODY);
 }
 
 root = git(['rev-parse', '--show-toplevel']);
 const branch = git(['branch', '--show-current']);
-const base = baseOf(branch);
+const { base, mine } = target();
 git(['fetch', '--quiet', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
 const from = git(['merge-base', `origin/${base}`, 'HEAD']);
-// Each entry is two letters of status, a space and the path. The archive of revmux is no change, and a repository may not ignore it.
-const uncommitted = git(['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', '.', ':(exclude).revmux/tasks']).split('\0').filter(Boolean).map(entry => entry.slice(3));
+// Each entry is two letters of status, a space and the path. The archive of revmux is no change, and a repository may
+// not ignore it. A path that ends in a slash is another checkout inside this one, such as a worktree.
+const uncommitted = git(['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', '.', ':(exclude).revmux/tasks']).split('\0').filter(Boolean).map(entry => entry.slice(3)).filter(path => !path.endsWith('/'));
 const commit = uncommitted.length ? snapshot(uncommitted) : git(['rev-parse', 'HEAD']);
 // Lines added, lines deleted and the path; a binary file has dashes for numbers.
 const files = git(['diff', '--numstat', from, commit]).split('\n').filter(Boolean).map(line => line.split('\t', 2).map(count => Number(count) || 0));
-console.log(JSON.stringify({ branch, base, from, commit, uncommitted, size: { files: files.length, lines: files.flat().reduce((sum, count) => sum + count, 0) } }, null, 1));
+console.log(JSON.stringify({ branch, base, mine, from, commit, uncommitted, size: { files: files.length, lines: files.flat().reduce((sum, count) => sum + count, 0) } }, null, 1));

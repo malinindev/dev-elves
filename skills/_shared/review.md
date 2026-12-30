@@ -13,12 +13,15 @@ not know:
   them out. `git fetch origin <base>` first. The checkout has other rules when
   `git diff --quiet origin/<base> -- .revmux` fails or `git ls-files --others --exclude-standard -- .revmux
   ':(exclude).revmux/tasks'` names a file. Then run revmux from a detached worktree of `origin/<base>`, with
-  `--tasks-dir` in the user's checkout and `--workdir` on what is reviewed, and remove that worktree at the end.
-  This stands in for the skill's own check of a branch that edits its rules.
-- Its archive must not show up in the user's checkout. When `git check-ignore -q .revmux/tasks/x` fails there,
-  add the line `.revmux/tasks/` to the file `git rev-parse --path-format=absolute --git-path info/exclude` names.
+  `--tasks-dir` on its archive in the user's checkout and `--workdir` on what is reviewed, and remove that worktree
+  at the end. This stands in for the skill's own check of a branch that edits its rules.
+- Its archive stays in the user's checkout and must not show up there. The folder is the `tasks-dir` of
+  `revmux config` under those rules, `.revmux/tasks` unless they say otherwise. When it is inside the checkout and
+  `git check-ignore -q <folder>/x` fails, add the line `<folder>/`, from the root of the checkout, to the file that
+  `git rev-parse --path-format=absolute --git-path info/exclude` names.
 - The profile is the one the repository's `.revmux/config` names. For a change of up to 100 lines
   (`size.lines`) take `focused`.
+- A draft pull request is reviewed like any other.
 - Start the round in the background and wait for that command to end, nothing else. Never list processes to
   look for it: their command lines can hold tokens.
 - A round that failed or lost a reviewer (`sources.degraded`): run it once more. When that is partial too, go

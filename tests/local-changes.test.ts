@@ -2,15 +2,15 @@
 // reviewed, and that the checkout is as it was.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { PACK, scratch } from './helpers.ts';
 
 const SCRIPT = resolve(PACK, '..', 'skills', 'elf-review', 'scripts', 'local-changes.ts');
-type Changes = { branch: string; base: string; from: string; commit: string; uncommitted: string[]; size: { files: number; lines: number } };
+type Changes = { branch: string; base: string; mine: boolean; from: string; commit: string; uncommitted: string[]; size: { files: number; lines: number } };
 
-/** A clone on the branch `feature`, one commit ahead of `main`, which has moved on since on GitHub. */
-function checkout(pulls: object[] = []) {
+/** A clone on the branch `feature`, one commit ahead of `main`, which has moved on since on GitHub. `pull` is that branch's pull request. */
+function checkout(pull?: { baseRefName: string; state: string; author: { login: string } }) {
   const root = scratch();
   const [origin, dir, bin] = [join(root, 'origin'), join(root, 'checkout'), join(root, 'bin')];
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -33,8 +33,8 @@ function checkout(pulls: object[] = []) {
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bun
 const args = process.argv.slice(2).join(' ');
 if (process.env.DOWN) { console.error('no route to host'); process.exit(1); }
-if (args.startsWith('pr list --head feature --state open')) console.log('${JSON.stringify(pulls)}');
-else if (args.startsWith('pr list')) console.log('[]');
+if (args.startsWith('pr status')) console.log('${JSON.stringify({ currentBranch: pull ?? null })}');
+else if (args.startsWith('api user')) console.log('me');
 else if (args.startsWith('repo view')) console.log('main');
 else process.exit(1);
 `, { mode: 0o755 });
@@ -49,7 +49,7 @@ describe('what is reviewed', () => {
   test('the commits of the branch since it left its base, not what the base has got since', () => {
     const { fork, head, changes, reviewed } = checkout();
     const found = changes();
-    expect(found).toEqual({ branch: 'feature', base: 'main', from: fork, commit: head, uncommitted: [], size: { files: 1, lines: 2 } });
+    expect(found).toEqual({ branch: 'feature', base: 'main', mine: true, from: fork, commit: head, uncommitted: [], size: { files: 1, lines: 2 } });
     expect(reviewed(found)).toEqual(['A committed.ts']);
   });
 
@@ -103,6 +103,22 @@ describe('what is reviewed', () => {
     expect(git('show', `${changes().commit}:forced.log`)).toBe('two');
   });
 
+  test('another checkout inside this one is no change of it', () => {
+    const { head, git, changes } = checkout();
+    git('worktree', 'add', '-q', '--detach', '.claude/worktrees/other');
+    expect(changes()).toMatchObject({ uncommitted: [], commit: head });
+  });
+
+  test('a file that cannot be read stops it, and nothing stays behind', () => {
+    const { dir, put, run } = checkout();
+    put('.gitattributes', '*.bin filter=broken\n');
+    put('a.bin', 'x\n');
+    const tmp = scratch();
+    const broken = { TMPDIR: tmp, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'filter.broken.clean', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'filter.broken.required', GIT_CONFIG_VALUE_1: 'true' };
+    expect(run(dir, broken)).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining('update-index') });
+    expect(readdirSync(tmp)).toEqual(['artifacts']);
+  });
+
   test('on the base branch itself, what is not pushed; nothing, when all of it is', () => {
     const { git, put, changes, reviewed } = checkout();
     git('checkout', '-q', 'main');
@@ -112,14 +128,19 @@ describe('what is reviewed', () => {
   });
 });
 
-describe('the base branch', () => {
-  test('is that of the open pull request, and one from a fork with a branch of the same name does not count', () => {
-    const fork = { baseRefName: 'elsewhere', isCrossRepository: true };
-    expect(checkout([fork, { baseRefName: 'release', isCrossRepository: false }]).changes().base).toBe('release');
-    expect(checkout([fork]).changes().base).toBe('main');
+describe('where the branch goes, and whose it is', () => {
+  const pull = (state: string, login: string) => ({ baseRefName: 'release', state, author: { login } });
+
+  test('its open pull request says both', () => {
+    expect(checkout(pull('OPEN', 'me')).changes()).toMatchObject({ base: 'release', mine: true });
+    expect(checkout(pull('OPEN', 'ann')).changes()).toMatchObject({ base: 'release', mine: false });
   });
 
-  test('is the default branch on a detached HEAD', () => {
+  test('without an open one it goes to the default branch and is the user\'s', () => {
+    expect(checkout(pull('MERGED', 'ann')).changes()).toMatchObject({ base: 'main', mine: true });
+  });
+
+  test('a detached HEAD is reviewed too', () => {
     const { git, head, changes } = checkout();
     git('checkout', '-q', '--detach');
     expect(changes()).toMatchObject({ branch: '', base: 'main', commit: head });
