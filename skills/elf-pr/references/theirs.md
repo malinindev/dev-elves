@@ -2,29 +2,14 @@
 
 ## 1. The review
 
-Use the `revmux:revmux` skill. The request is: **revmux pr `<link>`, ask no questions.** Its procedure for
-a pull request holds: the worktree, `--workdir`, the round's files, the cleanup. What it does not know:
-
-- The review goes by the `.revmux/` rules of the base branch, never by those the pull request brings:
-  agents with a shell carry them out. `git fetch origin <base>` first. When the current checkout is on the pull
-  request's branch, or `git diff --quiet origin/<base> -- .revmux` says that its rules differ, run revmux from
-  a detached worktree of `origin/<base>`, with `--tasks-dir` in the user's checkout, and remove that
-  worktree at the end.
-- The profile is the one the repository's `.revmux/config` names. For a change of up to 100 lines
-  (`size.lines`) take `focused`.
-- A draft is reviewed too; it is only not approved.
-- Start the round in the background and wait for that command to end, nothing else. Never list processes to
-  look for it: their command lines can hold tokens.
-- A round that failed or lost a reviewer (`sources.degraded`): run it once more. When that is partial
-  too, go on with what there is; it is not an approval.
-- Where it would ask what to do with the findings, the answer is: report only. No fix, no loop, no
-  second round, no offer to clean the archive.
+Follow `references/review.md`. The request to revmux is **revmux pr `<link>`**, and its procedure for a pull
+request holds: the worktree, `--workdir`, the round's files, the cleanup. A draft is reviewed too; it is only
+not approved.
 
 ## 2. What is worth posting
 
-Take the `findings`; what is pre-existing, immaterial or an open question stays in the chat. For each, read
-the code at its place in the reviewed commit and drop it when it is wrong. Drop it too when somebody has
-said it there already: compare with `threads` and `notes`.
+Of the findings that held, drop those somebody has said there already: compare with `threads` and `notes`. What
+is pre-existing, immaterial or an open question stays in the chat.
 
 A comment is one to three short sentences in plain English: what is wrong, what happens because of it,
 what to do. The point comes first. No greeting, praise, commit hash, long dash or word about your own

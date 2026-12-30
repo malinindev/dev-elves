@@ -1,7 +1,7 @@
 # Working on dev-elves
 
 An Archon 0.21 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
-to a reviewed pull request, and two skills for a pull request that is open already. The README (Russian) is the pack's only documentation, one
+to a reviewed pull request, one that reviews a change in the chat, and two for a pull request that is open already. The README (Russian) is the pack's only documentation, one
 file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
 stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in
 plain words, and put no history of versions, no runs and no times there.
@@ -81,6 +81,15 @@ plain words, and put no history of versions, no runs and no times there.
 - A tester's answer is QA's result. After a later change QA checks again what the change touched,
   and only that.
 - Everything the pack writes in a pull request is in English, short, and about the finished code.
+- `/elf-review` and `/elf-pr` on somebody else's pull request make the same review, written once in
+  `skills/_shared/review.md`; they differ in what becomes of the findings. `/elf-pr` does not review the user's own
+  pull request: the watch calls it on every comment and every red check, and each call would start a full
+  review. `/elf-engineer` keeps its own request to revmux: its author fixes in a loop and hands the reviewers the
+  task and the plan, and a run stays on the version it began with, while the skills of the machine are
+  updated at once.
+- revmux reads a change with `git diff`, which leaves out what git does not track. So `local-changes.ts` puts all
+  that is not committed into a commit on no branch, with an index of its own, and the reviewers get two hashes.
+  Nothing `/elf-review` does before a `fix` may show in the user's checkout, `.revmux/tasks/` included.
 - `/elf-pr` and `/elf-pr-watch` are plain skills, without Archon: one session does the pass. Why not
   Compound Engineering's `ce-resolve-pr-feedback` and `ce-babysit-pr`, which cover the same: they quote each comment
   and answer in long templates, and the first one does it inside the second. The watch has one rule: look, call
