@@ -1,7 +1,8 @@
 # Working on dev-elves
 
 An Archon 0.21 workflow pack (`workflows/`) plus the skills that launch it (`skills/`) and take a task
-to a reviewed pull request, one that reviews a change in the chat, and two for a pull request that is open already. The README (Russian) is the pack's only documentation, one
+to a reviewed pull request, one that reviews a change in the chat, one that checks a pull request in the browser,
+and two for a pull request that is open already. The README (Russian) is the pack's only documentation, one
 file: do not split it into `docs/`. Its four diagrams (the whole pack, how a command reaches a skill, the
 stages, Engineering) explain the pack and stay. Keep text and diagrams true when behaviour changes, in
 plain words, and put no history of versions, no runs and no times there.
@@ -50,9 +51,9 @@ plain words, and put no history of versions, no runs and no times there.
 - Archon pauses a run on a model's usage limit and goes on after the reset only where `archon serve` or its
   wake job runs. The pack asks for neither: `skills/_shared/follow-run.ts`, with which a skill waits for its run,
   resumes it, without a call of the model, whose limit may be the same one.
-- One task, one checkout. `skills/_shared/start-run.ts` starts every run: in the chat's own git worktree when it
-  has one, which Archon takes for its own through a link at the path where it would make one, and never deletes,
-  because it did not make it. Otherwise Archon makes a worktree on a branch the script names: one Archon names
+- One task, one checkout. `skills/_shared/start-run.ts` starts every run that writes code: in the chat's own git
+  worktree when it has one, which Archon takes for its own through a link at the path where it would make one, and
+  never deletes, because it did not make it. Otherwise Archon makes a worktree on a branch the script names: one Archon names
   itself it deletes when the run ends. Every edge of the chain says `checkout: ended-run`.
 - So a checkout can hold a person's work. A start is refused while something in it is not committed, and nothing
   the pack takes away is lost: `clearAway` (`git-stack.ts`) keeps it under `refs/ew/undone/`. What Archon does
@@ -90,6 +91,21 @@ plain words, and put no history of versions, no runs and no times there.
 - revmux reads a change with `git diff`, which leaves out what git does not track. So `local-changes.ts` puts all
   that is not committed into a commit on no branch, with an index of its own, and the reviewers get two hashes.
   Nothing `/elf-review` does before a `fix` may show in the user's checkout, `.revmux/tasks/` included.
+- `/elf-qa` is a workflow of its own, `qa`, around the block `engineer-qa`. The scenarios are fixed before the block and
+  not in it: `/elf-engineer` calls the block in a loop with those of its plan, and a repeated check has to test the
+  same. Whoever writes them (`qa/commands/write.md`) gets texts and no tool: one who sees the code writes down
+  what the code does. The words the chat passes on (`--request`) are the user's own for the same reason.
+- It checks one commit in a checkout Archon makes (`--from`), never the chat's: `skills/_shared/start-qa.ts` starts
+  it, for `start-run.ts` does the opposite. Archon deletes that checkout at the end only when it is clean and has no
+  commit that is on no remote, and `/elf-qa` also checks what is not pushed. So the last step, `leave`, moves it to the
+  commit the change starts from and deletes its branch, which only a workflow with `mutates_checkout: false` may do. It
+  does not run after a failure: a resumed run goes on where the checkout stands.
+- All checks of a project are on one Archon item, `browser-qa`, so that Archon runs them one after another: they
+  share the test accounts and data. For the testers of an Engineering run, which Archon does not know of, its step
+  `turn` waits; Engineering does not wait for a check. No hook runs in `qa`, because a hook may write to GitHub.
+- The block goes on past a tester that failed for good: its last steps are `all_done`. In `qa` it is in a loop of one
+  pass, as it is in Engineering's loop. So the step fails, the report and `leave` do not run, and a resumed run
+  waits its turn, starts the app and calls the testers again.
 - `/elf-pr` and `/elf-pr-watch` are plain skills, without Archon: one session does the pass. Why not
   Compound Engineering's `ce-resolve-pr-feedback` and `ce-babysit-pr`, which cover the same: they quote each comment
   and answer in long templates, and the first one does it inside the second. The watch has one rule: look, call
@@ -104,7 +120,7 @@ plain words, and put no history of versions, no runs and no times there.
 ## Layout rules
 
 - Archon packs are flat: `workflows/<name>/<name>.yaml`. Entry points are `discovery`,
-  `specify`, `engineer` and `check-machine` (what /elf-setup-repo runs once per machine); the parts of
+  `specify`, `engineer`, `check-machine` (what /elf-setup-repo runs once per machine) and `qa` (/elf-qa); the parts of
   the first three are named `<entrypoint>-<part>` and included.
 - A step's prompt lives in `<workflow>/commands/<step>.md`, its script in
   `<workflow>/scripts/<step>.ts`; shared ones in `workflows/.shared/`. The author's prompt is one,

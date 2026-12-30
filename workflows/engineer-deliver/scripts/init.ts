@@ -12,6 +12,7 @@ import { LIMITS } from '../../.shared/flow.ts';
 import { LITE } from '../../.shared/lite.ts';
 import { current, exists, type Journal, read, type Scenario, START, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
+import { allowedDevices } from '../../.shared/scenarios.ts';
 
 export type Slice = { name: string; title: string; branch: string; units: { id: string; title: string }[] };
 type Planned = { id: string; title: string; main: boolean; place?: number; devices: string[]; units: string[] };
@@ -34,11 +35,8 @@ function load<T>(file: string, fallback: T): T {
 
 function first(taken: Set<string>): Journal {
   const slices = load<Slice[]>('plan/slices.json', []);
-  const allowed = input('qa_devices').split(',').map(d => d.trim()).filter(Boolean);
-  const scenarios = load<Planned[]>('qa/scenarios.json', []).flatMap(({ id, title, main, place, devices, units }) => {
-    const own = devices.filter(d => allowed.includes(d));
-    return (own.length ? own : ['desktop']).map((device): Scenario => ({ id, device, title, main, place, units, status: 'pending', observed: '' }));
-  });
+  const scenarios = load<Planned[]>('qa/scenarios.json', []).flatMap(({ id, title, main, place, devices, units }) =>
+    allowedDevices(devices, input('qa_devices')).map((device): Scenario => ({ id, device, title, main, place, units, status: 'pending', observed: '' })));
   const now = Date.now();
   return {
     ...START, lite: existsSync(join(process.env.ARTIFACTS_DIR ?? '', LITE)),

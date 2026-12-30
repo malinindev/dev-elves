@@ -11,6 +11,7 @@
     "discovery": "discovery/discovery.yaml",
     "specify": "specify/specify.yaml",
     "engineer": "engineer/engineer.yaml",
-    "check-machine": "check-machine/check-machine.yaml"
+    "check-machine": "check-machine/check-machine.yaml",
+    "qa": "qa/qa.yaml"
   }
 }

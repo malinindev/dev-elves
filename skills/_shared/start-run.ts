@@ -7,17 +7,16 @@
 // takes a checkout that is at the path where it would make one for the branch: a link stands there until
 // the run has the checkout. It never deletes one it did not make. For a chat in the main checkout Archon
 // makes a worktree, on a branch named here: one it names itself it deletes as soon as the run ends.
-import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { branchFor, localBranches } from '../../workflows/.shared/branches.ts';
 import { catchUp, isMain, mainCheckout, readBranches, setUp, uncommitted, worktreeSettings } from '../../workflows/.shared/checkout.ts';
 import { commitOf, currentBranch, git, midOperation } from '../../workflows/.shared/git-stack.ts';
 import { paced } from '../../workflows/.shared/pace.ts';
+import { archonJson, projectOf, startOf } from './archon.ts';
 import { cleanUp } from './clean-up.ts';
 
-type Project = { id: string; key: string; path: string; baseBranch: string | null };
 const ENDED = ['completed', 'failed', 'cancelled'];
 type Run = { id: string; status: string; working_path?: string | null; terminal_record?: { error?: string | null } };
 
@@ -26,12 +25,7 @@ function fail(why: string): never {
   process.exit(1);
 }
 process.on('uncaughtException', error => fail(error.message));
-/** The JSON a command of Archon prints; throws when it fails. */
-function json<T>(...args: string[]): T {
-  const done = spawnSync('archon', [...args, '--json'], { cwd: main, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 });
-  if (done.status !== 0) throw new Error(`\`archon ${args.slice(0, 2).join(' ')}\` failed: ${(done.stderr || done.stdout || done.error?.message || '').trim().slice(-2000)}`);
-  return JSON.parse(done.stdout) as T;
-}
+const json = <T>(...args: string[]) => archonJson<T>(main, ...args);
 /** Deletes a link, never what it leads to. */
 function unlink(path: string) {
   if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(path);
@@ -44,8 +38,7 @@ if (!workflow || workflow.startsWith('-') || !key) fail("usage: bun start-run.ts
 process.chdir(chat);
 process.chdir(git('rev-parse', '--show-toplevel'));
 const main = mainCheckout();
-const project = json<{ projects: Project[] }>('project', 'list').projects.find(each => each.path === realpathSync(main));
-if (!project) fail(`${main} is not set up for dev-elves: run /elf-setup-repo first.`);
+const project = projectOf(main);
 
 const here = process.cwd();
 /** Refuses a chat's checkout in which a run could lose something. */
@@ -60,7 +53,7 @@ function assertFree() {
 
 /** Gets a chat's checkout ready for a run and returns its branch. */
 function prepare(): string {
-  const base = flag('--base') ?? worktreeSettings(main).baseBranch ?? project?.baseBranch ?? /^ref: refs\/heads\/(\S+)/.exec(git('ls-remote', '--symref', 'origin', 'HEAD'))?.[1] ?? '';
+  const base = flag('--base') ?? worktreeSettings(main).baseBranch ?? project.baseBranch ?? /^ref: refs\/heads\/(\S+)/.exec(git('ls-remote', '--symref', 'origin', 'HEAD'))?.[1] ?? '';
   // The last run left the chat on a branch of its own work; this one is another piece of work.
   const { own, made } = readBranches();
   if (own && made.includes(currentBranch())) {
@@ -79,12 +72,12 @@ function prepare(): string {
 /** The path where Archon looks for a checkout of the branch. */
 function placeOf(branch: string) {
   const { path } = worktreeSettings(main);
-  const folder = path ? join(main, path) : join(process.env.ARCHON_HOME || join(homedir(), '.archon'), 'workspaces', project?.key ?? '', 'worktrees');
+  const folder = path ? join(main, path) : join(process.env.ARCHON_HOME || join(homedir(), '.archon'), 'workspaces', project.key, 'worktrees');
   return join(folder, branch);
 }
 
 if (!isMain()) assertFree();
-cleanUp();
+cleanUp(here);
 // Again, for that may have taken minutes.
 if (!isMain()) assertFree();
 const own = isMain() ? '' : prepare();
@@ -98,9 +91,7 @@ if (place !== here) {
   mkdirSync(dirname(place), { recursive: true });
   symlinkSync(here, place);
 }
-// From a checkout of the pack its workflows have no publisher in their names.
-const start = flags.includes('--source') ? ['try', '--workflow', workflow] : ['run', '--workflow', `malinindev/dev-elves:${workflow}`];
-const { runId } = json<{ runId: string }>('workflow', ...start, '--project', project.id, '--branch', branch, ...flags, '--no-follow');
+const { runId } = json<{ runId: string }>(...startOf(workflow, flags), '--project', project.id, '--branch', branch, ...flags, '--no-follow');
 
 let run: Run = { id: runId, status: 'pending' };
 let trouble = '';

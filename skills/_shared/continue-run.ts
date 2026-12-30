@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { mainCheckout, renewSettings } from '../../workflows/.shared/checkout.ts';
 import { EARLIER_RUNS, HEAD_FILE, isTooOld, TOO_OLD } from '../../workflows/.shared/earlier-run.ts';
 import { branchesOf, type Journal } from '../../workflows/.shared/journal.ts';
+import { startOf } from './archon.ts';
 
 type Run = {
   id: string;
@@ -137,7 +138,5 @@ const given = flags.flatMap((flag, at) => (flags[at - 1] === '--input' || flags[
 /** What the workflow of this version takes: Archon refuses a setting that is gone since the earlier run. */
 const known = ['.pack/pack.yaml', 'engineer/engineer.yaml'].flatMap(file => Object.keys((Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../workflows', file), 'utf8')) as { inputs: object }).inputs));
 const inputs = (metadata?.dispatch?.supplied_inputs ?? ['task']).filter(name => known.includes(name) && !given.includes(name)).flatMap(name => ['--input', `${name}=${metadata?.inputs?.[name] ?? ''}`]);
-// From a checkout of the pack its workflows have no publisher in their names.
-const start = flags.includes('--source') ? ['try', '--workflow', 'engineer'] : ['run', '--workflow', 'malinindev/dev-elves:engineer'];
 const key = item?.key ? ['--item', item.key] : [];
-console.log(run('archon', ['workflow', ...start, '--project', asked.codebase_id, ...key, '--adopt', from.id, ...inputs, ...flags, '--no-follow', '--json'], repository));
+console.log(run('archon', [...startOf('engineer', flags), '--project', asked.codebase_id, ...key, '--adopt', from.id, ...inputs, ...flags, '--no-follow', '--json'], repository));

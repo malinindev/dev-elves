@@ -87,4 +87,5 @@ What came in while you worked and you did not look at is not settled. Leave it: 
 
 Tell the user in a few lines: what you fixed; what you refused, each with its reason; what needs their
 decision; CI; what came in meanwhile and is still open, which another `/elf-pr` or `/elf-pr-watch` takes. When a last
-look says `ready`, say that it can be merged. Merging is theirs.
+look says `ready`, say that it can be merged. Merging is theirs. When a fix of yours shows in the app, one line more:
+`/elf-qa <link>` checks it in the browser. Never start it on your own.

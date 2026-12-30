@@ -1,10 +1,10 @@
 name: engineer-qa
 description: |
-  Building block of Engineering; not for a standalone run. Blind QA: gets the project's app
+  Building block of Engineering and of `qa` (/elf-qa); not for a standalone run. Blind QA: gets the project's app
   (qa_start_command), or the apps of qa_apps the change touches, running, and has agents with a
-  browser and nothing else check the acceptance scenarios frozen when the plan was extracted. A
+  browser and nothing else check the scenarios frozen before it began: those of the plan, or /elf-qa's own. A
   tester's answer is the result: a scenario that fails is not tried again. On the way the testers
-  look at the windows they pass, and they record the plan's main scenarios for the pull request.
+  look at the windows they pass, and they record the main scenarios, for the pull request or the report.
   qa_login_test signs a tester's browser in as it starts, so no secret reaches a tester; it adds only the
   files of qa_fixtures, those that came with the task and those made for the scenarios. Up to three
   testers work at once, one per line of qa_users, each session on up to three scenarios, 15 minutes

@@ -7,7 +7,7 @@ import { noteBranches } from '../../.shared/checkout.ts';
 import { ownBranch } from '../../.shared/earlier-run.ts';
 import { answer, lookFirst, needsLook, nextStep } from '../../.shared/flow.ts';
 import { clearAway, commitOf, currentBranch, git, isClean, midOperation, refsOf } from '../../.shared/git-stack.ts';
-import { branchesOf, type Journal, read, type Step, write } from '../../.shared/journal.ts';
+import { branchesOf, type Journal, read, startsApps, type Step, write } from '../../.shared/journal.ts';
 import { expiredLogin } from '../../.shared/logins.ts';
 import { giveServers, goOnWithout } from '../../.shared/mcp.ts';
 import { appendProgress } from '../../.shared/progress.ts';
@@ -61,8 +61,8 @@ journal.step = step;
 journal.number += 1;
 write(journal);
 appendProgress(journal);
-// QA's apps start while the last pull request is reviewed. A start that fails is QA's to tell: it starts them itself then.
-if (step.kind === 'review' && step.pr === journal.prs.length - 1 && journal.scenarios.length && !appsBegun()) {
+// A start that fails is QA's to tell: it starts them itself then.
+if (startsApps(journal) && !appsBegun()) {
   await startApps({ apps: input('qa_apps'), command: input('qa_start_command'), ready_path: input('qa_ready_path'), seed: input('qa_seed_command'), base: journal.base, login: input('qa_login_test'), users: input('qa_users') });
 }
 const settings = {
