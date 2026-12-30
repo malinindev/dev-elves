@@ -77,7 +77,7 @@ function placeOf(branch: string) {
 }
 
 if (!isMain()) assertFree();
-cleanUp();
+cleanUp(here);
 // Again, for that may have taken minutes.
 if (!isMain()) assertFree();
 const own = isMain() ? '' : prepare();

@@ -52,7 +52,7 @@ type Work = {
   chat?: boolean;
 };
 
-function clean(work: Record<string, Work>, state: { broken?: string; offline?: boolean } = {}) {
+function clean(work: Record<string, Work>, state: { broken?: string; offline?: boolean } = {}, chat = '') {
   const root = realpathSync(scratch());
   const gitIn = (dir: string) => (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   gitIn(root)('init', '-q', '--bare', '-b', 'main', 'origin.git');
@@ -88,7 +88,7 @@ function clean(work: Record<string, Work>, state: { broken?: string; offline?: b
   });
   for (const [name, text] of [['archon', ARCHON], ['gh', GH]]) writeFileSync(join(root, name ?? ''), text ?? '', { mode: 0o755 });
   writeJson(join(root, 'state.json'), { pulls, live, failed, ...state, environments: [...environments, { branchName: 'run/gone', workingPath: place('gone') }] });
-  const done = spawnSync('bun', [CLEAN_UP], { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FAKE: root } });
+  const done = spawnSync('bun', chat ? ['-e', `import { cleanUp } from '${CLEAN_UP}'; cleanUp('${place(chat)}');`] : [CLEAN_UP], { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FAKE: root } });
   const left = Object.keys(work).filter(name => existsSync(place(name)));
   return {
     status: done.status,
@@ -165,6 +165,11 @@ test('a checkout of another workflow is kept from the cleanup alone, and stays A
 
 test('a checkout Archon did not make is a chat\'s: its branch stays checked out', () => {
   expect(clean({ chat: { prs: { 'a/1': ['MERGED'] }, chat: true } })).toMatchObject({ on: { chat: 'a/1' }, locked: [] });
+});
+
+test('a checkout Archon made stays while a chat starts something from it, also when its work is over', () => {
+  const over = (branch: string) => ({ prs: { [branch]: ['MERGED'] }, lock: LOCK });
+  expect(clean({ here: over('mine'), other: over('theirs') }, {}, 'here')).toMatchObject({ left: ['here'], on: { here: 'mine' }, locked: ['here'] });
 });
 
 describe('nothing that is needed goes when', () => {

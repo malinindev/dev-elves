@@ -1,0 +1,223 @@
+name: qa
+description: |
+  Checks a pull request in the running app, for /elf-qa: at one commit, pushed or not, in a checkout
+  Archon makes for this run and deletes at its end. An agent that sees neither the code nor the change
+  writes the scenarios, from the pull request's own text, what the user asked for, and the scenarios of
+  the Engineering run that made the pull request, when its files are still here. Then the block
+  engineer-qa goes through them, as in Engineering. With `again` the scenarios an earlier run of this
+  workflow saw fail are checked once more, with the same steps. It changes no code and writes nothing
+  to GitHub. What could not be checked, for the app did not start or a login has expired, is kept apart
+  from what does not work.
+  Result: { outcome, report, summary }.
+
+provider: claude
+
+display:
+  label: Browser QA
+  short: Does it work?
+  blurb: Writes scenarios for a pull request without seeing its code, and has testers go through them in the running app.
+  outcomes:
+    passed: { label: "works", story: "Every scenario works in the running app" }
+    failed: { label: "does not work", story: "At least one scenario does not work; the report says what the testers saw" }
+    incomplete: { label: "not all checked", story: "Nothing that was checked fails, but something could not be checked; the report says why" }
+
+# It undoes everything in its checkout at the end, so it never runs in a person's.
+worktree:
+  enabled: true
+# So it may end off its own branch, which `leave` needs.
+mutates_checkout: false
+
+inputs:
+  pr: { required: true, description: The link to the pull request. }
+  commit: { required: true, description: The commit to check. }
+  base: { required: true, description: Where the branch left the one it goes into. }
+  pushed: { default: "true", description: Whether GitHub has the commit. }
+  description:
+    default: ""
+    description: The title and the description of the pull request.
+  commits:
+    default: ""
+    description: The titles of its commits, the oldest first.
+  request:
+    default: ""
+    description: What the user asked for in the chat, and what they want looked at.
+  again:
+    default: ""
+    description: "An earlier run of this workflow: what failed there is checked again, with the same steps. Empty: the scenarios are written anew."
+
+returns: { node: finish, outcome: outcome, ends: [passed, failed, incomplete], summary: summary }
+
+nodes:
+  - id: start
+    display: { label: "Start" }
+    script: start
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        problem: { type: string }
+        write: { type: boolean }
+        again: { type: string }
+        task: { type: string }
+        earlier: { type: string }
+        decisions: { type: string }
+        devices: { type: string }
+        apps: { type: string }
+        users: { type: string }
+        files: { type: string }
+      required: [problem, write, again, task, earlier, decisions, devices, apps, users, files]
+
+  # It gets texts alone: with a look at the code it would write down what the code does.
+  - id: write
+    display: { label: "Scenarios (Opus)" }
+    depends_on: [start]
+    when: "$start.output.write == 'true'"
+    command: write
+    model: ['@ew-architect', opus]
+    effort: high
+    settingSources: []
+    allowed_tools: []
+    retry: { max_attempts: 2, on_error: all, delay_ms: 30000 }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        keep: { type: array, items: { type: string } }
+        scenarios:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              changes: { type: string }
+              title: { type: string }
+              devices: { type: array, items: { type: string, enum: [desktop, mobile] } }
+              steps: { type: string }
+              needs: { type: array, items: { type: string } }
+              files:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    name: { type: string }
+                    content: { type: string }
+                  required: [name, content]
+              record: { type: boolean }
+            required: [changes, title, devices, steps, needs, files, record]
+        nothing_to_see: { type: string }
+      required: [keep, scenarios, nothing_to_see]
+
+  - id: scenarios
+    display: { label: "What is checked" }
+    depends_on: [start, write]
+    trigger_rule: none_failed_min_one_success
+    script: scenarios
+    runtime: bun
+    with:
+      problem: $start.output.problem
+      again: $start.output.again
+      written: { from: $write.output, if_skipped: null }
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        checks: { type: string }
+        reason: { type: string }
+      required: [checks, reason]
+
+  # A loop of one pass: a tester that fails for good fails this step, so nothing after it runs, and a run that is
+  # resumed starts the app and the testers again. Without the loop it would go on past them, to the report.
+  - id: check
+    display: { label: "Check" }
+    depends_on: [scenarios]
+    when: "$scenarios.output.checks != ''"
+    loop_group:
+      max_iterations: 1
+      until_bash: 'true'
+      nodes:
+        - id: turn
+          display: { label: "Wait for the test accounts" }
+          script: turn
+          runtime: bun
+          # Its own limit is two hours.
+          timeout: 7500000
+          output_format:
+            type: object
+            additionalProperties: false
+            properties:
+              free: { type: boolean }
+              reason: { type: string }
+            required: [free, reason]
+
+        - id: qa
+          depends_on: [turn]
+          when: "$turn.output.free == 'true'"
+          include: engineer-qa
+          with:
+            base: $INPUTS.base
+            checks: $scenarios.output.checks
+
+  # Also after a failure, and again when the run goes on after it: Archon keeps a checkout with changes for ever.
+  - id: undo
+    display: { label: "Undo what the app changed" }
+    depends_on: [scenarios, check]
+    trigger_rule: all_done
+    always_run: true
+    script: undo
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        clean: { type: boolean }
+      required: [clean]
+
+  - id: timing
+    display: { label: "Time, tokens and cost" }
+    depends_on: [scenarios, check]
+    trigger_rule: all_done
+    always_run: true
+    script: timing
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        total: { type: string }
+        file: { type: string }
+      required: [total, file]
+
+  - id: finish
+    display: { label: "Report" }
+    depends_on: [scenarios, check, undo, timing]
+    trigger_rule: none_failed_min_one_success
+    script: finish
+    runtime: bun
+    with:
+      checks: $scenarios.output.checks
+      reason: $scenarios.output.reason
+      took: $timing.output.total
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [passed, failed, incomplete] }
+        report: { type: string }
+        summary: { type: string }
+      required: [outcome, report, summary]
+
+  - id: leave
+    display: { label: "Leave the checkout" }
+    # Not after a failure: a run that is resumed goes on where the checkout stands.
+    depends_on: [finish]
+    trigger_rule: none_failed_min_one_success
+    script: leave
+    runtime: bun
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        left: { type: string }
+      required: [left]

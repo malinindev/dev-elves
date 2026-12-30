@@ -59,9 +59,9 @@ export function readScenarios(dir = QA_DIR()): Scenario[] {
   }));
 }
 
-/** The devices of a scenario that the project allows (qa_devices); the desktop when it allows none of them. */
+/** The devices of a scenario that the project allows (qa_devices), each once; the desktop when it allows none of them. */
 export function allowedDevices(devices: string[], setting: string): string[] {
   const allowed = setting.split(',').map(d => d.trim()).filter(Boolean);
-  const own = devices.filter(d => allowed.includes(d));
+  const own = [...new Set(devices)].filter(d => allowed.includes(d));
   return own.length ? own : ['desktop'];
 }

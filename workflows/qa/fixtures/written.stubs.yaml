@@ -1,0 +1,22 @@
+# A pull request an Engineering run made: the writer keeps one scenario of its plan and adds one for what the
+# user asked for since. The tester sees the new one fail.
+start: { problem: "", write: true, again: "", task: "Show the total", earlier: "## AE1: The total shows", decisions: "", devices: desktop, apps: "", users: "a guest, not signed in", files: "" }
+write: { keep: [AE1], scenarios: [{ changes: "", title: "The cancel button closes the form", devices: [desktop], steps: "Open the form and press Cancel. It is closed.", needs: [], files: [], record: true }], nothing_to_see: "" }
+scenarios: { checks: "QA1@desktop,AE1@desktop", reason: "" }
+turn: { free: true, reason: "" }
+qa__start: { apps: "http://localhost:3000", login: "no", users: "", fixtures: "", decisions: "", lanes: 1, problem: "", error: "" }
+lane-pick: { finished: false, has1: true, has2: false, has3: false, work1: "Device: desktop\n\n## QA1: The cancel button closes the form", work2: "", work3: "" }
+tester-1: { results: [{ id: QA1, device: desktop, status: fail, observed: "the form stays open", done_before: "", looks: [], blocked_by: "", evidence: "" }], summary: "one failed" }
+lane-record: { finished: true }
+qa__stop: { stopped: true }
+qa__finish: { ran: true, passed: false, report: "/a/qa/report.md", problem: failed, reason: "" }
+undo: { clean: true }
+timing: { total: "6 min over 12 steps, $0.90", file: "/a/timing.md" }
+finish: { outcome: failed, report: "/a/report.md", summary: "1 of 2 scenarios works, 1 does not." }
+leave: { left: archon/task-qa }
+exec-code: true
+fixture:
+  expect: completed
+  authored: failed
+  reached: [write, scenarios, tester-1, undo, timing, finish, leave]
+  inputs: { pr: "https://github.com/o/r/pull/1", commit: abc123, base: def456 }

@@ -8,8 +8,8 @@ $start.output.apps
 
 When there are several, test each scenario in the app it names, or the one it describes.
 
-Your scenarios, written before the code. Other testers check the others at the same time, each with
-accounts of their own:
+Your scenarios, fixed before this check began. Other testers check the others at the same time, each
+with accounts of their own:
 
 $INPUTS.work
 

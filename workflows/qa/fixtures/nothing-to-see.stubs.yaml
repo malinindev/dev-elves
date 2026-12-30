@@ -1,0 +1,14 @@
+# A user would see nothing of the change in a browser: no app is started, and the report says why.
+start: { problem: "", write: true, again: "", task: "", earlier: "", decisions: "", devices: desktop, apps: "", users: "a guest, not signed in", files: "" }
+write: { keep: [], scenarios: [], nothing_to_see: "It only changes a build setting." }
+scenarios: { checks: "", reason: "No scenario was written. It only changes a build setting." }
+undo: { clean: true }
+timing: { total: "1 min over 5 steps, $0.10", file: "/a/timing.md" }
+finish: { outcome: incomplete, report: "/a/report.md", summary: "Nothing was checked." }
+leave: { left: archon/task-qa }
+exec-code: true
+fixture:
+  expect: completed
+  authored: incomplete
+  reached: [write, scenarios, undo, finish, leave]
+  inputs: { pr: "https://github.com/o/r/pull/1", commit: abc123, base: def456 }

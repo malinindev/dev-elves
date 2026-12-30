@@ -59,7 +59,7 @@ function noteMissing(ids: string[], given: string[]): string[] {
   return ids.flatMap(id => (noted[id] ?? []).map(name => `(missing: "${name}" of ${id})`));
 }
 
-/** The checks asked for, `<ID>@<device>`: the pack's journal gives them. */
+/** The checks asked for, `<ID>@<device>`. */
 function checks() {
   const main = new Set(planned().filter(s => s.main).map(s => s.id));
   return input('checks').split(',').filter(Boolean).map(key => {

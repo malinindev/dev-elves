@@ -1,0 +1,20 @@
+# After a fix: only what failed is checked, with the same steps, so nobody writes scenarios.
+start: { problem: "", write: false, again: "QA1@desktop", task: "", earlier: "", decisions: "", devices: "", apps: "", users: "", files: "" }
+scenarios: { checks: "QA1@desktop", reason: "" }
+turn: { free: true, reason: "" }
+qa__start: { apps: "http://localhost:3000", login: "no", users: "", fixtures: "", decisions: "", lanes: 1, problem: "", error: "" }
+lane-pick: { finished: false, has1: true, has2: false, has3: false, work1: "Device: desktop\n\n## QA1: The cancel button closes the form", work2: "", work3: "" }
+tester-1: { results: [{ id: QA1, device: desktop, status: pass, observed: "the form is closed", done_before: "", looks: [], blocked_by: "", evidence: "" }], summary: "passed" }
+lane-record: { finished: true }
+qa__stop: { stopped: true }
+qa__finish: { ran: true, passed: true, report: "/a/qa/report.md", problem: "", reason: "" }
+undo: { clean: true }
+timing: { total: "3 min over 10 steps, $0.40", file: "/a/timing.md" }
+finish: { outcome: passed, report: "/a/report.md", summary: "1 of 1 scenario works." }
+leave: { left: archon/task-qa }
+exec-code: true
+fixture:
+  expect: completed
+  authored: passed
+  reached: [scenarios, tester-1, finish, leave]
+  inputs: { pr: "https://github.com/o/r/pull/1", commit: abc123, base: def456, pushed: "false", again: run-1 }

@@ -1,0 +1,15 @@
+# The testers of an Engineering run do not end: nobody signs in beside them, and the report says why.
+start: { problem: "", write: true, again: "", task: "", earlier: "", decisions: "", devices: desktop, apps: "", users: "signed in; there is no second user", files: "" }
+write: { keep: [], scenarios: [{ changes: "", title: "The cancel button closes the form", devices: [desktop], steps: "Press Cancel. The form is closed.", needs: [], files: [], record: true }], nothing_to_see: "" }
+scenarios: { checks: "QA1@desktop", reason: "" }
+turn: { free: false, reason: "The testers of run a were still at work." }
+undo: { clean: true }
+timing: { total: "2 h over 6 steps, $0.10", file: "/a/timing.md" }
+finish: { outcome: incomplete, report: "/a/report.md", summary: "0 of 1 scenario works, 1 could not be checked." }
+leave: { left: archon/task-qa }
+exec-code: true
+fixture:
+  expect: completed
+  authored: incomplete
+  reached: [write, scenarios, turn, undo, finish, leave]
+  inputs: { pr: "https://github.com/o/r/pull/1", commit: abc123, base: def456 }

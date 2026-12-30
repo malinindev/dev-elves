@@ -201,5 +201,7 @@ to it with `archon workflow runs --item <key>`.
    `git push origin <branch>`.
 3. In a stack, move the pull requests above onto it, `git rebase --update-refs <the fixed branch> <the top branch>`,
    and push each of their branches with `--force-with-lease`.
+4. When the user can see the fix in the app, end with one line: `/elf-qa` (in Codex, `$elf-qa`) checks it in the
+   browser. Never start it on your own.
 
 The next run in this chat goes back to the chat's own branch by itself.

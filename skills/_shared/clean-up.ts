@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Deletes what nothing needs any more: the files of runs that ended more than 14 days ago, and the
-// checkouts of work that is over. Before every start (start-run.ts, /elf-setup-repo), or by hand:
+// checkouts of work that is over. Before every start (start-run.ts, start-qa.ts, /elf-setup-repo), or by hand:
 //
 //   bun clean-up.ts
 //
@@ -47,7 +47,7 @@ function isNeeded(own: string, hasFailed: boolean): boolean {
 const has = ({ runs }: { runs: Run[] }, path: string) => runs.some(run => run.working_path === path);
 const liveRuns = () => json<{ runs: Run[] }>('archon', 'workflow', 'status', '--all', '--json');
 
-function deleteCheckouts() {
+function deleteCheckouts(chat: string) {
   const listed = json<{ projects: Project[] }>('archon', 'isolation', 'list', '--json');
   const live = liveRuns();
   const failed = json<{ runs: Run[] }>('archon', 'workflow', 'runs', '--all', '--status', 'failed', '--limit', '1000', '--json');
@@ -61,8 +61,8 @@ function deleteCheckouts() {
     if (!existsSync(workingPath)) continue;
     try {
       process.chdir(workingPath);
-      // A chat's is not touched here.
-      if (!isArchons() || has(live, workingPath)) continue;
+      // A chat's is not touched here, also when the chat was opened in one Archon made.
+      if (workingPath === chat || !isArchons() || has(live, workingPath)) continue;
       // An error on the way leaves it locked.
       lock();
       if (isNeeded(branchName, has(resumable, workingPath))) {
@@ -88,12 +88,12 @@ function deleteCheckouts() {
   }
 }
 
-/** What stays old is no reason to stop the work: nothing here fails a start. */
-export function cleanUp() {
+/** What stays old is no reason to stop the work: nothing here fails a start. `chat`: a checkout that stays, whatever became of its work. */
+export function cleanUp(chat = '') {
   const start = process.cwd();
   try {
     read('archon', 'workflow', 'cleanup', '--retention', '--yes');
-    deleteCheckouts();
+    deleteCheckouts(chat);
   } catch (error) {
     warn('deleting what old runs left', error);
   }
