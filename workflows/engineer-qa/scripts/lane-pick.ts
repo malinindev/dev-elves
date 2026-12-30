@@ -11,16 +11,12 @@ import { laneDir, MAX_LANES, QA_DIR } from '../../.shared/qa-app.ts';
 import { DEVICES, writeTesterConfig } from '../../.shared/qa-browser.ts';
 import { type Answer, type Check, groupInHand, pickGroup, recordSessions } from '../../.shared/qa-lanes.ts';
 import { rawVideo } from '../../.shared/qa-video.ts';
+import { sections } from '../../.shared/scenarios.ts';
 
 const dir = QA_DIR();
 const lanes = Number(input('lanes'));
 const load = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '');
-const planned = (JSON.parse(load('scenarios.json') || '[]') as { id: string }[]).map(s => s.id);
-const escape = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// Split at the headings of every scenario of the plan, asked for now or not, and at no other `## ` line.
-const sections = load('scenarios.md').split(planned.length ? new RegExp(`^(?=## (?:${planned.map(escape).join('|')}): )`, 'm') : /^(?=## )/m);
-/** A scenario's section of scenarios.md: its `## ID: title` heading and steps. */
-const section = (id: string) => sections.find(part => part.startsWith(`## ${id}: `))?.trim() ?? `## ${id}`;
+const section = sections(load('scenarios.md'), (JSON.parse(load('scenarios.json') || '[]') as { id: string }[]).map(s => s.id));
 /** What looked wrong before and is not the change's: nobody needs it twice. */
 const known = (exists() ? read().looks : []).filter(look => look.status === 'older' || look.status === 'left').map(look => `- ${look.text} (in ${look.scenario})`);
 
@@ -35,7 +31,7 @@ function work(lane: number, checks: Check[]): string {
   if (!checks.length) return '';
   const accounts = JSON.parse(readFileSync(join(laneDir(lane, dir), 'accounts.json'), 'utf8')) as string[];
   const listed = checks.map(check => [
-    section(check.id),
+    section(check.id) ?? `## ${check.id}`,
     check.main ? recording(check, lane) : '',
     check.note ? `It is checked again. ${check.note}` : '',
   ].filter(Boolean).join('\n\n'));

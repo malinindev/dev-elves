@@ -172,5 +172,7 @@ export function write(journal: Journal) {
   writeFileSync(`${file()}.tmp`, JSON.stringify(journal, null, 2));
   renameSync(`${file()}.tmp`, file());
 }
+/** Whether QA's apps start now, and their seed: while the last pull request is reviewed. */
+export const startsApps = ({ step, prs, scenarios }: Journal) => step?.kind === 'review' && step.pr === prs.length - 1 && scenarios.length > 0;
 export const keyOf = (s: { id: string; device: string }) => `${s.id}@${s.device}`;
 export const branchesOf = (journal: Journal) => journal.prs.map(pr => pr.branch);
